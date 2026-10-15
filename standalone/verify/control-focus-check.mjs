@@ -43,11 +43,13 @@ async function selected(page, group, value, stage) {
     // Method too since Oct 2026), which can replace the button between
     // resolving its node and reading its accessibility tree. Re-resolve
     // and read again on that one error; anything else still throws.
+    // The lookup itself can hit the stale document too (the re-render
+    // invalidates the root's node id), so it retries with the read.
     let node = null;
     for (let attempt = 0; attempt < 6 && !node; attempt++) {
-      const doc = attempt ? (await page.choiceCDP.send('DOM.getDocument')).root : root;
-      const { nodeId } = await page.choiceCDP.send('DOM.querySelector', { nodeId: doc.nodeId, selector: `[${attr}="${key}"]` });
       try {
+        const doc = attempt ? (await page.choiceCDP.send('DOM.getDocument')).root : root;
+        const { nodeId } = await page.choiceCDP.send('DOM.querySelector', { nodeId: doc.nodeId, selector: `[${attr}="${key}"]` });
         const { nodes } = await page.choiceCDP.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false });
         node = nodes[0];
       } catch (e) {
