@@ -5018,7 +5018,7 @@
                 pinRecord: true };
     try {
       var p = JSON.parse(window.localStorage.getItem(PS_EXPORT_PREF_KEY) || "null");
-      if (p && /^(svg|pdf|png|jpg)$/.test(p.format)) out.format = p.format;
+      if (p && /^(svg|pdf|png|jpg|tif)$/.test(p.format)) out.format = p.format;
       if (p && [96, 150, 300, 600].indexOf(Number(p.dpi)) !== -1)
         out.dpi = Number(p.dpi);
       if (p && /^(shown|transparent|white)$/.test(p.background))
@@ -5046,6 +5046,7 @@
     if (ext === "svg") return "image/svg+xml";
     if (ext === "png") return "image/png";
     if (ext === "jpg") return "image/jpeg";
+    if (ext === "tif") return "image/tiff";
     if (ext === "pdf") return "application/pdf";
     if (ext === "csv") return "text/csv";
     if (ext === "xlsx")
@@ -5057,6 +5058,7 @@
     if (ext === "svg") return "SVG image";
     if (ext === "png") return "PNG image";
     if (ext === "jpg") return "JPEG image";
+    if (ext === "tif") return "TIFF image";
     if (ext === "pdf") return "PDF document";
     if (ext === "csv") return "CSV spreadsheet";
     if (ext === "xlsx") return "Excel workbook";
@@ -5065,7 +5067,7 @@
   }
   function cleanExportBase(name) {
     name = String(name || "").trim()
-      .replace(/\.(svg|pdf|png|jpe?g)$/i, "")
+      .replace(/\.(svg|pdf|png|jpe?g|tiff?)$/i, "")
       .replace(/[\/\\:*?"<>|\u0000-\u001f]+/g, "_")
       .replace(/[. ]+$/g, "")
       .substring(0, 100);
@@ -5076,13 +5078,13 @@
     return cleanExportBase(c && c.name ? c.name : "plot");
   }
   function exportAccessibleTitle() {
-    var c = activeChart();
+    var c = layDocForRead();
     var name = c && c.name ? String(c.name).trim() : "";
     if (!name) name = isLayoutTab(c) ? "Pandion Plots figure" : "Pandion Plots chart";
     return name;
   }
   function layoutAccessibleDescription() {
-    var c = activeChart();
+    var c = layDocForRead();
     if (!c || !isLayoutTab(c)) return "";
     var items = c.items || [];
     if (!items.length) return "Figure canvas with no placed items.";
@@ -5415,8 +5417,19 @@
       }
       base = { w: mw || 720, h: mh || 480 };
     } else base = currentExportSize();
-    var raster = fmt === "png" || fmt === "jpg";
+    var raster = fmt === "png" || fmt === "jpg" || fmt === "tif";
     var scale = raster ? dpi / 96 : 1;
+    // Every layout as one PDF: offered on a layout when the project has
+    // more than one, for PDF only.
+    var allField = el("ps-export-alllayouts-field");
+    if (allField) {
+      var lays = layoutDocs();
+      var showAll = fmt === "pdf" && !pinPins && isLayoutTab(activeChart()) && lays.length > 1;
+      allField.style.display = showAll ? "" : "none";
+      var allText = el("ps-export-alllayouts-text");
+      if (allText) allText.textContent = "Every layout in the project, one page each (" +
+        lays.length + " layouts)";
+    }
     var pxW = Math.max(1, Math.round(base.w * scale));
     var pxH = Math.max(1, Math.round(base.h * scale));
     var forcedWhite = fmt === "jpg";
@@ -6099,18 +6112,40 @@
     if (r.label) g.appendChild(layArrowLabelNode(doc, r.label, ox, oy, st));
     return g;
   }
-  function layoutExportSource(mode) {
+  // only (optional): the ids of the items to draw, in a box of their own
+  // around them (copy a selection as an image); every item otherwise.
+  function layoutExportSource(mode, only) {
     var ns = "http://www.w3.org/2000/svg";
     var doc = document.implementation.createDocument(ns, "svg", null);
-    var root = doc.documentElement;
+    var root = doc.documentElement, layer = root;
     root.setAttribute("xmlns", ns);
     root.setAttribute("xmlns:xlink", "http://www.w3.org/1999/xlink");
-    var page = layPage();
-    root.setAttribute("width", String(page.w));
-    root.setAttribute("height", String(page.h));
-    root.setAttribute("viewBox", "0 0 " + page.w + " " + page.h);
+    var page = layPage(), pick = null, outW = page.w, outH = page.h;
+    if (only && only.length) {
+      pick = {};
+      for (var oi = 0; oi < only.length; oi++) pick[only[oi]] = 1;
+      var b = null, all = layItems();
+      for (oi = 0; oi < all.length; oi++) {
+        if (!pick[all[oi].id]) continue;
+        var r = layItemRect(all[oi], page);
+        if (!b) b = { x: r.x, y: r.y, right: r.right, bottom: r.bottom };
+        else { b.x = Math.min(b.x, r.x); b.y = Math.min(b.y, r.y);
+               b.right = Math.max(b.right, r.right); b.bottom = Math.max(b.bottom, r.bottom); }
+      }
+      if (!b) b = { x: 0, y: 0, right: page.w, bottom: page.h };
+      var pad = 8;
+      outW = Math.max(1, Math.round(b.right - b.x + pad * 2));
+      outH = Math.max(1, Math.round(b.bottom - b.y + pad * 2));
+      layer = doc.createElementNS(ns, "g");
+      layer.setAttribute("transform", "translate(" + layNum2(pad - b.x) + " " +
+        layNum2(pad - b.y) + ")");
+    }
+    root.setAttribute("width", String(outW));
+    root.setAttribute("height", String(outH));
+    root.setAttribute("viewBox", "0 0 " + outW + " " + outH);
     var bg = effectiveExportBackground(mode, true);
-    addSvgBackground(doc, bg, page.w, page.h);
+    addSvgBackground(doc, bg, outW, outH);
+    if (layer !== root) root.appendChild(layer);
     // Chart panels and kept pages are WHITE PANELS on the canvas (the CSS
     // on data-kind chart and data-kept), and the export has to say the same
     // thing, or two overlapping panels export with the lower one showing
@@ -6126,27 +6161,28 @@
       r.setAttribute("width", String(Math.max(24, Number(it.w) || 240)));
       r.setAttribute("height", String(Math.max(24, Number(it.h) || 180)));
       r.setAttribute("fill", "#ffffff");
-      root.appendChild(r);
+      layer.appendChild(r);
     }
     var items = layItems();
     for (var i = 0; i < items.length; i++) {
       var item = items[i];
+      if (pick && !pick[item.id]) continue;
       if (item.kind === "chart" ||
           (item.kind === "image" && item.srcPin)) panelRect(item);
       if (item.kind === "box") {
-        root.appendChild(layoutBoxNode(doc, item));
+        layer.appendChild(layoutBoxNode(doc, item));
         continue;
       }
       if (item.kind === "arrow") {
-        root.appendChild(layoutArrowNode(doc, item));
+        layer.appendChild(layoutArrowNode(doc, item));
         continue;
       }
       if (item.kind === "timeline") {
-        root.appendChild(layoutTimelineNode(doc, item));
+        layer.appendChild(layoutTimelineNode(doc, item));
         continue;
       }
       if (item.kind === "text") {
-        root.appendChild(layoutTextNode(doc, item));
+        layer.appendChild(layoutTextNode(doc, item));
         continue;
       }
       if (item.kind === "image" && item.src) {
@@ -6170,7 +6206,7 @@
             nested.setAttribute("height",
               String(Math.max(24, Number(item.h) || 180)));
             nested.setAttribute("preserveAspectRatio", "xMidYMid meet");
-            root.appendChild(nested);
+            layer.appendChild(nested);
             continue;
           } catch (eInl) { /* fall through to the <image> path */ }
         }
@@ -6183,7 +6219,7 @@
         pic.setAttribute("href", item.src);
         pic.setAttributeNS("http://www.w3.org/1999/xlink",
           "xlink:href", item.src);
-        root.appendChild(pic);
+        layer.appendChild(pic);
         continue;
       }
       if (item.kind !== "chart") continue;
@@ -6202,13 +6238,13 @@
       nested.removeAttribute("aria-labelledby");
       nested.removeAttribute("style");
       stampSnapshotFonts(nested, snap);
-      root.appendChild(nested);
+      layer.appendChild(nested);
     }
     applySvgAccessibility(doc, exportAccessibleTitle(),
       exportAccessibleDescription());
     return {
       svg: serializeExportSvg(root),
-      w: page.w, h: page.h
+      w: outW, h: outH
     };
   }
   // Punch list B2. The on-screen canvas is honest about a panel it cannot
@@ -6219,7 +6255,7 @@
   // chart. Refuse and explain, per the house rule from the reshape work:
   // never drop something invisibly.
   function layUndrawablePanels() {
-    var lay = activeChart(), out = [];
+    var lay = layDocForRead(), out = [];
     if (!lay || !isLayoutTab(lay)) return out;
     var items = lay.items || [], seen = {};
     for (var i = 0; i < items.length; i++) {
@@ -6382,6 +6418,12 @@
         URL.revokeObjectURL(url);
         try { ctx.drawImage(img, 0, 0, w, h); }
         catch (e) { reject(new Error("The browser could not render the exported SVG.")); return; }
+        if (mime === "image/tiff") {
+          psTiffBlob(canvas, Number(dpi) || 96).then(function (blob) {
+            resolve({ blob: blob, width: w, height: h });
+          }, function () { reject(new Error("The browser could not encode the TIFF.")); });
+          return;
+        }
         canvas.toBlob(function (blob) {
           if (!blob) { reject(new Error("The browser could not encode the exported image.")); return; }
           psStampBlobDpi(blob, mime, Number(dpi) || 96).then(function (stamped) {
@@ -6406,6 +6448,207 @@
         family.indexOf("georgia") !== -1)
       return "times";
     return "helvetica";
+  }
+  // ---- Greek letters and symbols in PDF (Oct 2026, from Pandion
+  // Illustrations). The PDF's standard fonts encode only Western text
+  // (WinAnsi), so any other character garbled its text and upset the
+  // spacing of its whole line: an axis title "DeltaF/F (%)", "IL-1beta",
+  // "<= 5 uM", arrows, Ca2+. Greek, arrows and math now go to the standard
+  // Symbol font, which every PDF reader has; marks such as a check mark to
+  // ZapfDingbats; Unicode super- and subscripts are drawn as small raised
+  // or lowered runs; a few others are written out ("-|" for the inhibition
+  // sign); anything else becomes "?" rather than garbling its line. Every
+  // run names its own font, because svg2pdf keeps the previous run's font
+  // for a run that names none. Tables are built from character codes so
+  // the source stays plain ASCII.
+  var PDF_SYMBOL_CODES = {}, PDF_DINGBAT_CODES = {}, PDF_SUP = {}, PDF_SUB = {};
+  var PDF_PLAIN = {}, PDF_WINANSI_EXTRA = {};
+  var PDF_FONT_WIDTHS = { symbol: {}, zapfdingbats: {} };
+  (function () {
+    var i, lower = "abgdezhqiklmnxoprstufcyw", upper = "ABGDEZHQIKLMNXOPRSTUFCYW";
+    var lw = [631, 549, 549, 494, 439, 521, 411, 603, 329, 603, 549, 549, 576,
+              521, 549, 549, 521, 549, 603, 439, 576, 713, 686, 493, 686, 494];
+    var uw = [722, 667, 722, 612, 611, 763, 603, 722, 333, 631, 722, 686, 889,
+              722, 722, 768, 741, 556, 592, 611, 690, 439, 768, 645, 795, 611];
+    var az = "abcdefghijklmnopqrstuvwxyz", AZ = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    for (i = 0; i < 26; i++) {
+      PDF_FONT_WIDTHS.symbol[az.charAt(i)] = lw[i];
+      PDF_FONT_WIDTHS.symbol[AZ.charAt(i)] = uw[i];
+    }
+    // alpha..omega (final sigma, 0x3c2, sits between rho and sigma)
+    for (i = 0; i < 24; i++) {
+      PDF_SYMBOL_CODES[String.fromCharCode(0x3b1 + i + (i >= 17 ? 1 : 0))] = lower.charAt(i);
+      PDF_SYMBOL_CODES[String.fromCharCode(0x391 + i + (i >= 17 ? 1 : 0))] = upper.charAt(i);
+    }
+    var sym = [[0x3c2, "V"], [0x3d5, "j"], [0x3d1, "J"], [0x3d6, "v"], [0x2126, "W"],
+      [0x2200, '"'], [0x2203, "$"], [0x220b, "'"], [0x2217, "*"], [0x2212, "-"],
+      [0x2245, "@"], [0x2234, "\\"], [0x22a5, "^"], [0x223c, "~"],
+      [0x2032, 0xa2], [0x2264, 0xa3], [0x2044, 0xa4], [0x221e, 0xa5], [0x2663, 0xa7],
+      [0x2666, 0xa8], [0x2665, 0xa9], [0x2660, 0xaa], [0x2194, 0xab], [0x2190, 0xac],
+      [0x2191, 0xad], [0x2192, 0xae], [0x2193, 0xaf], [0x2033, 0xb2], [0x2265, 0xb3],
+      [0x221d, 0xb5], [0x2202, 0xb6], [0x2260, 0xb9], [0x2261, 0xba], [0x2248, 0xbb],
+      [0x21b5, 0xbf], [0x2135, 0xc0], [0x2297, 0xc4], [0x2295, 0xc5], [0x2205, 0xc6],
+      [0x2229, 0xc7], [0x222a, 0xc8], [0x2283, 0xc9], [0x2287, 0xca], [0x2284, 0xcb],
+      [0x2282, 0xcc], [0x2286, 0xcd], [0x2208, 0xce], [0x2209, 0xcf], [0x2220, 0xd0],
+      [0x2207, 0xd1], [0x220f, 0xd5], [0x221a, 0xd6], [0x22c5, 0xd7], [0x2227, 0xd9],
+      [0x2228, 0xda], [0x21d4, 0xdb], [0x21d0, 0xdc], [0x21d1, 0xdd], [0x21d2, 0xde],
+      [0x21d3, 0xdf], [0x25ca, 0xe0], [0x2329, 0xe1], [0x2211, 0xe5], [0x232a, 0xf1],
+      [0x222b, 0xf2]];
+    for (i = 0; i < sym.length; i++)
+      PDF_SYMBOL_CODES[String.fromCharCode(sym[i][0])] =
+        typeof sym[i][1] === "number" ? String.fromCharCode(sym[i][1]) : sym[i][1];
+    // Advance widths (1/1000 em) from Adobe's metrics for the codes above
+    // that are not letters; jsPDF carries only a few of them.
+    var symW = [['"', 713], ["$", 549], ["'", 439], ["*", 500], ["-", 549], ["@", 549],
+      ["\\", 863], ["^", 658], ["~", 549], [0xa2, 247], [0xa3, 549], [0xa4, 167],
+      [0xa5, 713], [0xa7, 753], [0xa8, 753], [0xa9, 753], [0xaa, 753], [0xab, 1042],
+      [0xac, 987], [0xad, 603], [0xae, 987], [0xaf, 603], [0xb2, 411], [0xb3, 549],
+      [0xb5, 713], [0xb6, 494], [0xb9, 549], [0xba, 549], [0xbb, 549], [0xbf, 658],
+      [0xc0, 823], [0xc4, 768], [0xc5, 768], [0xc6, 823], [0xc7, 768], [0xc8, 768],
+      [0xc9, 713], [0xca, 713], [0xcb, 713], [0xcc, 713], [0xcd, 713], [0xce, 713],
+      [0xcf, 713], [0xd0, 768], [0xd1, 713], [0xd5, 823], [0xd6, 549], [0xd7, 250],
+      [0xd9, 603], [0xda, 603], [0xdb, 1042], [0xdc, 987], [0xdd, 603], [0xde, 987],
+      [0xdf, 603], [0xe0, 494], [0xe1, 329], [0xe5, 713], [0xf1, 329], [0xf2, 274]];
+    for (i = 0; i < symW.length; i++)
+      PDF_FONT_WIDTHS.symbol[typeof symW[i][0] === "number"
+        ? String.fromCharCode(symW[i][0]) : symW[i][0]] = symW[i][1];
+    var ding = [[0x2713, "3", 755], [0x2714, "4", 846], [0x2715, "5", 762],
+      [0x2716, "6", 761], [0x2717, "7", 571], [0x2718, "8", 677], [0x2605, "H", 816],
+      [0x25cf, "l", 791], [0x25a0, "n", 761], [0x25b2, "s", 892], [0x25bc, "t", 892],
+      [0x25c6, "u", 788]];
+    for (i = 0; i < ding.length; i++) {
+      PDF_DINGBAT_CODES[String.fromCharCode(ding[i][0])] = ding[i][1];
+      PDF_FONT_WIDTHS.zapfdingbats[ding[i][1]] = ding[i][2];
+    }
+    var en = String.fromCharCode(0x2013);
+    var sup = [[0x2070, "0"], [0xb9, "1"], [0xb2, "2"], [0xb3, "3"], [0x2074, "4"],
+      [0x2075, "5"], [0x2076, "6"], [0x2077, "7"], [0x2078, "8"], [0x2079, "9"],
+      [0x207a, "+"], [0x207b, en], [0x207c, "="], [0x207d, "("], [0x207e, ")"],
+      [0x207f, "n"], [0x2071, "i"]];
+    for (i = 0; i < sup.length; i++) PDF_SUP[String.fromCharCode(sup[i][0])] = sup[i][1];
+    var sub = [[0x2080, "0"], [0x2081, "1"], [0x2082, "2"], [0x2083, "3"], [0x2084, "4"],
+      [0x2085, "5"], [0x2086, "6"], [0x2087, "7"], [0x2088, "8"], [0x2089, "9"],
+      [0x208a, "+"], [0x208b, en], [0x208c, "="], [0x208d, "("], [0x208e, ")"]];
+    for (i = 0; i < sub.length; i++) PDF_SUB[String.fromCharCode(sub[i][0])] = sub[i][1];
+    var plain = [[0x21cc, "<=>"], [0x22a3, "-|"], [0x2642, "(m)"], [0x2640, "(f)"],
+      [0x2197, "/"], [0x2198, "\\"], [0x21a6, "|->"], [0x2195, "|"], [0x2213, "-+"],
+      [0x226a, "<<"], [0x226b, ">>"], [0x2243, "~="], [0x2235, "..."], [0x22ef, "..."],
+      [0x25cb, "o"], [0x25a1, "[]"], [0x25b3, "/\\"], [0x25c7, "<>"], [0x2218, "o"],
+      [0x25b6, ">"], [0x25c0, "<"]];
+    for (i = 0; i < plain.length; i++) PDF_PLAIN[String.fromCharCode(plain[i][0])] = plain[i][1];
+    var extra = [0x20ac, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030,
+      0x160, 0x2039, 0x152, 0x17d, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013,
+      0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0x17e, 0x178];
+    for (i = 0; i < extra.length; i++) PDF_WINANSI_EXTRA[String.fromCharCode(extra[i])] = 1;
+  })();
+  function pdfWinAnsi(c) {
+    var n = c.charCodeAt(0);
+    return (n >= 0x20 && n <= 0x7e) || (n >= 0xa0 && n <= 0xff) ||
+      PDF_WINANSI_EXTRA.hasOwnProperty(c);
+  }
+  // A text node's characters in pieces, each drawable in one PDF font,
+  // raised or lowered. Surrogate pairs (one character outside the BMP)
+  // stay together and, having no font, become "?".
+  function pdfPieces(text) {
+    var out = [], s = String(text), i = 0;
+    while (i < s.length) {
+      var c = s.charAt(i), code = s.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdbff && i + 1 < s.length) { c = s.substr(i, 2); i += 2; }
+      else i += 1;
+      var kind, put;
+      if (PDF_SUP.hasOwnProperty(c)) { kind = "sup"; put = PDF_SUP[c]; }
+      else if (PDF_SUB.hasOwnProperty(c)) { kind = "sub"; put = PDF_SUB[c]; }
+      else if (c.length === 1 && pdfWinAnsi(c)) { kind = "text"; put = c; }
+      else if (PDF_SYMBOL_CODES.hasOwnProperty(c)) { kind = "symbol"; put = PDF_SYMBOL_CODES[c]; }
+      else if (PDF_DINGBAT_CODES.hasOwnProperty(c)) { kind = "zapfdingbats"; put = PDF_DINGBAT_CODES[c]; }
+      else { kind = "text"; put = PDF_PLAIN.hasOwnProperty(c) ? PDF_PLAIN[c] : "?"; }
+      var last = out[out.length - 1];
+      if (last && last.kind === kind) last.text += put;
+      else out.push({ kind: kind, text: put });
+    }
+    // svg2pdf drops the leading space of a run that follows another, which
+    // closed up "-> Ca" to "->Ca"; a space that follows a symbol, mark or
+    // raised run ends that run instead (every PDF font has a space).
+    for (var k = 1; k < out.length; k++) {
+      if (out[k].kind !== "text" || out[k - 1].kind === "text") continue;
+      var m = /^\s+/.exec(out[k].text);
+      if (!m) continue;
+      out[k - 1].text += m[0];
+      out[k].text = out[k].text.slice(m[0].length);
+      if (!out[k].text) { out.splice(k, 1); k--; }
+    }
+    return out;
+  }
+  // How far a raised or lowered piece sits from the baseline, at 70% size.
+  var PDF_SHIFT = { sup: -0.36, sub: 0.18 };
+  function pdfOwnAttr(el, name) {
+    for (var node = el; node && node.nodeType === 1; node = node.parentNode) {
+      var v = node.getAttribute(name);
+      if (v) return v;
+    }
+    return null;
+  }
+  // Every text node of the document, split where its font must change.
+  // Runs after normalizePdfFonts, which maps families to the core fonts
+  // and would fold "symbol" into helvetica if it ran after this.
+  function pdfSplitSymbolRuns(root) {
+    var doc = root.ownerDocument, texts = root.querySelectorAll("text"), t, n;
+    for (t = 0; t < texts.length; t++) {
+      var walker = doc.createTreeWalker(texts[t], 4), nodes = [];
+      while (walker.nextNode()) nodes.push(walker.currentNode);
+      for (n = 0; n < nodes.length; n++) {
+        var node = nodes[n], pieces = pdfPieces(node.data);
+        if (pieces.length <= 1 && (!pieces.length || pieces[0].kind === "text")) {
+          if (pieces.length && pieces[0].text !== node.data) node.data = pieces[0].text;
+          continue;
+        }
+        var owner = node.parentNode;
+        var family = pdfCoreFont(pdfOwnAttr(owner, "font-family") || "sans-serif");
+        var wgt = pdfOwnAttr(owner, "font-weight");
+        var weight = parseInt(wgt, 10) >= 600 || wgt === "bold" ? "bold" : "normal";
+        var slant = pdfOwnAttr(owner, "font-style") === "italic" ? "italic" : "normal";
+        var size = parseFloat(pdfOwnAttr(owner, "font-size")) || 16;
+        var shift = 0, runs = [], p;
+        for (p = 0; p < pieces.length; p++) {
+          var piece = pieces[p];
+          var span = doc.createElementNS("http://www.w3.org/2000/svg", "tspan");
+          var target = (PDF_SHIFT[piece.kind] || 0) * size;
+          if (target !== shift) {
+            span.setAttribute("dy", layNum2(target - shift));
+            shift = target;
+          }
+          var special = piece.kind === "symbol" || piece.kind === "zapfdingbats";
+          span.setAttribute("font-family", special ? piece.kind : family);
+          span.setAttribute("font-weight", special ? "normal" : weight);
+          span.setAttribute("font-style", special ? "normal" : slant);
+          span.setAttribute("font-size", layNum2(PDF_SHIFT[piece.kind] ? size * 0.7 : size));
+          span.textContent = piece.text;
+          runs.push(span);
+        }
+        for (p = 0; p < runs.length; p++) owner.insertBefore(runs[p], node);
+        owner.removeChild(node);
+        // Back to the baseline for whatever follows on this line.
+        var next = runs[runs.length - 1].nextSibling;
+        if (shift && next && next.nodeType === 1 && !next.hasAttribute("y"))
+          next.setAttribute("dy", layNum2((Number(next.getAttribute("dy")) || 0) - shift));
+      }
+    }
+  }
+  // jsPDF knows only a few of Symbol's and ZapfDingbats' widths; svg2pdf
+  // lays text out with them, so the rest are filled in.
+  function pdfAddSymbolWidths(pdf) {
+    for (var name in PDF_FONT_WIDTHS) {
+      if (!PDF_FONT_WIDTHS.hasOwnProperty(name)) continue;
+      var font = null;
+      try { font = pdf.internal.getFont(name, "normal"); } catch (e) { font = null; }
+      var widths = font && font.metadata && font.metadata.Unicode &&
+        font.metadata.Unicode.widths;
+      if (!widths) continue;
+      var scale = (widths.fof == null ? 100 : widths.fof) / 1000;
+      var table = PDF_FONT_WIDTHS[name];
+      for (var c in table) if (table.hasOwnProperty(c))
+        widths[c.charCodeAt(0)] = table[c] * scale;
+    }
   }
   function normalizePdfFonts(root) {
     var text = root.querySelectorAll("text");
@@ -6534,6 +6777,7 @@
             ? words.join(" ") : caption.textContent);
         }
         normalizePdfFonts(svgDoc.documentElement);
+        pdfSplitSymbolRuns(svgDoc.documentElement);
       } catch (e) {
         reject(e);
         return;
@@ -6549,6 +6793,7 @@
           compress: true,
           putOnlyUsedFonts: true
         });
+        pdfAddSymbolWidths(pdf);
         pdf.setProperties({
           title: pdfTitle,
           subject: pdfDescription.substring(0, 2000),
@@ -6590,9 +6835,171 @@
       return rasterizeExport(source, "image/png", dpi).then(function (x) { return x.blob; });
     if (format === "jpg")
       return rasterizeExport(source, "image/jpeg", dpi).then(function (x) { return x.blob; });
+    if (format === "tif")
+      return rasterizeExport(source, "image/tiff", dpi).then(function (x) { return x.blob; });
     if (format === "pdf")
       return vectorPdfBlob(source);
     return Promise.reject(new Error("Unsupported export format."));
+  }
+  // ---- TIFF (Oct 2026, from Pandion Illustrations), the raster many
+  // journals ask for: baseline little-endian, 8 bits per sample, RGB (RGBA
+  // with unassociated alpha when any pixel is transparent), one strip per
+  // 64 KB of rows, Deflate where the browser has CompressionStream and
+  // uncompressed otherwise, the resolution written as dots per inch.
+  function psTiffBlob(canvas, dpi) {
+    var w = canvas.width, h = canvas.height;
+    var data = canvas.getContext("2d").getImageData(0, 0, w, h).data;
+    var alpha = false, i;
+    for (i = 3; i < data.length; i += 4) if (data[i] < 255) { alpha = true; break; }
+    var spp = alpha ? 4 : 3, pixels = new Uint8Array(w * h * spp), q = 0;
+    for (i = 0; i < data.length; i += 4) {
+      pixels[q++] = data[i]; pixels[q++] = data[i + 1]; pixels[q++] = data[i + 2];
+      if (alpha) pixels[q++] = data[i + 3];
+    }
+    var rowsPerStrip = Math.max(1, Math.floor(65536 / (w * spp))), strips = [];
+    for (var y = 0; y < h; y += rowsPerStrip) {
+      var rows = Math.min(rowsPerStrip, h - y);
+      strips.push(pixels.subarray(y * w * spp, (y + rows) * w * spp));
+    }
+    var compress = typeof window.CompressionStream === "function";
+    function pack(bytes) {
+      if (!compress) return Promise.resolve(bytes);
+      var cs = new window.CompressionStream("deflate");
+      var writer = cs.writable.getWriter();
+      writer.write(bytes); writer.close();
+      return new Response(cs.readable).arrayBuffer().then(function (buf) {
+        return new Uint8Array(buf);
+      });
+    }
+    return Promise.all(strips.map(pack)).then(function (packed) {
+      return psTiffAssemble(w, h, spp, alpha, Number(dpi) || 96, packed, compress,
+        rowsPerStrip);
+    });
+  }
+  function psTiffAssemble(w, h, spp, alpha, dpi, strips, compressed, rowsPerStrip) {
+    var software = "Pandion Plots", i, j;
+    // [tag, type (2 ascii, 3 short, 4 long, 5 rational), values]
+    var bits = []; for (i = 0; i < spp; i++) bits.push(8);
+    var sizes = []; for (i = 0; i < strips.length; i++) sizes.push(strips[i].length);
+    var entries = [
+      [256, 4, [w]], [257, 4, [h]], [258, 3, bits], [259, 3, [compressed ? 8 : 1]],
+      [262, 3, [2]], [273, 4, null], [277, 3, [spp]], [278, 4, [rowsPerStrip]],
+      [279, 4, sizes], [282, 5, [dpi, 1]], [283, 5, [dpi, 1]], [284, 3, [1]],
+      [296, 3, [2]], [305, 2, software]
+    ];
+    if (alpha) entries.push([338, 3, [2]]);
+    var typeSize = { 2: 1, 3: 2, 4: 4, 5: 8 };
+    function countOf(e) {
+      if (e[1] === 2) return e[2].length + 1;
+      if (e[0] === 273) return strips.length;
+      return e[1] === 5 ? e[2].length / 2 : e[2].length;
+    }
+    var pos = 8 + 2 + 12 * entries.length + 4, places = [];
+    for (i = 0; i < entries.length; i++) {
+      var bytes = countOf(entries[i]) * typeSize[entries[i][1]];
+      if (bytes > 4) { places[i] = pos; pos += bytes + (bytes % 2); }
+    }
+    var offsets = [];
+    for (i = 0; i < strips.length; i++) { offsets.push(pos); pos += strips[i].length + (strips[i].length % 2); }
+    entries[5][2] = offsets;
+    var buf = new ArrayBuffer(pos), view = new DataView(buf), out = new Uint8Array(buf);
+    out[0] = 73; out[1] = 73; view.setUint16(2, 42, true); view.setUint32(4, 8, true);
+    view.setUint16(8, entries.length, true);
+    function writeValues(e, at) {
+      var vals = e[2];
+      if (e[1] === 2) {
+        for (j = 0; j < vals.length; j++) out[at + j] = vals.charCodeAt(j) & 0xff;
+        out[at + vals.length] = 0;
+        return;
+      }
+      for (j = 0; j < vals.length; j++) {
+        if (e[1] === 3) view.setUint16(at + j * 2, vals[j], true);
+        else view.setUint32(at + j * 4, vals[j], true);
+      }
+    }
+    for (i = 0; i < entries.length; i++) {
+      var at = 10 + i * 12, e = entries[i];
+      view.setUint16(at, e[0], true);
+      view.setUint16(at + 2, e[1], true);
+      view.setUint32(at + 4, countOf(e), true);
+      if (places[i] != null) { view.setUint32(at + 8, places[i], true); writeValues(e, places[i]); }
+      else writeValues(e, at + 8);
+    }
+    view.setUint32(10 + entries.length * 12, 0, true);
+    for (i = 0; i < strips.length; i++) out.set(strips[i], offsets[i]);
+    return new Blob([buf], { type: "image/tiff" });
+  }
+  // Every layout in the project as one PDF, a page per layout at its own
+  // size, each page a tagged Figure with the layout's description.
+  function layoutDocs() {
+    var all = PROJECT.charts || [], out = [];
+    for (var i = 0; i < all.length; i++) if (isLayoutTab(all[i])) out.push(all[i]);
+    return out;
+  }
+  function exportAllLayoutsPdf(mode) {
+    var JsPDF = window.jspdf && window.jspdf.jsPDF;
+    if (!JsPDF || !JsPDF.API || typeof JsPDF.API.svg !== "function")
+      return Promise.reject(new Error("The PDF exporter did not load. Reload and try again."));
+    var docs = layoutDocs();
+    if (!docs.length) return Promise.reject(new Error("There is no layout to export."));
+    var pdf = null, drawFigure = null, chain = Promise.resolve(), names = [];
+    for (var i = 0; i < docs.length; i++) names.push(docs[i].name || "Layout");
+    docs.forEach(function (doc) {
+      chain = chain.then(function () {
+        return new Promise(function (resolve, reject) {
+          ensureSnapshotsThen(function () {
+            var page = null;
+            try {
+              page = layWithDoc(doc, function () {
+                var bad = layUndrawablePanels();
+                if (bad.length) throw new Error("Export stopped: " + (doc.name || "a layout") +
+                  " has " + bad.length + (bad.length === 1 ? " panel" : " panels") +
+                  " with no chart to draw. " + bad.map(function (b) {
+                    return b.name + " " + b.why + ".";
+                  }).join(" "));
+                var source = layoutExportSource(mode);
+                var desc = doc === activeChart() ? exportAccessibleDescription()
+                  : (typeof doc.exportDescription === "string" && doc.exportDescription.trim()) ||
+                    generatedExportDescription();
+                return { source: source, desc: desc };
+              });
+            } catch (e) { reject(e); return; }
+            var svgDoc;
+            try {
+              svgDoc = parseExportSvg(page.source.svg);
+              normalizePdfFonts(svgDoc.documentElement);
+              pdfSplitSymbolRuns(svgDoc.documentElement);
+            } catch (e) { reject(e); return; }
+            var pageW = Math.max(1, page.source.w * 72 / 96);
+            var pageH = Math.max(1, page.source.h * 72 / 96);
+            var orient = pageW >= pageH ? "landscape" : "portrait";
+            try {
+              if (!pdf) {
+                pdf = new JsPDF({ orientation: orient, unit: "pt", format: [pageW, pageH],
+                                  compress: true, putOnlyUsedFonts: true });
+                pdf.setProperties({ title: (PROJECT.name || "Pandion Plots") + " - Layouts",
+                  subject: names.join("; ").substring(0, 2000), creator: appStamp() });
+                pdfAddSymbolWidths(pdf);
+                drawFigure = tagPdfFigures(pdf);
+              } else pdf.addPage([pageW, pageH], orient);
+            } catch (e) { reject(new Error("The vector PDF document could not be created.")); return; }
+            drawFigure(page.desc, function () {
+              return pdf.svg(svgDoc.documentElement, { x: 0, y: 0, width: pageW,
+                height: pageH, loadExternalStyleSheets: false });
+            }).then(resolve, function (e) {
+              try { console.warn("Pandion Plots vector PDF conversion failed", e); } catch (ignore) {}
+              reject(new Error((doc.name || "A layout") +
+                " contains SVG content the vector PDF exporter could not convert. " +
+                "SVG export will preserve it exactly."));
+            });
+          }, doc);
+        });
+      });
+    });
+    return chain.then(function () {
+      try { return pdf.output("blob"); }
+      catch (e) { throw new Error("The vector PDF could not be encoded."); }
+    });
   }
   // Copy the active chart or layout to the clipboard as a crisp PNG
   // (Tier 1 feature: the everyday paste-into-slides motion). Reuses the
@@ -7771,6 +8178,91 @@
       }).then(done, failed);
     }
   }
+  // Copy as SVG (Oct 2026, from Pandion Illustrations): the export's own
+  // vector markup on the clipboard, as image/svg+xml where the browser
+  // offers it and as text otherwise, so a figure pastes into an editor
+  // that takes vectors (Illustrator, Inkscape, Affinity) still editable.
+  function copyActiveAsSvg() {
+    var ws = appWorkspace();
+    if (ws === "data" || !workspaceDocument(ws)) return Promise.resolve("unavailable");
+    if (!navigator.clipboard) {
+      showToast("This browser does not offer clipboard writing - use Export instead.", true);
+      return Promise.resolve("unsupported");
+    }
+    var what = isLayoutTab(activeChart()) ? "Layout" : "Chart";
+    function done() {
+      showToast(what + " copied as SVG - paste it into a vector editor or a document.");
+      return "copied";
+    }
+    function failed(e) {
+      showToast("Could not copy the SVG (" + String(e && e.message || e) +
+        ") - use Export instead.", true);
+      return "failed";
+    }
+    var svgPromise = collectExportSource("shown").then(function (source) {
+      return '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n' + source.svg;
+    });
+    var rich = false;
+    try {
+      rich = typeof window.ClipboardItem !== "undefined" && navigator.clipboard.write &&
+        (typeof window.ClipboardItem.supports !== "function" ||
+         window.ClipboardItem.supports("image/svg+xml"));
+    } catch (e) { rich = false; }
+    if (rich) {
+      try {
+        var item = new window.ClipboardItem({
+          "image/svg+xml": svgPromise.then(function (t) {
+            return new Blob([t], { type: "image/svg+xml" }); }),
+          "text/plain": svgPromise.then(function (t) {
+            return new Blob([t], { type: "text/plain" }); })
+        });
+        return navigator.clipboard.write([item]).then(done, failed);
+      } catch (e) {
+        return svgPromise.then(function (t) {
+          return navigator.clipboard.write([new window.ClipboardItem({
+            "image/svg+xml": new Blob([t], { type: "image/svg+xml" }),
+            "text/plain": new Blob([t], { type: "text/plain" }) })]);
+        }).then(done, failed);
+      }
+    }
+    return svgPromise.then(function (t) {
+      return navigator.clipboard.writeText(t);
+    }).then(done, failed);
+  }
+  // Copy a layout selection as an image: the chosen items in a box of
+  // their own, at the same 2x the whole-figure copy uses.
+  function layCopySelectionAsImage() {
+    var ids = laySelectedIds();
+    if (!isLayoutTab(activeChart()) || !ids.length) {
+      showToast("Select something on the layout to copy it as an image.", true);
+      return Promise.resolve("unavailable");
+    }
+    var blocked = copyImageBlockedReason();
+    if (blocked) { showToast(blocked, true); return Promise.resolve("unsupported"); }
+    var blobPromise = new Promise(function (resolve, reject) {
+      ensureSnapshotsThen(function () {
+        try { resolve(layoutExportSource("shown", ids)); } catch (e) { reject(e); }
+      });
+    }).then(function (source) { return exportBlobFor("png", source, COPY_IMAGE_DPI); });
+    function done() {
+      showToast((ids.length === 1 ? "The item" : ids.length + " items") +
+        " copied as an image - paste it into slides or a document.");
+      return "copied";
+    }
+    function failed(e) {
+      showToast("Could not copy the image (" + String(e && e.message || e) +
+        ") - use Export instead.", true);
+      return "failed";
+    }
+    try {
+      var item = new window.ClipboardItem({ "image/png": blobPromise });
+      return navigator.clipboard.write([item]).then(done, failed);
+    } catch (e) {
+      return blobPromise.then(function (blob) {
+        return navigator.clipboard.write([new window.ClipboardItem({ "image/png": blob })]);
+      }).then(done, failed);
+    }
+  }
   // Punch list item 6. The app could read CSV, TSV, xlsx, .omv and .pand and
   // write only .pand and images, so a student could clean a table, retype
   // columns, add computed variables and reshape long-to-wide, then not be able
@@ -7919,17 +8411,22 @@
     el("ps-export-name").value = base;
     saveExportPrefs();
     if (EXPORT_PIN_SCOPE) { runPinExport(format, dpi, base); return; }
+    var allField = el("ps-export-alllayouts-field");
+    var allLayouts = format === "pdf" && isLayoutTab(activeChart()) && allField &&
+      allField.style.display !== "none" && !!el("ps-export-alllayouts").checked;
     EXPORT_BUSY = true;
     el("ps-export-go").disabled = true;
     el("ps-export-go").textContent = "Preparing...";
     setExportStatus("Preparing " + filename + "...", false);
-    collectExportSource(bgMode)
-      .then(function (source) {
-        setExportStatus(format === "svg"
-          ? "Preparing file..."
-          : "Rendering " + filename + "...", false);
-        return exportBlobFor(format, source, dpi);
-      })
+    var making = allLayouts
+      ? exportAllLayoutsPdf(bgMode)
+      : collectExportSource(bgMode).then(function (source) {
+          setExportStatus(format === "svg"
+            ? "Preparing file..."
+            : "Rendering " + filename + "...", false);
+          return exportBlobFor(format, source, dpi);
+        });
+    making
       .then(function (blob) {
         setExportStatus("Choose where to save " + filename + "...", false);
         return saveExportBlob(blob, filename, format);
@@ -9751,6 +10248,7 @@
           pdf.setProperties({
             title: (PROJECT.name || "Pandion Plots") + " - Notebook",
             creator: appStamp() });
+          pdfAddSymbolWidths(pdf);
           drawFigure = tagPdfFigures(pdf);
         } else {
           pdf.addPage([d.w, d.h], d.w >= d.h ? "landscape" : "portrait");
@@ -9783,6 +10281,7 @@
         return drawFigure(description, function () {
           if (sdoc) {
             normalizePdfFonts(sdoc.documentElement);
+            pdfSplitSymbolRuns(sdoc.documentElement);
             return pdf.svg(sdoc.documentElement,
               { x: 0, y: 0, width: d.w, height: d.h,
                 loadExternalStyleSheets: false });
@@ -10880,8 +11379,8 @@
   }
   // Render any placed-but-unsnapshotted charts through the offscreen
   // host, one per tick, then draw the layout.
-  function ensureSnapshotsThen(done) {
-    var layTab = activeChart();
+  function ensureSnapshotsThen(done, forDoc) {
+    var layTab = forDoc || activeChart();
     var need = [];
     var items = (layTab.items || []);
     for (var i = 0; i < items.length; i++) {
@@ -22188,23 +22687,33 @@
     return c;
   }
   function layPage() {
-    var c = activeChart();
+    var c = layDocForRead();
     if (!isLayoutTab(c)) return { preset: "canvas", w: 1008, h: 672, margin: 32 };
     layNormalizeLayout(c);
     return c.page;
   }
   function layView() {
-    var c = activeChart();
+    var c = layDocForRead();
     if (!isLayoutTab(c)) return { zoom: "fit", grid: 8, showGrid: true,
                                   snap: true, guides: true, margins: true };
     layNormalizeLayout(c);
     return c.view;
   }
   function layItems() {
-    var c = activeChart();
+    var c = layDocForRead();
     if (!isLayoutTab(c)) return [];
     layNormalizeLayout(c);
     return c.items;
+  }
+  // Another layout stands in for the open one while its page is exported
+  // (every layout as one PDF): the layout readers below answer for it. Set
+  // only inside layWithDoc, synchronously.
+  var LAY_DOC_OVERRIDE = null;
+  function layDocForRead() { return LAY_DOC_OVERRIDE || activeChart(); }
+  function layWithDoc(doc, fn) {
+    var prev = LAY_DOC_OVERRIDE;
+    LAY_DOC_OVERRIDE = doc;
+    try { return fn(); } finally { LAY_DOC_OVERRIDE = prev; }
   }
   // A scratch list stands in for the layout's items while a diagram wizard
   // measures and previews what it will add: arrows attach by id, and these
@@ -27118,6 +27627,7 @@
   }
   function layItemMenuItems(id) {
     var out = [
+      { label: "Copy as image", command: "copy-selection-image" },
       { label: "Duplicate", command: "duplicate-selection",
         shortcut: "Cmd/Ctrl+D" },
       { label: "Delete", command: "delete-selection" },
@@ -35305,6 +35815,8 @@
       { label: "Replace in data\u2026", command: "replace-data" },
       "separator",
       { label: "Copy as image", command: "copy-image" },
+      { label: "Copy as SVG", command: "copy-svg" },
+      { label: "Copy selection as image", command: "copy-selection-image", layoutOnly: true },
       "separator",
       { label: "Rename document\u2026", shortcut: "F2", command: "rename-document" },
       { label: "Duplicate document", shortcut: "Cmd/Ctrl+D", command: "duplicate-document" },
@@ -35527,6 +36039,9 @@
     if (item && item.command === "copy-image")
       return appWorkspace() === "layout"
         ? "Copy layout as image" : "Copy chart as image";
+    if (item && item.command === "copy-svg")
+      return appWorkspace() === "layout"
+        ? "Copy layout as SVG" : "Copy chart as SVG";
     if (item && item.command === "export") {
       var ws = appWorkspace();
       return ws === "data" ? "Export data as CSV\u2026"
@@ -36037,6 +36552,14 @@
       return appWorkspace() !== "data" && !!workspaceDocument(appWorkspace()) &&
         !!(navigator.clipboard && navigator.clipboard.write &&
            typeof window.ClipboardItem !== "undefined");
+    if (command === "copy-svg")
+      return appWorkspace() !== "data" && !!workspaceDocument(appWorkspace()) &&
+        !!(navigator.clipboard && (navigator.clipboard.write || navigator.clipboard.writeText));
+    if (command === "copy-selection-image")
+      return appWorkspace() === "layout" && isLayoutTab(activeChart()) &&
+        laySelectedIds().length > 0 &&
+        !!(navigator.clipboard && navigator.clipboard.write &&
+           typeof window.ClipboardItem !== "undefined");
     if (command === "rename-document" || command === "duplicate-document")
       return !!doc;
     if (command === "delete-document")
@@ -36144,6 +36667,15 @@
       return appWorkspace() === "data"
         ? "Open a chart or layout to copy it as an image"
         : copyImageBlockedReason();
+    if (command === "copy-svg")
+      return appWorkspace() === "data"
+        ? "Open a chart or layout to copy it as SVG"
+        : "This browser does not offer clipboard writing - use Export instead.";
+    if (command === "copy-selection-image")
+      return appWorkspace() !== "layout" || !isLayoutTab(activeChart())
+        ? "Open a layout and select something to copy it as an image"
+        : !laySelectedIds().length ? "Select something on the layout first"
+        : copyImageBlockedReason();
     if (command === "rename-document" || command === "duplicate-document")
       return "No document is selected";
     if (command === "delete-document") return "A project must keep at least one document";
@@ -36188,6 +36720,8 @@
     else if (command === "export-data") exportDataCsv();
     else if (command === "export-data-xlsx") exportDataXlsx();
     else if (command === "copy-image") copyActiveAsImage();
+    else if (command === "copy-svg") copyActiveAsSvg();
+    else if (command === "copy-selection-image") layCopySelectionAsImage();
     else if (command === "undo" || command === "redo") {
       var back = command === "undo", scope = undoScope();
       if (scope === "data") { if (back) dataUndo(); else dataRedo(); }
@@ -37715,7 +38249,8 @@
         // gesture the Notebook pages have, placing the LIVE panel.
         var sendChartId = (activeChart() || {}).id;
         items = [
-          { label: "Copy as image", command: "copy-image" }
+          { label: "Copy as image", command: "copy-image" },
+          { label: "Copy as SVG", command: "copy-svg" }
         ].concat(pinItems, [
           { label: "Send to layout\u2026", key: "chart-send",
             action: function () {
@@ -38105,6 +38640,9 @@
         return exportBlobFor(format || "svg", source, dpi || 300);
       });
     },
+    exportLayoutsPdf: exportAllLayoutsPdf,
+    copyActiveAsSvg: copyActiveAsSvg,
+    copySelectionAsImage: layCopySelectionAsImage,
     render: render
   };
 

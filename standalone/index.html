@@ -2411,7 +2411,7 @@
     outline-offset: 0;
   }
   .ps-export-formats {
-    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px;
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px;
   }
   .ps-export-format { position: relative; min-width: 0; }
   .ps-export-format input {
@@ -6968,7 +6968,20 @@
             <input type="radio" name="ps-export-format" value="jpg">
             <span><strong>JPG</strong>Compact</span>
           </label>
+          <label class="ps-export-format">
+            <input type="radio" name="ps-export-format" value="tif">
+            <span><strong>TIFF</strong>Journals</span>
+          </label>
         </div>
+      </div>
+      <!-- Layouts only, PDF only, more than one layout (Oct 2026): the
+           whole figure set as one document, a page per layout at its own
+           page size. -->
+      <div class="ps-export-field" id="ps-export-alllayouts-field" style="display:none;">
+        <label class="ps-export-check">
+          <input type="checkbox" id="ps-export-alllayouts">
+          <span id="ps-export-alllayouts-text">Every layout in the project, one page each</span>
+        </label>
       </div>
       <label class="ps-export-field" style="display:block;">
         <span class="ps-export-label">Filename</span>

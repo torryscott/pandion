@@ -8,6 +8,17 @@ punch lists are maintainer-local and not published with this repo.
 
 ## Status
 
+- Output and polish, from Illustrations (Oct 16, 2026): Greek letters,
+  arrows, math signs and Unicode super- and subscripts come out right in
+  every PDF (the standard Symbol and ZapfDingbats fonts, raised and
+  lowered runs, each run naming its own font; charts' axis titles too);
+  TIFF export (8-bit RGB or RGBA, Deflate, the resolution written in);
+  every layout of a project as one PDF, a page per layout; Copy as SVG
+  for charts and layouts; and copy a layout selection as an image.
+  Verified by `pdf-symbols-check` (pypdf reads the Greek back) and
+  `export-formats-check` (the TIFF's tags, the two-page PDF, both
+  clipboard copies), each red on the tree before it.
+
 - Diagram wizards (Oct 16, 2026): the pieces of the Pandion Illustrations
   app worth keeping, ported into Layouts without its art library. Add part
   gains Diagram wizards (an experimental timeline from its days, phases and

@@ -1990,7 +1990,7 @@ workspaces, the data grid, saving); press <kbd>F1</kbd>, or choose
   <figcaption>Export plot: format, filename, and destination.</figcaption>
 </figure>
 <ul>
-<li><b>Format:</b> SVG, PDF, PNG, JPG. (SVG and PDF are vector, so they stay sharp at any size; use them for papers. PNG / JPG add a <b>DPI</b> choice: Screen (96) / 150 / Print (300, the default) / 600, plus Hi-res (1200) for JPG only.)</li>
+<li><b>Format:</b> SVG, PDF, PNG, JPG. (SVG and PDF are vector, so they stay sharp at any size; use them for papers. PNG / JPG add a <b>DPI</b> choice: Screen (96) / 150 / Print (300, the default) / 600, plus Hi-res (1200) for JPG only.) <span data-channel="app">The app adds TIFF; see Exporting from the app.</span></li>
 <li><b>Filename</b> and <b>Save to</b> (Downloads / Desktop / Documents) are remembered. Files are never overwritten; a duplicate name gets " (2)", " (3)"…</li>
 <li>After <b>Save</b>, the result appears in the small <b>Export Status</b> item under the chart: "Saved &lt;filename&gt; to &lt;folder&gt;".</li>
 </ul>
@@ -2008,10 +2008,28 @@ workspaces, the data grid, saving); press <kbd>F1</kbd>, or choose
 <h3 id="export-app">Exporting from the app</h3>
 <ul>
 <li><b>One blue Export button</b>, top right, exports whatever workspace you
-are in: the chart (SVG, PDF, PNG, JPG), the layout page, or the Notebook. Exporting the
+are in: the chart (SVG, PDF, PNG, JPG, TIFF), the layout page, or the Notebook. Exporting the
 Notebook asks for scope first (this page, this section when there are
 several, or the whole Notebook) and then offers the same formats as a chart:
-PDF, SVG, PNG, JPG.</li>
+PDF, SVG, PNG, JPG, TIFF. <b>TIFF</b> is the raster many journals ask for:
+8-bit RGB (RGBA when the background is transparent), losslessly compressed,
+with the resolution written into the file. On a layout, when the project
+has more than one, the PDF choice adds <b>Every layout in the project, one
+page each</b>: one document, a page per layout at its own page size.</li>
+<li><b>Greek letters and symbols in PDF.</b> The standard PDF fonts encode
+only Western text, so &Delta;F/F, IL-1&beta;, &micro;M, an arrow or a
+superscript used to come out garbled. Every PDF now sends Greek, arrows and
+math signs to the Symbol font every PDF reader has, marks such as a check
+mark to ZapfDingbats, and draws Unicode super- and subscripts as small
+raised or lowered runs, in charts, layouts and Notebook pages alike. A
+character no PDF font has is written out (the inhibition sign as
+<code>-|</code>) or becomes a question mark rather than upsetting its line.</li>
+<li><b>Copy as SVG</b> (Edit menu, and the chart's right-click menu) puts the
+export's own vector markup on the clipboard, so a chart or layout pastes into
+a vector editor still editable; <b>Copy as image</b> stays the way into
+slides and documents. On a layout, <b>Copy selection as image</b> (Edit
+menu, or right-click a selected item) copies just the selected items, in a
+box of their own at 2x.</li>
 <li><b>The Export chart dialog</b> asks for the format (SVG and PDF are
 vector, PNG lossless, JPG compact) and a filename, then offers a
 <b>Caption</b> that appears under the exported figure, with an <b>Add what
