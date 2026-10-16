@@ -95,13 +95,15 @@ const im = await item('im');
 ok(im.flipX === true && im.turn === 90 && !im.flipY, 'the image stores flipX and turn 90');
 const imDom = await page.evaluate(sel => {
     const wrap = document.querySelector(sel + ' .ps-limg-wrap');
-    const pic = wrap && wrap.querySelector('img');
+    // The flip rides the picture's clip window (the image slice), so a
+    // cropped picture mirrors in place; the frame overlay sits outside it.
+    const pic = wrap && wrap.querySelector('.ps-limg-clip');
     const decor = wrap && wrap.querySelector('svg.ps-limg-decor');
     return { wrap: wrap && wrap.style.transform, pic: pic && pic.style.transform, decor: decor && decor.style.transform,
              pressed: document.querySelector('[data-lflip="x"]').getAttribute('aria-pressed') };
 }, itemNode('im'));
 ok(imDom.wrap === 'rotate(90deg)' && imDom.pic === 'scale(-1, 1)' && !imDom.decor && imDom.pressed === 'true',
-   'the wrapper turns, only the picture mirrors, the frame overlay does not (' + JSON.stringify(imDom) + ')');
+   'the wrapper turns, only the picture\'s window mirrors, the frame overlay does not (' + JSON.stringify(imDom) + ')');
 svg = await exportSvg();
 ok(/<g transform="rotate\(90 160 315\)"><image[^>]*transform="translate\(160 315\) scale\(-1 1\) translate\(-160 -315\)"/.test(svg),
    'the export turns the picture and mirrors it about its centre');

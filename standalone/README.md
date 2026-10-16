@@ -19,6 +19,16 @@ punch lists are maintainer-local and not published with this repo.
   `export-formats-check` (the TIFF's tags, the two-page PDF, both
   clipboard copies), each red on the tree before it.
 
+- Crop, mask and adjustments on images (Oct 16, 2026): a crop cut from
+  each side keeps the picture in place and shrinks the box to what stays
+  (the canvas window and the export clipPath agree, the scale bar measures
+  the visible pixels); a mask (rounded, ellipse) shapes the window and the
+  frame; brightness, contrast, saturation, grayscale, invert, a tint by
+  brightness and a cleared white or black background preview as a filter
+  and bake into pixels that every export route waits for (the snapshot
+  hook). Verified by `layout-image-check` (4 cases, pixels read back from
+  the baked picture; control red against the tree before it).
+
 - Turn, flip and gradients (Oct 16, 2026): boxes, shapes, images and
   timelines turn about their centre from a Turn row (the canvas node turns,
   the export wraps the node in a rotate); images flip horizontally or

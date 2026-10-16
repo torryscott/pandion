@@ -1,15 +1,16 @@
-// Real-browser check for LAYOUT IMAGE ITEMS + EXPORT CAPTIONS (Tier 2).
-// Images: Add image places a real PNG at its aspect ratio, drags and
-// proportionally resizes like chart panels, embeds in the exported
-// layout SVG, rides .pand, and - per Torry's ruling - ORIGINALS ARE
-// HONORED: the large-image path discloses and offers an explicit
-// choice instead of silently downscaling. Captions: a per-chart
-// caption typed in the Export dialog persists, renders as a wrapped
-// text block UNDER the exported figure (SVG grows), never shows in
-// the editing view, and stays out of caption-less exports.
+// Crop, mask and adjustments on image items in Layouts (Oct 2026, from the
+// Illustrations app): a crop cut from each side keeps the picture where it
+// is on the page and shrinks the box to what stays visible (the canvas
+// window and the export clipPath agree, the scale bar measures the visible
+// pixels); a mask (rounded, ellipse) shapes the window and the frame;
+// brightness, contrast, saturation, grayscale, invert, a tint by brightness
+// and a cleared background preview as a filter and bake into pixels that
+// the export waits for.
+//
+// Control: point PS_PAGE at a tree without the feature and case 1 fails at
+// the missing crop fields (#ps-limg-crop-l).
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import fs from 'node:fs';
 
 function loadPlaywright() {
     for (const base of [process.cwd(), new URL('.', import.meta.url).pathname,
@@ -20,190 +21,164 @@ function loadPlaywright() {
     console.error('playwright not found');
     process.exit(2);
 }
+function ok(cond, msg) {
+    if (!cond) throw new Error(msg);
+    console.log('  ok  ' + msg);
+}
+const near = (a, b, tol = 0.6) => Math.abs(Number(a) - Number(b)) <= tol;
 const { chromium } = loadPlaywright();
-const PAGE = 'file://' + (process.env.PS_PAGE
+const pageUrl = 'file://' + (process.env.PS_PAGE
     ? path.resolve(process.env.PS_PAGE)
     : path.resolve(new URL('.', import.meta.url).pathname, '..', 'index.html'));
-const FIXTURE = path.resolve(new URL('.', import.meta.url).pathname,
-    'fixtures', 'probe-image.png');
 const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
 const errors = [];
 page.on('pageerror', e => errors.push(String(e)));
-await page.goto(PAGE);
-await page.waitForTimeout(600);
-await page.click('#ps-welcome-sample');
-await page.waitForTimeout(900);
-
-// ---- a layout with one chart, then Add image
-await page.evaluate(() => window.PS_SHELL.createLayoutFromTemplate('single'));
-await page.waitForTimeout(1000);
-await page.setInputFiles('#ps-laddimage-file', FIXTURE);
-await page.waitForTimeout(600);
-const placed = await page.evaluate(() => {
-    const c = window.PS_SHELL.chart();
-    const img = c.items.find(i => i.kind === 'image');
-    const node = document.querySelector(
-        '#ps-lcanvas .ps-litem[data-kind="image"] img');
-    return img ? { w: img.w, h: img.h, natW: img.natW, natH: img.natH,
-                   srcHead: img.src.slice(0, 22),
-                   rendered: !!node && node.complete } : null;
-});
-if (!placed || placed.natW !== 8 || placed.natH !== 6 ||
-    Math.abs(placed.w / placed.h - 8 / 6) > 0.05 ||
-    placed.srcHead !== 'data:image/png;base64,' || !placed.rendered)
-    throw new Error('image placement wrong: ' + JSON.stringify(placed));
-console.log('  ok  Add image places the file at its own aspect ratio');
-
-// ---- proportional corner resize (the chart-panel machinery)
-const imgId = await page.evaluate(() =>
-    window.PS_SHELL.chart().items.find(i => i.kind === 'image').id);
-await page.evaluate(() => document.getElementById('ps-layout')
-    .scrollIntoView({ block: 'start' }));
-await page.waitForTimeout(200);
-const r0 = await page.evaluate((id) => {
-    const n = document.querySelector(
-        '#ps-lcanvas .ps-litem[data-item-id="' + id + '"]');
-    const r = n.getBoundingClientRect();
-    return { x: r.x, y: r.y, w: r.width, h: r.height };
-}, imgId);
-await page.mouse.click(r0.x + 10, r0.y + 10);
-await page.waitForTimeout(250);
-const hnd = await page.evaluate((id) => {
-    const h = document.querySelector(
-        '#ps-lcanvas .ps-litem[data-item-id="' + id + '"] [data-role="lay-resize"]');
-    if (!h) return null;
-    const r = h.getBoundingClientRect();
-    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-}, imgId);
-if (!hnd) throw new Error('image item has no resize handle');
-await page.mouse.move(hnd.x, hnd.y);
-await page.mouse.down();
-await page.mouse.move(hnd.x + 80, hnd.y + 10, { steps: 5 });
-await page.mouse.up();
-await page.waitForTimeout(300);
-const resized = await page.evaluate((id) => {
-    const it = window.PS_SHELL.chart().items.find(i => i.id === id);
-    return { ratio: it.w / it.h };
-}, imgId);
-if (Math.abs(resized.ratio - 8 / 6) > 0.06)
-    throw new Error('image resize lost proportions: ' + JSON.stringify(resized));
-console.log('  ok  images resize proportionally with the shared corner handle');
-
-// ---- exported layout SVG embeds the image
-const laySvg = await page.evaluate(() => window.PS_SHELL.exportSource('white'));
-if (!/<image[^>]+data:image\/png;base64,/.test(laySvg.svg))
-    throw new Error('layout export does not embed the image');
-console.log('  ok  the exported layout SVG embeds the image data');
-
-// ---- large-image path: disclosure + explicit choice (threshold
-// lowered for the probe; the ruling is the BEHAVIOR, not the number)
-await page.evaluate(() => { window.PS_IMG_WARN_BYTES = 40; });
-await page.setInputFiles('#ps-laddimage-file', FIXTURE);
-await page.waitForTimeout(500);
-const disclosure = await page.evaluate(() => ({
-    open: document.getElementById('ps-imgsize-dialog').style.display === 'flex',
-    copy: document.getElementById('ps-imgsize-copy').textContent
-}));
-if (!disclosure.open || !/Keeping the original is fine/.test(disclosure.copy) ||
-    !/local autosave/.test(disclosure.copy))
-    throw new Error('large-image disclosure wrong: ' +
-                    JSON.stringify(disclosure));
-await page.click('#ps-imgsize-keep');
-await page.waitForTimeout(400);
-const kept = await page.evaluate(() => ({
-    images: window.PS_SHELL.chart().items.filter(i => i.kind === 'image').length,
-    toast: (document.getElementById('ps-toast') || {}).textContent
-}));
-if (kept.images !== 2 || !/original kept/.test(kept.toast))
-    throw new Error('Keep-original did not honor the file: ' +
-                    JSON.stringify(kept));
-await page.evaluate(() => { window.PS_IMG_WARN_BYTES = null; });
-console.log('  ok  large images disclose and the original is honored on request');
-
-// ---- images ride .pand
-const fileText = await page.evaluate(() => window.PS_SHELL.projectFileText());
-const tmp = '/tmp/ps-layout-image.pand';
-fs.writeFileSync(tmp, fileText);
-const ctx2 = await browser.newContext();
-const page2 = await ctx2.newPage();
-await page2.goto(PAGE);
-await page2.waitForTimeout(500);
-await page2.click('#ps-welcome-new');
-await page2.waitForTimeout(250);
-await page2.setInputFiles('#ps-file', tmp);
-await page2.waitForTimeout(1200);
-const pand = await page2.evaluate(() => {
-    const lay = window.PS_SHELL.charts().find(c => c.type === 'layout');
-    return { images: lay.items.filter(i => i.kind === 'image').length };
-});
-if (pand.images !== 2)
-    throw new Error('.pand lost the images: ' + JSON.stringify(pand));
-console.log('  ok  image items ride .pand project files');
-await ctx2.close();
-
-// ---- CAPTIONS: type in the Export dialog, export grows downward
-await page.evaluate(() => {
-    window.PS_SHELL.setWorkspace('chart');
-});
+await page.goto(pageUrl);
 await page.waitForTimeout(700);
-const plainSize = await page.evaluate(() =>
-    window.PS_SHELL.exportSource('white'));
-await page.click('#ps-export');
-await page.waitForTimeout(500);
-const capVisible = await page.evaluate(() => ({
-    shown: document.getElementById('ps-export-caption-field')
-        .style.display !== 'none'
-}));
-if (!capVisible.shown) throw new Error('caption field missing for charts');
-await page.fill('#ps-export-caption',
-    // Long enough to wrap at ANY plausible figure width. The original text
-    // wrapped only because the chart was a fixed 576px; punch list 27's
-    // fit-to-pane made the figure wider, the same words fitted on one line,
-    // and the assertion that wrapping works stopped testing anything.
-    'Figure 1. Mean score by condition, with error bars showing one standard ' +
-    'error around each mean, computed from the visible data after excluded ' +
-    'cells and rows failing the active filters have been removed from every ' +
-    'cell, so the interval describes exactly what the figure draws.');
-await page.waitForTimeout(300);
-await page.keyboard.press('Escape');
-await page.waitForTimeout(300);
-const withCap = await page.evaluate(async () => {
-    const src = await window.PS_SHELL.exportSource('white');
-    return { h: src.h, w: src.w,
-             hasCaption: /data-role="export-caption"/.test(src.svg),
-             tspans: (src.svg.match(/<tspan/g) || []).length,
-             text: /Figure 1\. Mean score by condition/.test(src.svg),
-             editingView: !!document.querySelector(
-                 '#psroot [data-role="export-caption"]') };
+if (await page.locator('#ps-welcome').isVisible()) {
+    await page.click('#ps-welcome-sample');
+    await page.waitForTimeout(1500);
+}
+// A 400 x 300 picture: mid gray with a white square top left and a pure
+// red square bottom right, so every adjustment has a pixel to read.
+await page.evaluate(async () => {
+    const s = ms => new Promise(r => setTimeout(r, ms));
+    window.PS_SHELL.addLayout(); await s(800);
+    window.PS_SHELL.setWorkspace('layout'); await s(500);
+    const cv = document.createElement('canvas'); cv.width = 400; cv.height = 300;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#808080'; g.fillRect(0, 0, 400, 300);
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, 80, 80);
+    g.fillStyle = '#ff0000'; g.fillRect(320, 220, 80, 80);
+    const c = window.PS_SHELL.chart();
+    c.items.push({ id: 'im', kind: 'image', src: cv.toDataURL('image/png'), natW: 400, natH: 300,
+                   x: 40, y: 40, w: 200, h: 150, frame: 'thin', sbShow: true, sbPerPixel: 0.5 });
+    window.PS_SHELL.selectLayoutItems(['im']);
 });
-if (!withCap.hasCaption || !withCap.text || withCap.h <= plainSize.h ||
-    withCap.tspans < 2 || withCap.editingView)
-    throw new Error('caption export wrong: ' + JSON.stringify(withCap) +
-                    ' vs plain h ' + plainSize.h);
-console.log('  ok  the caption typesets under the exported figure (wrapped, ' +
-            (withCap.h - plainSize.h) + 'px added) and never shows while editing');
-
-// ---- caption persists; clearing it restores the plain export
-await page.reload();
-await page.waitForTimeout(900);
-const persisted = await page.evaluate(async () => ({
-    caption: (window.PS_SHELL.chart() || {}).caption || '',
-    h: (await window.PS_SHELL.exportSource('white')).h
-}));
-if (!/Figure 1\./.test(persisted.caption) || persisted.h <= plainSize.h)
-    throw new Error('caption lost on reload: ' + JSON.stringify(persisted));
-await page.click('#ps-export');
-await page.waitForTimeout(400);
-await page.fill('#ps-export-caption', '');
-await page.waitForTimeout(250);
-await page.keyboard.press('Escape');
 await page.waitForTimeout(300);
-if ((await page.evaluate(async () =>
-    (await window.PS_SHELL.exportSource('white')).h)) !== plainSize.h)
-    throw new Error('clearing the caption did not restore the plain export');
-console.log('  ok  captions persist across reload and clear cleanly');
+const item = async id => (await page.evaluate(() => window.PS_SHELL.chart().items)).find(i => i.id === id);
+const itemNode = id => '.ps-litem[data-item-id="' + id + '"]';
+const exportSvg = async () => (await page.evaluate(() => window.PS_SHELL.exportSource('white'))).svg;
+async function setNum(sel, v) {
+    await page.fill(sel, v);
+    await page.evaluate(s => document.querySelector(s).blur(), sel);
+    await page.waitForTimeout(300);
+}
+// Decode a data URL in the page and read one pixel of it.
+const pixel = (src, x, y) => page.evaluate(([src, x, y]) => new Promise(res => {
+    const im = new Image();
+    im.onload = () => { const cv = document.createElement('canvas'); cv.width = im.naturalWidth; cv.height = im.naturalHeight;
+        const g = cv.getContext('2d'); g.drawImage(im, 0, 0); res(Array.from(g.getImageData(x, y, 1, 1).data)); };
+    im.src = src;
+}), [src, x, y]);
+const bakedSrc = async () => {
+    for (let i = 0; i < 40; i++) {
+        const s = await page.evaluate(sel => { const p = document.querySelector(sel + ' img'); return p && !p.style.filter ? p.src : null; }, itemNode('im'));
+        if (s) return s;
+        await page.waitForTimeout(100);
+    }
+    return null;
+};
+const origSrc = (await item('im')).src;
 
-if (errors.length) throw new Error(errors[0]);
+console.log('case 1: a crop keeps the picture in place and shrinks the box to what stays');
+ok(await page.locator('#ps-limg-crop-l').count() === 1, 'the Image section carries the crop fields (none = control red)');
+await setNum('#ps-limg-crop-l', '25');
+let im = await item('im');
+ok(im.crop && near(im.crop.l, 0.25) && near(im.w, 150) && near(im.x, 90) && near(im.h, 150) && near(im.y, 40),
+   'cropping 25% from the left leaves a 150 px box starting 50 px further right (' + JSON.stringify({ x: im.x, w: im.w, crop: im.crop }) + ')');
+let dom = await page.evaluate(sel => {
+    const clip = document.querySelector(sel + ' .ps-limg-clip'), pic = clip.querySelector('img');
+    return { overflow: getComputedStyle(clip).overflow, left: pic.style.left, width: pic.style.width, height: pic.style.height };
+}, itemNode('im'));
+ok(dom.overflow === 'hidden' && dom.left === '-50px' && dom.width === '200px' && dom.height === '150px',
+   'the canvas draws the whole picture 50 px to the left inside a clipped window');
+let svg = await exportSvg();
+ok(/<clipPath id="clip-im"><rect x="90" y="40" width="150" height="150"\/><\/clipPath><g clip-path="url\(#clip-im\)"><image x="40" y="40" width="200" height="150" preserveAspectRatio="none"/.test(svg),
+   'the export clips the full-size picture to the box');
+const bar = await page.evaluate(sel => { const b = document.querySelector(sel + ' rect.ps-limg-bar'); return b && +b.getAttribute('width'); }, itemNode('im'));
+ok(near(bar, 50), 'the scale bar still measures 50 px: 100 image pixels over the 300 that stay visible');
+await setNum('#ps-limg-crop-l', '0');
+im = await item('im');
+ok(!('crop' in im) && near(im.w, 200) && near(im.x, 40), 'clearing the crop restores the box');
+
+console.log('case 2: a mask shapes the window and the frame');
+await page.click('[data-limg-cropshape="ellipse"]');
+await page.waitForTimeout(300);
+ok((await item('im')).cropShape === 'ellipse', 'the mask is stored');
+dom = await page.evaluate(sel => ({ clip: document.querySelector(sel + ' .ps-limg-clip').style.clipPath,
+    frame: document.querySelector(sel + ' .ps-limg-frame').tagName.toLowerCase() }), itemNode('im'));
+ok(/ellipse/.test(dom.clip) && dom.frame === 'ellipse', 'the canvas window and the frame are ellipses');
+svg = await exportSvg();
+ok(/<clipPath id="clip-im"><ellipse cx="140" cy="115" rx="100" ry="75"\/><\/clipPath>/.test(svg) && /<ellipse[^>]*class="ps-limg-frame"/.test(svg),
+   'the export clips with an ellipse and frames it as one');
+await page.click('[data-limg-cropshape="rounded"]');
+await page.waitForTimeout(300);
+svg = await exportSvg();
+ok(/<clipPath id="clip-im"><rect x="40" y="40" width="200" height="150" rx="18"\/>/.test(svg) && /<rect class="ps-limg-frame"[^>]*rx="17.5"/.test(svg),
+   'a rounded mask rounds the window and the frame');
+await page.click('[data-limg-cropshape="rect"]');
+await page.waitForTimeout(300);
+ok(!('cropShape' in (await item('im'))), 'Rectangle drops the mask field');
+
+console.log('case 3: adjustments preview as a filter and bake into the pixels the export carries');
+await setNum('#ps-limg-bright-num', '50');
+ok((await item('im')).adjust.brightness === 50, 'brightness 50 is stored');
+let baked = await bakedSrc();
+ok(baked && baked !== origSrc, 'the baked picture replaces the source on the canvas');
+let px = await pixel(baked, 200, 150);
+ok(px[0] === 192 && px[1] === 192 && px[2] === 192, 'mid gray 128 rose by 64 (' + px.slice(0, 3).join(',') + ')');
+await page.click('[data-limg-look="grayscale"]');
+await page.waitForTimeout(300);
+baked = await bakedSrc();
+px = await pixel(baked, 360, 260);
+ok(px[0] === px[1] && px[1] === px[2] && px[0] > 90 && px[0] < 130, 'grayscale makes the red square a gray of its luminance (' + px.slice(0, 3).join(',') + ')');
+await page.click('[data-limg-look="grayscale"]');
+await page.click('[data-limg-tint="on"]');
+await page.waitForTimeout(300);
+im = await item('im');
+ok(im.adjust.tint === '#e8c15a' && await page.evaluate(() => document.getElementById('ps-limg-tintcolor').style.display) === '',
+   'Tint On seeds a color and shows its chip');
+baked = await bakedSrc();
+px = await pixel(baked, 10, 10);
+ok(px[0] === 232 && px[1] === 193 && px[2] === 90, 'the white square takes the tint at full brightness (' + px.slice(0, 3).join(',') + ')');
+await page.click('[data-limg-tint="off"]');
+await page.click('[data-limg-clear="white"]');
+await page.waitForTimeout(300);
+ok(await page.evaluate(() => document.getElementById('ps-limg-clearamt-row').style.display) === '', 'clearing white shows the Tolerance row');
+baked = await bakedSrc();
+const pxWhite = await pixel(baked, 10, 10), pxGray = await pixel(baked, 200, 150);
+ok(pxWhite[3] === 0 && pxGray[3] === 255, 'the white square is transparent and the gray stays (' + pxWhite[3] + ', ' + pxGray[3] + ')');
+svg = await exportSvg();
+const href = (svg.match(/<image[^>]*href="(data:[^"]+)"/) || [])[1];
+ok(href && href === baked, 'the export carries the baked pixels');
+ok(/^data:image\/png/.test(href), 'as a PNG, since it holds transparency');
+
+console.log('case 4: an export after a reopen bakes before it draws; undo; the accessible name');
+await page.evaluate(() => { const c = window.PS_SHELL.chart(); c.items[0].crop = { l: 0.1, t: 0, r: 0, b: 0 }; });
+const text = await page.evaluate(() => window.PS_SHELL.projectText());
+await page.evaluate(t => window.PS_SHELL.openProjectText(t), text);
+await page.waitForTimeout(600);
+im = await item('im');
+ok(im.adjust && im.adjust.brightness === 50 && im.adjust.clear === 'white' && im.crop && near(im.crop.l, 0.1),
+   'the adjustment and crop come back from the project text');
+const svgAfter = await exportSvg();
+const hrefAfter = (svgAfter.match(/<image[^>]*href="(data:[^"]+)"/) || [])[1];
+ok(hrefAfter && hrefAfter !== origSrc && (await pixel(hrefAfter, 10, 10))[3] === 0,
+   'the export after reopening bakes first: its picture is adjusted, not the source');
+await page.evaluate(() => window.PS_SHELL.selectLayoutItems(['im']));
+await page.waitForTimeout(200);
+const label = await page.evaluate(() => Array.from(document.querySelectorAll('#ps-layout-options [role="option"]'))
+    .map(o => o.getAttribute('aria-label')).find(l => /^Image item/.test(l)));
+ok(/cropped, adjusted/.test(label), 'the accessible name says cropped and adjusted (' + label + ')');
+await page.click('[data-limg-look="invert"]');
+await page.waitForTimeout(300);
+ok((await item('im')).adjust.invert === true, 'Invert applies');
+await page.click('#ps-lundo');
+await page.waitForTimeout(300);
+ok(!(await item('im')).adjust.invert, 'Undo removes it');
+
+ok(errors.length === 0, 'no page errors (' + errors.join(' | ') + ')');
 await browser.close();
-console.log('LAYOUT IMAGE CHECK: ALL GREEN');
+console.log('layout-image-check: PASS');

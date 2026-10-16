@@ -6239,6 +6239,44 @@
         continue;
       }
       if (item.kind === "image" && item.src) {
+        // A cropped picture draws at its full size inside a window: the
+        // item box, as a rectangle, a rounded one or an ellipse.
+        var win = (function () {
+          var crop = layImageCrop(item), mask = layImageCropShape(item);
+          if (!crop && mask === "rect") return null;
+          var bx = Number(item.x) || 0, by = Number(item.y) || 0;
+          var bw = Math.max(24, Number(item.w) || 240), bh = Math.max(24, Number(item.h) || 180);
+          var cid = "clip-" + String(item.id).replace(/[^A-Za-z0-9_-]/g, "-");
+          var cp = doc.createElementNS(ns, "clipPath");
+          cp.setAttribute("id", cid);
+          var shapeEl;
+          if (mask === "ellipse") {
+            shapeEl = doc.createElementNS(ns, "ellipse");
+            shapeEl.setAttribute("cx", layNum2(bx + bw / 2)); shapeEl.setAttribute("cy", layNum2(by + bh / 2));
+            shapeEl.setAttribute("rx", layNum2(bw / 2)); shapeEl.setAttribute("ry", layNum2(bh / 2));
+          } else {
+            shapeEl = doc.createElementNS(ns, "rect");
+            shapeEl.setAttribute("x", layNum2(bx)); shapeEl.setAttribute("y", layNum2(by));
+            shapeEl.setAttribute("width", layNum2(bw)); shapeEl.setAttribute("height", layNum2(bh));
+            if (mask === "rounded") shapeEl.setAttribute("rx", layNum2(0.12 * Math.min(bw, bh)));
+          }
+          cp.appendChild(shapeEl);
+          var art = layImageArt(item) || { x: 0, y: 0, w: bw, h: bh };
+          return { clip: cp, id: cid, ax: bx + art.x, ay: by + art.y, aw: art.w, ah: art.h, crop: !!crop };
+        })();
+        function windowed(picNode) {
+          if (!win) return picNode;
+          var wg = doc.createElementNS(ns, "g");
+          wg.appendChild(win.clip);
+          var inner = doc.createElementNS(ns, "g");
+          inner.setAttribute("clip-path", "url(#" + win.id + ")");
+          picNode.setAttribute("x", layNum2(win.ax)); picNode.setAttribute("y", layNum2(win.ay));
+          picNode.setAttribute("width", layNum2(win.aw)); picNode.setAttribute("height", layNum2(win.ah));
+          if (win.crop) picNode.setAttribute("preserveAspectRatio", "none");
+          inner.appendChild(picNode);
+          wg.appendChild(inner);
+          return wg;
+        }
         // An SVG-sourced item (a Pinboard pin) is inlined as REAL nodes,
         // not referenced as an <image>: svg2pdf converts nodes to vector
         // PDF but treats <image href="data:image/svg..."> as an opaque
@@ -6259,8 +6297,9 @@
             nested.setAttribute("height",
               String(Math.max(24, Number(item.h) || 180)));
             nested.setAttribute("preserveAspectRatio", "xMidYMid meet");
-            flipPic(nested, item);
-            put(nested, item);
+            var nestedOut = windowed(nested);
+            flipPic(nestedOut, item);
+            put(nestedOut, item);
             var decorInl = layImageDecorNode(doc, item);
             if (decorInl) put(decorInl, item);
             continue;
@@ -6272,11 +6311,15 @@
         pic.setAttribute("width", String(Math.max(24, Number(item.w) || 240)));
         pic.setAttribute("height", String(Math.max(24, Number(item.h) || 180)));
         pic.setAttribute("preserveAspectRatio", "xMidYMid meet");
-        pic.setAttribute("href", item.src);
+        // The baked pixels when an adjustment is set (the export waited for
+        // them); the picture as imported otherwise.
+        var bakedOut = layImageBaked(item), srcOut = bakedOut ? bakedOut.src : item.src;
+        pic.setAttribute("href", srcOut);
         pic.setAttributeNS("http://www.w3.org/1999/xlink",
-          "xlink:href", item.src);
-        flipPic(pic, item);
-        put(pic, item);
+          "xlink:href", srcOut);
+        var picOut = windowed(pic);
+        flipPic(picOut, item);
+        put(picOut, item);
         var decorPic = layImageDecorNode(doc, item);
         if (decorPic) put(decorPic, item);
         continue;
@@ -11442,6 +11485,9 @@
     var layTab = forDoc || activeChart();
     var need = [];
     var items = (layTab.items || []);
+    // Adjusted pictures bake first: the file holds pixels, not filters.
+    var afterSnapshots = done;
+    done = function () { layBakeImagesThen(items, afterSnapshots); };
     for (var i = 0; i < items.length; i++) {
       var it = items[i];
       if (it.kind !== "chart" || validSnap(it.chartId)) continue;
@@ -23006,6 +23052,8 @@
       : "";
     if (item.name) name += ', named "' + String(item.name) + '"';
     if (layItemTurn(item)) name += ", turned " + layItemTurn(item) + " degrees";
+    if (item.kind === "image" && layImageCrop(item)) name += ", cropped";
+    if (item.kind === "image" && layImageAdjust(item)) name += ", adjusted";
     if (item.kind === "image" && (item.flipX || item.flipY))
       name += ", flipped" + (item.flipX && item.flipY ? " both ways" : item.flipX ? " horizontally" : " vertically");
     if (item.hidden) kind += " (hidden)";
@@ -25547,8 +25595,12 @@
       for (var b = 0; b < btns.length; b++) (function (btn) {
         btn.addEventListener("click", function () {
           var v = btn.getAttribute(attr);
-          layPartApply(layImageTargets(), label, null,
-            function (it) { it[field] = map ? map(v) : v; });
+          layPartApply(layImageTargets(), label, null, function (it) {
+            var mv = map ? map(v) : v;
+            // A mapped undefined means "the default": the field goes away
+            // rather than lingering as an undefined key.
+            if (mv === undefined) delete it[field]; else it[field] = mv;
+          });
         });
       })(btns[b]);
     }
@@ -25574,6 +25626,73 @@
         persist();
       });
     }
+    wireImageSeg("data-limg-cropshape", "image mask", "cropShape", function (v) { return v === "rect" ? undefined : v; });
+    var cropIns = document.querySelectorAll("[data-limg-crop]");
+    for (i = 0; i < cropIns.length; i++) (function (inp) {
+      var side = inp.getAttribute("data-limg-crop");
+      inp.addEventListener("change", function () {
+        var v = Number(inp.value);
+        if (!isFinite(v)) { layImageSyncControls(layImageTargets()); return; }
+        layPartApply(layImageTargets(), "image crop", null, function (it) {
+          layImageSetCrop(it, side, layClamp(v, 0, 95) / 100);
+        });
+      });
+    })(cropIns[i]);
+    // One adjustment field changes; a result of all defaults drops the
+    // adjustment altogether, so an untouched picture carries nothing.
+    function setAdjust(it, field, v) {
+      var a = it.adjust && typeof it.adjust === "object" ? it.adjust : {};
+      if (v === 0 || v === false || v == null || v === "") delete a[field]; else a[field] = v;
+      var any = false;
+      for (var k in a) if (a.hasOwnProperty(k) && k !== "clearAmount") any = true;
+      if (any) it.adjust = a; else delete it.adjust;
+    }
+    function wireAdjustPair(id, label, field) {
+      wirePair(id, id + "-num", layImageTargets, label, "limg-" + field, function (it, v) {
+        setAdjust(it, field, layClamp(Math.round(v), field === "clearAmount" ? 1 : -100, field === "clearAmount" ? 60 : 100));
+      });
+    }
+    wireAdjustPair("ps-limg-bright", "brightness", "brightness");
+    wireAdjustPair("ps-limg-contrast", "contrast", "contrast");
+    wireAdjustPair("ps-limg-sat", "saturation", "saturation");
+    wireAdjustPair("ps-limg-clearamt", "background tolerance", "clearAmount");
+    var lookBtns = document.querySelectorAll("[data-limg-look]");
+    for (i = 0; i < lookBtns.length; i++) (function (btn) {
+      btn.addEventListener("click", function () {
+        var field = btn.getAttribute("data-limg-look"), on = btn.getAttribute("aria-pressed") !== "true";
+        layPartApply(layImageTargets(), field, null, function (it) { setAdjust(it, field, on); });
+      });
+    })(lookBtns[i]);
+    var tintBtns = document.querySelectorAll("[data-limg-tint]");
+    for (i = 0; i < tintBtns.length; i++) (function (btn) {
+      btn.addEventListener("click", function () {
+        var on = btn.getAttribute("data-limg-tint") === "on";
+        layPartApply(layImageTargets(), "tint", null, function (it) {
+          var a = layImageAdjust(it);
+          setAdjust(it, "tint", on ? (a && a.tint) || "#e8c15a" : null);
+        });
+      });
+    })(tintBtns[i]);
+    var tintChipBtn = el("ps-limg-tintcolor");
+    if (tintChipBtn) tintChipBtn.addEventListener("click", function () {
+      var targets = layImageTargets();
+      if (!targets.length) return;
+      var a0 = layImageAdjust(targets[0]);
+      var ids = targets.map(function (t) { return t.id; }).join(",");
+      layOpenColorPop(tintChipBtn, (a0 && a0.tint) || "#e8c15a", function (hex, live) {
+        layPartApply(layImageTargets(), "tint color", "cpop:tint:" + ids,
+          function (it) { setAdjust(it, "tint", hex); }, live);
+      });
+    });
+    var clearBtns = document.querySelectorAll("[data-limg-clear]");
+    for (i = 0; i < clearBtns.length; i++) (function (btn) {
+      btn.addEventListener("click", function () {
+        var v = btn.getAttribute("data-limg-clear");
+        layPartApply(layImageTargets(), "background", null, function (it) {
+          setAdjust(it, "clear", v === "none" ? null : v);
+        });
+      });
+    })(clearBtns[i]);
     wireImageNum("ps-limg-perpx", "size per pixel", "sbPerPixel",
       function (it) { return layScaleBarStyle(it).perPixel; });
     wireImageNum("ps-limg-len", "scale bar length", "sbLength",
@@ -28295,19 +28414,39 @@
       elI.style.width = (Number(item.w) || 240) + "px";
       elI.style.height = (Number(item.h) || 180) + "px";
       var pic = document.createElement("img");
-      pic.src = item.src || "";
+      var baked = layImageBaked(item), adj = layImageAdjust(item);
+      pic.src = baked ? baked.src : (item.src || "");
       pic.alt = ""; pic.draggable = false;
-      pic.style.cssText = "width:100%;height:100%;object-fit:contain;" +
-        "pointer-events:none;display:block;";
+      var art = layImageArt(item);
+      if (art)
+        pic.style.cssText = "position:absolute;left:" + layNum2(art.x) + "px;top:" +
+          layNum2(art.y) + "px;width:" + layNum2(art.w) + "px;height:" + layNum2(art.h) +
+          "px;pointer-events:none;display:block;";
+      else
+        pic.style.cssText = "width:100%;height:100%;object-fit:contain;" +
+          "pointer-events:none;display:block;";
+      if (adj && !baked) {
+        pic.style.filter = layAdjustCss(adj);
+        // The bake lands on this very node once it is ready.
+        (function (id) { layBakeImage(item, function () { layImageRefreshBaked(id); }); })(item.id);
+      }
+      // The clip is the window: it mirrors (so the visible part mirrors in
+      // place) and takes the mask's shape.
+      var clip = mkEl("div", "ps-limg-clip");
+      var mask = layImageCropShape(item);
+      if (mask === "rounded")
+        clip.style.borderRadius = layNum2(0.12 * Math.min(Number(item.w) || 240, Number(item.h) || 180)) + "px";
+      else if (mask === "ellipse") clip.style.clipPath = "ellipse(50% 50% at 50% 50%)";
       if (item.flipX || item.flipY)
-        pic.style.transform = "scale(" + (item.flipX ? -1 : 1) + ", " + (item.flipY ? -1 : 1) + ")";
+        clip.style.transform = "scale(" + (item.flipX ? -1 : 1) + ", " + (item.flipY ? -1 : 1) + ")";
+      clip.appendChild(pic);
       var imgWrap = mkEl("div", "ps-limg-wrap");
       var imgTurn = layItemTurn(item);
       if (imgTurn) {
         imgWrap.style.transform = "rotate(" + imgTurn + "deg)";
         imgWrap.style.transformOrigin = "center center";
       }
-      imgWrap.appendChild(pic);
+      imgWrap.appendChild(clip);
       var decor = layImageDecorSvg(item);
       if (decor) imgWrap.appendChild(decor);
       elI.appendChild(imgWrap);
@@ -28389,10 +28528,186 @@
     var w = Math.max(1, Number(item.w) || 240);
     var h = Math.max(1, Number(item.h) || 180);
     var nw = Number(item.natW) || 0, nh = Number(item.natH) || 0;
-    if (!(nw > 0) || !(nh > 0)) return { x: 0, y: 0, w: w, h: h };
+    // A cropped picture fills its box exactly: the box IS the window.
+    if (!(nw > 0) || !(nh > 0) || layImageCrop(item)) return { x: 0, y: 0, w: w, h: h };
     var sc = Math.min(w / nw, h / nh);
     var pw = nw * sc, ph = nh * sc;
     return { x: (w - pw) / 2, y: (h - ph) / 2, w: pw, h: ph };
+  }
+  // ---- crop, mask and adjustments (Oct 2026, from the Illustrations app).
+  // A CROP keeps fractions of the whole picture cut from each side; the
+  // item box then shows exactly the rest, the picture drawn at its full
+  // size behind a clip (a rectangle, a rounded one, or an ellipse: the
+  // MASK). ADJUSTMENTS (brightness, contrast, saturation, grayscale,
+  // invert, a tint by brightness, a cleared white or black background)
+  // preview on the canvas as a CSS filter where one exists and are BAKED
+  // into the pixels for the file: every export waits for the bake.
+  function layImageCrop(item) {
+    var c = item && item.crop;
+    if (!c) return null;
+    function f(v) { v = Number(v); return isFinite(v) ? layClamp(v, 0, 0.95) : 0; }
+    var out = { l: f(c.l), t: f(c.t), r: f(c.r), b: f(c.b) };
+    if (out.l + out.r > 0.96) out.r = Math.max(0, 0.96 - out.l);
+    if (out.t + out.b > 0.96) out.b = Math.max(0, 0.96 - out.t);
+    return out.l || out.t || out.r || out.b ? out : null;
+  }
+  function layImageCropShape(item) {
+    return item && (item.cropShape === "rounded" || item.cropShape === "ellipse")
+      ? item.cropShape : "rect";
+  }
+  // The whole picture's rect in item coordinates when cropped: the box is
+  // the window, the picture extends past it by the cut fractions.
+  function layImageArt(item) {
+    var c = layImageCrop(item);
+    if (!c) return null;
+    var w = Math.max(1, Number(item.w) || 240), h = Math.max(1, Number(item.h) || 180);
+    var W = w / (1 - c.l - c.r), H = h / (1 - c.t - c.b);
+    return { x: -c.l * W, y: -c.t * H, w: W, h: H };
+  }
+  // Change one side's cut; the picture stays where it is on the page and
+  // the box shrinks or grows around the part that stays visible.
+  function layImageSetCrop(item, side, frac) {
+    var c = layImageCrop(item) || { l: 0, t: 0, r: 0, b: 0 };
+    var w = Math.max(1, Number(item.w) || 240), h = Math.max(1, Number(item.h) || 180);
+    var W = w / (1 - c.l - c.r), H = h / (1 - c.t - c.b);
+    var ax = (Number(item.x) || 0) - c.l * W, ay = (Number(item.y) || 0) - c.t * H;
+    var opp = { l: "r", r: "l", t: "b", b: "t" }[side];
+    frac = Math.round(layClamp(Number(frac) || 0, 0, 0.96 - c[opp]) * 10000) / 10000;
+    c[side] = frac;
+    if (c.l < 0.0005 && c.t < 0.0005 && c.r < 0.0005 && c.b < 0.0005) delete item.crop;
+    else item.crop = c;
+    item.w = Math.round(W * (1 - c.l - c.r) * 100) / 100;
+    item.h = Math.round(H * (1 - c.t - c.b) * 100) / 100;
+    item.x = Math.round((ax + c.l * W) * 100) / 100;
+    item.y = Math.round((ay + c.t * H) * 100) / 100;
+  }
+  function layImageAdjust(item) {
+    var a = item && item.adjust;
+    if (!a) return null;
+    function n(v) { v = Number(v); return isFinite(v) ? layClamp(Math.round(v), -100, 100) : 0; }
+    var out = { brightness: n(a.brightness), contrast: n(a.contrast), saturation: n(a.saturation),
+                grayscale: !!a.grayscale, invert: !!a.invert,
+                tint: layHexOr(a.tint, "") || null,
+                clear: a.clear === "white" || a.clear === "black" ? a.clear : null,
+                clearAmount: layClamp(Math.round(Number(a.clearAmount)) || 15, 1, 60) };
+    if (!out.brightness && !out.contrast && !out.saturation && !out.grayscale &&
+        !out.invert && !out.tint && !out.clear) return null;
+    return out;
+  }
+  function layAdjustKey(a) {
+    return [a.brightness, a.contrast, a.saturation, a.grayscale ? 1 : 0, a.invert ? 1 : 0,
+            a.tint || "", a.clear || "", a.clear ? a.clearAmount : ""].join("|");
+  }
+  // The part of an adjustment a CSS filter can show while the bake runs.
+  function layAdjustCss(a) {
+    var f = [];
+    if (a.brightness) f.push("brightness(" + layNum2(1 + a.brightness / 100) + ")");
+    if (a.contrast) f.push("contrast(" + layNum2(1 + a.contrast / 100) + ")");
+    if (a.grayscale) f.push("saturate(0)");
+    else if (a.saturation) f.push("saturate(" + layNum2(1 + a.saturation / 100) + ")");
+    if (a.invert) f.push("invert(1)");
+    return f.join(" ");
+  }
+  var LAY_BAKE = {}, LAY_BAKE_PENDING = {};
+  function layBakeKey(item, a) {
+    return layAdjustKey(a) + "|" + String(item.src || "").length;
+  }
+  function layImageBaked(item) {
+    var a = layImageAdjust(item);
+    if (!a) return null;
+    var e = LAY_BAKE[item.id];
+    return e && e.key === layBakeKey(item, a) ? e : null;
+  }
+  // The pixel pass, in the donor's order: brightness, contrast,
+  // saturation or grayscale, invert, tint by brightness, then clearing the
+  // background by its nearness to white or black.
+  function layAdjustPixels(data, a) {
+    var shift = a.brightness / 100 * 128;
+    var c = a.contrast / 100 * 255 * 0.98;
+    var stretch = 259 * (c + 255) / (255 * (259 - c));
+    var sat = a.grayscale ? 0 : 1 + a.saturation / 100;
+    var tint = null;
+    if (a.tint) {
+      var th = a.tint.slice(1);
+      if (th.length === 3) th = th.charAt(0) + th.charAt(0) + th.charAt(1) + th.charAt(1) + th.charAt(2) + th.charAt(2);
+      tint = [parseInt(th.substr(0, 2), 16), parseInt(th.substr(2, 2), 16), parseInt(th.substr(4, 2), 16)];
+    }
+    var edge = 255 - 2 * a.clearAmount;
+    for (var i = 0; i < data.length; i += 4) {
+      var r = data[i], g = data[i + 1], b = data[i + 2];
+      if (a.brightness) { r += shift; g += shift; b += shift; }
+      if (a.contrast) {
+        r = stretch * (r - 128) + 128; g = stretch * (g - 128) + 128; b = stretch * (b - 128) + 128;
+      }
+      var lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      if (sat !== 1) { r = lum + (r - lum) * sat; g = lum + (g - lum) * sat; b = lum + (b - lum) * sat; }
+      if (a.invert) { r = 255 - r; g = 255 - g; b = 255 - b; lum = 255 - lum; }
+      if (tint) {
+        var l01 = Math.max(0, Math.min(255, lum)) / 255;
+        r = tint[0] * l01; g = tint[1] * l01; b = tint[2] * l01;
+      }
+      if (a.clear) {
+        var near = a.clear === "white" ? Math.min(r, g, b) : 255 - Math.max(r, g, b);
+        data[i + 3] = data[i + 3] * Math.max(0, Math.min(1, (edge - near) / 24));
+      }
+      data[i] = r; data[i + 1] = g; data[i + 2] = b;
+    }
+  }
+  function layBakeImage(item, done) {
+    var a = layImageAdjust(item);
+    if (!a || !layImageIsRaster(item)) { done(null); return; }
+    var key = layBakeKey(item, a);
+    var have = LAY_BAKE[item.id];
+    if (have && have.key === key) { done(have); return; }
+    var pend = item.id + "|" + key;
+    if (LAY_BAKE_PENDING[pend]) { LAY_BAKE_PENDING[pend].push(done); return; }
+    LAY_BAKE_PENDING[pend] = [done];
+    function flush(entry) {
+      var list = LAY_BAKE_PENDING[pend] || [];
+      delete LAY_BAKE_PENDING[pend];
+      for (var k = 0; k < list.length; k++) { try { list[k](entry); } catch (e) {} }
+    }
+    var img = new Image();
+    img.onload = function () {
+      var entry = null;
+      try {
+        var cv = document.createElement("canvas");
+        cv.width = img.naturalWidth || 1; cv.height = img.naturalHeight || 1;
+        var ctx = cv.getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        var px = ctx.getImageData(0, 0, cv.width, cv.height);
+        layAdjustPixels(px.data, a);
+        ctx.putImageData(px, 0, 0);
+        var jpeg = !a.clear && /^data:image\/jpe?g/.test(String(item.src));
+        entry = { key: key, src: cv.toDataURL(jpeg ? "image/jpeg" : "image/png", 0.95) };
+        LAY_BAKE[item.id] = entry;
+      } catch (e) { entry = null; }
+      flush(entry);
+    };
+    img.onerror = function () { flush(null); };
+    img.src = item.src;
+  }
+  // Every adjusted raster on the layout baked, then done: the export's
+  // precondition (an export never waits on a filter the file cannot hold).
+  function layBakeImagesThen(items, done) {
+    var left = 0, i;
+    function step() { if (--left <= 0) done(); }
+    for (i = 0; i < items.length; i++)
+      if (items[i].kind === "image" && !items[i].hidden && layImageAdjust(items[i]) &&
+          layImageIsRaster(items[i]) && !layImageBaked(items[i])) left++;
+    if (!left) { done(); return; }
+    for (i = 0; i < items.length; i++)
+      if (items[i].kind === "image" && !items[i].hidden && layImageAdjust(items[i]) &&
+          layImageIsRaster(items[i]) && !layImageBaked(items[i])) layBakeImage(items[i], step);
+  }
+  // The canvas swaps the baked pixels in without a re-render of the whole
+  // layout: the picture's own node changes source and drops its preview
+  // filter.
+  function layImageRefreshBaked(id) {
+    var cv = el("ps-lcanvas");
+    var pic = cv && cv.querySelector('.ps-litem[data-item-id="' + id + '"] img');
+    var it = layItemById(id), baked = it && layImageBaked(it);
+    if (pic && baked) { pic.src = baked.src; pic.style.filter = ""; }
   }
   function layImageFrame(item) {
     var f = item.frame === "thin" || item.frame === "thick" ? item.frame : "none";
@@ -28430,7 +28745,9 @@
     var thick = Math.max(1.5, 0.014 * m);
     var fs = Math.max(7, Math.min(12, Math.round(0.065 * m)));
     var room = Math.max(1, box.w - inset * 2);
-    var len = st.length / st.perPixel * (box.w / px.w);
+    var crop = layImageCrop(item);
+    var visiblePx = px.w * (crop ? 1 - crop.l - crop.r : 1);
+    var len = st.length / st.perPixel * (box.w / visiblePx);
     var clipped = len > room;
     if (clipped) len = room;
     var right = st.corner === "tr" || st.corner === "br";
@@ -28449,12 +28766,24 @@
     var ns = "http://www.w3.org/2000/svg", doc = parent.ownerDocument;
     var box = layImageBox(item);
     if (fr.width) {
-      var r = doc.createElementNS(ns, "rect");
-      r.setAttribute("class", "ps-limg-frame");
-      r.setAttribute("x", layNum2(ox + box.x + fr.width / 2));
-      r.setAttribute("y", layNum2(oy + box.y + fr.width / 2));
-      r.setAttribute("width", layNum2(Math.max(0.5, box.w - fr.width)));
-      r.setAttribute("height", layNum2(Math.max(0.5, box.h - fr.width)));
+      var mask = layImageCropShape(item), r;
+      if (mask === "ellipse") {
+        r = doc.createElementNS(ns, "ellipse");
+        r.setAttribute("class", "ps-limg-frame");
+        r.setAttribute("cx", layNum2(ox + box.x + box.w / 2));
+        r.setAttribute("cy", layNum2(oy + box.y + box.h / 2));
+        r.setAttribute("rx", layNum2(Math.max(0.5, box.w / 2 - fr.width / 2)));
+        r.setAttribute("ry", layNum2(Math.max(0.5, box.h / 2 - fr.width / 2)));
+      } else {
+        r = doc.createElementNS(ns, "rect");
+        r.setAttribute("class", "ps-limg-frame");
+        r.setAttribute("x", layNum2(ox + box.x + fr.width / 2));
+        r.setAttribute("y", layNum2(oy + box.y + fr.width / 2));
+        r.setAttribute("width", layNum2(Math.max(0.5, box.w - fr.width)));
+        r.setAttribute("height", layNum2(Math.max(0.5, box.h - fr.width)));
+        if (mask === "rounded")
+          r.setAttribute("rx", layNum2(Math.max(0, 0.12 * Math.min(box.w, box.h) - fr.width / 2)));
+      }
       r.setAttribute("fill", "none");
       r.setAttribute("stroke", fr.color);
       r.setAttribute("stroke-width", String(fr.width));
@@ -28558,7 +28887,58 @@
       if (!layImageIsRaster(items[i])) raster = false;
     var sbBlock = el("ps-limg-scalebar");
     if (sbBlock) sbBlock.style.display = raster ? "" : "none";
+    // Crop and mask, for any source.
+    var mask = layImageCropShape(item), maskMixed = !agree(layImageCropShape);
+    segs = document.querySelectorAll("[data-limg-cropshape]");
+    for (i = 0; i < segs.length; i++)
+      segs[i].setAttribute("aria-pressed",
+        !maskMixed && segs[i].getAttribute("data-limg-cropshape") === mask ? "true" : "false");
+    var crop = layImageCrop(item) || { l: 0, t: 0, r: 0, b: 0 };
+    var cropIn = document.querySelectorAll("[data-limg-crop]");
+    for (i = 0; i < cropIn.length; i++) {
+      if (document.activeElement === cropIn[i]) continue;
+      var side = cropIn[i].getAttribute("data-limg-crop");
+      var same = agree(function (t) { var cc = layImageCrop(t) || { l: 0, t: 0, r: 0, b: 0 }; return cc[side]; });
+      if (!same) { cropIn[i].value = ""; cropIn[i].placeholder = "Mixed"; }
+      else { cropIn[i].value = String(Math.round(crop[side] * 100)); cropIn[i].placeholder = ""; }
+    }
+    // Adjustments, for rasters.
+    var adjBlock = el("ps-limg-adjust");
+    if (adjBlock) adjBlock.style.display = raster ? "" : "none";
     if (!raster) return;
+    var adj = layImageAdjust(item) || { brightness: 0, contrast: 0, saturation: 0, grayscale: false,
+                                        invert: false, tint: null, clear: null, clearAmount: 15 };
+    function setAdjNum(id, v, read) {
+      var rg = el(id), nm = el(id + "-num");
+      var mixed = !agree(function (t) { var aa = layImageAdjust(t); return aa ? read(aa) : read({ brightness: 0, contrast: 0, saturation: 0, clearAmount: 15 }); });
+      if (rg && document.activeElement !== rg) rg.value = String(v);
+      if (nm && document.activeElement !== nm) {
+        if (mixed) { nm.value = ""; nm.placeholder = "Mixed"; }
+        else { nm.value = String(v); nm.placeholder = ""; }
+      }
+    }
+    setAdjNum("ps-limg-bright", adj.brightness, function (a) { return a.brightness; });
+    setAdjNum("ps-limg-contrast", adj.contrast, function (a) { return a.contrast; });
+    setAdjNum("ps-limg-sat", adj.saturation, function (a) { return a.saturation; });
+    var looks = document.querySelectorAll("[data-limg-look]");
+    for (i = 0; i < looks.length; i++) {
+      var lk = looks[i].getAttribute("data-limg-look");
+      looks[i].setAttribute("aria-pressed", adj[lk] ? "true" : "false");
+    }
+    segs = document.querySelectorAll("[data-limg-tint]");
+    for (i = 0; i < segs.length; i++)
+      segs[i].setAttribute("aria-pressed",
+        segs[i].getAttribute("data-limg-tint") === (adj.tint ? "on" : "off") ? "true" : "false");
+    layPaintCustomChip("ps-limg-tintcolor", adj.tint || "#e8c15a", false);
+    var tintChip = el("ps-limg-tintcolor");
+    if (tintChip) tintChip.style.display = adj.tint ? "" : "none";
+    segs = document.querySelectorAll("[data-limg-clear]");
+    for (i = 0; i < segs.length; i++)
+      segs[i].setAttribute("aria-pressed",
+        segs[i].getAttribute("data-limg-clear") === (adj.clear || "none") ? "true" : "false");
+    var amtRow = el("ps-limg-clearamt-row");
+    if (amtRow) amtRow.style.display = adj.clear ? "" : "none";
+    setAdjNum("ps-limg-clearamt", adj.clearAmount, function (a) { return a.clearAmount; });
     var st = layScaleBarStyle(item);
     var showMixed = !agree(function (t) { return layScaleBarStyle(t).show; });
     segs = document.querySelectorAll("[data-limg-bar]");

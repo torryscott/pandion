@@ -3205,6 +3205,7 @@
     display: block; pointer-events: none; overflow: visible;
   }
   .ps-limg-wrap { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+  .ps-limg-clip { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; }
   .ps-litem[data-kind="timeline"] > svg { transform-origin: center center; }
   .ps-ltx-stylerow { margin: 6px 0; }
   .ps-ltx-stylerow .ps-btn[aria-pressed="true"] {
@@ -5742,6 +5743,83 @@
             <button type="button" class="ps-lcp-open" id="ps-limg-framecolor"
                     aria-pressed="false" aria-label="Choose the frame color"
                     data-tip="Frame color"></button>
+          </div>
+          <div class="ps-inspector-field ps-ltx-row">
+            <span class="ps-layout-field-label" id="ps-limg-mask-label">Mask</span>
+            <div class="ps-lunit-seg" role="group" aria-labelledby="ps-limg-mask-label">
+              <button type="button" data-limg-cropshape="rect" aria-pressed="false">Rectangle</button>
+              <button type="button" data-limg-cropshape="rounded" aria-pressed="false">Rounded</button>
+              <button type="button" data-limg-cropshape="ellipse" aria-pressed="false">Ellipse</button>
+            </div>
+          </div>
+          <div class="ps-inspector-field ps-ltx-row">
+            <span class="ps-layout-field-label" id="ps-limg-crop-label"
+                  data-tip="Percent of the picture cut from each side; the rest fills the box">Crop %</span>
+            <input type="number" min="0" max="95" step="1" data-limg-crop="l" id="ps-limg-crop-l"
+                   aria-label="Crop from the left, percent" placeholder="L">
+            <input type="number" min="0" max="95" step="1" data-limg-crop="t" id="ps-limg-crop-t"
+                   aria-label="Crop from the top, percent" placeholder="T">
+            <input type="number" min="0" max="95" step="1" data-limg-crop="r" id="ps-limg-crop-r"
+                   aria-label="Crop from the right, percent" placeholder="R">
+            <input type="number" min="0" max="95" step="1" data-limg-crop="b" id="ps-limg-crop-b"
+                   aria-label="Crop from the bottom, percent" placeholder="B">
+          </div>
+          <div id="ps-limg-adjust">
+            <div class="ps-inspector-field ps-ltx-row">
+              <span class="ps-layout-field-label" id="ps-limg-bright-label">Brightness</span>
+              <input id="ps-limg-bright" type="range" min="-100" max="100" step="1"
+                     aria-labelledby="ps-limg-bright-label">
+              <input id="ps-limg-bright-num" type="number" min="-100" max="100" step="1"
+                     aria-label="Brightness, minus 100 to 100">
+            </div>
+            <div class="ps-inspector-field ps-ltx-row">
+              <span class="ps-layout-field-label" id="ps-limg-contrast-label">Contrast</span>
+              <input id="ps-limg-contrast" type="range" min="-100" max="100" step="1"
+                     aria-labelledby="ps-limg-contrast-label">
+              <input id="ps-limg-contrast-num" type="number" min="-100" max="100" step="1"
+                     aria-label="Contrast, minus 100 to 100">
+            </div>
+            <div class="ps-inspector-field ps-ltx-row">
+              <span class="ps-layout-field-label" id="ps-limg-sat-label">Saturation</span>
+              <input id="ps-limg-sat" type="range" min="-100" max="100" step="1"
+                     aria-labelledby="ps-limg-sat-label">
+              <input id="ps-limg-sat-num" type="number" min="-100" max="100" step="1"
+                     aria-label="Saturation, minus 100 to 100">
+            </div>
+            <div class="ps-inspector-field ps-ltx-row">
+              <span class="ps-layout-field-label" id="ps-limg-look-label">Look</span>
+              <div class="ps-lunit-seg" role="group" aria-labelledby="ps-limg-look-label">
+                <button type="button" data-limg-look="grayscale" aria-pressed="false">Grayscale</button>
+                <button type="button" data-limg-look="invert" aria-pressed="false">Invert</button>
+              </div>
+            </div>
+            <div class="ps-inspector-field ps-ltx-row">
+              <span class="ps-layout-field-label" id="ps-limg-tint-label"
+                    data-tip="Color by brightness: dark stays dark, bright takes the color">Tint</span>
+              <div class="ps-lunit-seg" role="group" aria-labelledby="ps-limg-tint-label">
+                <button type="button" data-limg-tint="off" aria-pressed="false">Off</button>
+                <button type="button" data-limg-tint="on" aria-pressed="false">On</button>
+              </div>
+              <button type="button" class="ps-lcp-open" id="ps-limg-tintcolor"
+                      aria-pressed="false" aria-label="Choose the tint color"
+                      data-tip="Tint color" style="display:none;"></button>
+            </div>
+            <div class="ps-inspector-field ps-ltx-row">
+              <span class="ps-layout-field-label" id="ps-limg-clear-label"
+                    data-tip="Make the background transparent by its nearness to white or black">Clear</span>
+              <div class="ps-lunit-seg" role="group" aria-labelledby="ps-limg-clear-label">
+                <button type="button" data-limg-clear="none" aria-pressed="false">None</button>
+                <button type="button" data-limg-clear="white" aria-pressed="false">White</button>
+                <button type="button" data-limg-clear="black" aria-pressed="false">Black</button>
+              </div>
+            </div>
+            <div class="ps-inspector-field ps-ltx-row" id="ps-limg-clearamt-row" style="display:none;">
+              <span class="ps-layout-field-label" id="ps-limg-clearamt-label">Tolerance</span>
+              <input id="ps-limg-clearamt" type="range" min="1" max="60" step="1"
+                     aria-labelledby="ps-limg-clearamt-label">
+              <input id="ps-limg-clearamt-num" type="number" min="1" max="60" step="1"
+                     aria-label="Background tolerance, 1 to 60">
+            </div>
           </div>
           <div id="ps-limg-scalebar">
             <div class="ps-inspector-field ps-ltx-row">
