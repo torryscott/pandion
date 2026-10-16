@@ -6058,7 +6058,12 @@
     var g = doc.createElementNS(ns, "g");
     var x = Number(item.x) || 0, y = Number(item.y) || 0;
     var w = Math.max(1, Number(item.w) || 150), h = Math.max(1, Number(item.h) || 44);
-    var bw = st.borderW, shape = layBoxShape(item);
+    var bw = st.borderW, shape = layBoxShape(item), grad = layBoxGradient(item);
+    var paint = st.fill === "none" ? "none" : st.fill;
+    if (grad && st.fill !== "none") {
+      g.appendChild(layGradientNode(doc, "lg-" + item.id, st.fill, grad));
+      paint = "url(#lg-" + item.id + ")";
+    }
     if (shape === "rect") {
       var r = doc.createElementNS(ns, "rect");
       // The canvas border is INSIDE the box (border-box); a stroke sits
@@ -6067,13 +6072,20 @@
       r.setAttribute("width", layNum2(Math.max(0.5, w - bw)));
       r.setAttribute("height", layNum2(Math.max(0.5, h - bw)));
       if (st.corner) r.setAttribute("rx", layNum2(Math.max(0, st.corner - bw / 2)));
-      r.setAttribute("fill", st.fill === "none" ? "none" : st.fill);
+      r.setAttribute("fill", paint);
       if (bw) {
         r.setAttribute("stroke", st.borderColor);
         r.setAttribute("stroke-width", String(bw));
       }
       g.appendChild(r);
-    } else layShapeInto(g, shape, st, x, y, w, h);
+    } else {
+      layShapeInto(g, shape, st, x, y, w, h);
+      if (paint !== st.fill) {
+        var gPaths = g.querySelectorAll("path");
+        for (var gp = 0; gp < gPaths.length; gp++)
+          if (gPaths[gp].getAttribute("fill") === st.fill) gPaths[gp].setAttribute("fill", paint);
+      }
+    }
     var text = layBoxTextValue(item);
     if (!text) return g;
     var fs = st.fs, rot = layTextRotate(item);
@@ -6187,7 +6199,21 @@
     function put(node, it) {
       var o = layItemOpacity(it);
       if (o < 1) node.setAttribute("opacity", layNum2(o));
+      var tf = layTurnTransform(it);
+      if (tf) {
+        var turned = doc.createElementNS(ns, "g");
+        turned.setAttribute("transform", tf);
+        turned.appendChild(node);
+        node = turned;
+      }
       layer.appendChild(node);
+    }
+    // The picture alone mirrors; its frame and scale bar never do.
+    function flipPic(node, it) {
+      var fx = Number(it.x) || 0, fy = Number(it.y) || 0;
+      var fw = Math.max(24, Number(it.w) || 240), fh = Math.max(24, Number(it.h) || 180);
+      var ftf = layFlipTransform(it, fx + fw / 2, fy + fh / 2);
+      if (ftf) node.setAttribute("transform", ftf);
     }
     var items = layItems();
     for (var i = 0; i < items.length; i++) {
@@ -6233,6 +6259,7 @@
             nested.setAttribute("height",
               String(Math.max(24, Number(item.h) || 180)));
             nested.setAttribute("preserveAspectRatio", "xMidYMid meet");
+            flipPic(nested, item);
             put(nested, item);
             var decorInl = layImageDecorNode(doc, item);
             if (decorInl) put(decorInl, item);
@@ -6248,6 +6275,7 @@
         pic.setAttribute("href", item.src);
         pic.setAttributeNS("http://www.w3.org/1999/xlink",
           "xlink:href", item.src);
+        flipPic(pic, item);
         put(pic, item);
         var decorPic = layImageDecorNode(doc, item);
         if (decorPic) put(decorPic, item);
@@ -22977,6 +23005,9 @@
         Math.round(r.h) + " pixels"
       : "";
     if (item.name) name += ', named "' + String(item.name) + '"';
+    if (layItemTurn(item)) name += ", turned " + layItemTurn(item) + " degrees";
+    if (item.kind === "image" && (item.flipX || item.flipY))
+      name += ", flipped" + (item.flipX && item.flipY ? " both ways" : item.flipX ? " horizontally" : " vertically");
     if (item.hidden) kind += " (hidden)";
     if (item.locked) kind += " (locked)";
     return kind + name + ", item " + (index + 1) + " of " + items.length +
@@ -24508,6 +24539,80 @@
       it.text = (it.text == null ? "" : String(it.text)) + sym;
     });
   }
+  // ---- turn, flip and gradients (Oct 2026, from the Illustrations app).
+  // A box, shape, image or timeline may TURN about its centre (degrees on
+  // the item; the canvas node turns and the file wraps the node in a
+  // rotate; the item's box, handles and arrows stay upright). An image may
+  // FLIP: only the picture mirrors, its frame and scale bar stay readable.
+  // A box or shape may fade from its fill to a second color.
+  function layItemTurn(item) {
+    var r = Number(item && item.turn);
+    if (!isFinite(r)) return 0;
+    return Math.max(-180, Math.min(180, Math.round(r)));
+  }
+  function layTurnableKind(item) {
+    return item && (item.kind === "box" || item.kind === "image" || item.kind === "timeline");
+  }
+  function layTurnTargets() {
+    var ids = laySelectedIds(), out = [];
+    for (var i = 0; i < ids.length; i++) {
+      var it = layItemById(ids[i]);
+      if (layTurnableKind(it)) out.push(it);
+    }
+    return out;
+  }
+  function layTurnTransform(item) {
+    var t = layItemTurn(item);
+    if (!t) return "";
+    var r = layItemRect(item);
+    return "rotate(" + t + " " + layNum2(r.x + r.w / 2) + " " + layNum2(r.y + r.h / 2) + ")";
+  }
+  function layFlipTransform(item, cx, cy) {
+    if (!item.flipX && !item.flipY) return "";
+    return "translate(" + layNum2(cx) + " " + layNum2(cy) + ") scale(" +
+      (item.flipX ? -1 : 1) + " " + (item.flipY ? -1 : 1) + ") translate(" +
+      layNum2(-cx) + " " + layNum2(-cy) + ")";
+  }
+  var LAY_GRAD_ANGLES = [90, 0, 45, 135];
+  function layBoxGradient(item) {
+    var g = item && item.gradient;
+    if (!g || !layHexOr(g.to, "")) return null;
+    var a = Number(g.angle);
+    return { to: g.to, angle: LAY_GRAD_ANGLES.indexOf(a) !== -1 ? a : 90 };
+  }
+  // A darker (amt < 0) or lighter shade of a hex color.
+  function layShade(hex, amt) {
+    var h = layHexOr(hex, "#888888").slice(1);
+    if (h.length === 3) h = h.charAt(0) + h.charAt(0) + h.charAt(1) + h.charAt(1) + h.charAt(2) + h.charAt(2);
+    var out = "#";
+    for (var i = 0; i < 3; i++) {
+      var v = parseInt(h.substr(i * 2, 2), 16);
+      v = amt >= 0 ? v + (255 - v) * amt : v * (1 + amt);
+      v = Math.max(0, Math.min(255, Math.round(v)));
+      out += (v < 16 ? "0" : "") + v.toString(16);
+    }
+    return out;
+  }
+  // The gradient as a linearGradient in doc: direction as a unit vector
+  // across the box (0 = left to right, 90 = top to bottom, 45 and 135 the
+  // diagonals), two stops, box-relative.
+  function layGradientNode(doc, id, fill, g) {
+    var ns = "http://www.w3.org/2000/svg", a = g.angle * Math.PI / 180;
+    var lg = doc.createElementNS(ns, "linearGradient");
+    lg.setAttribute("id", id);
+    lg.setAttribute("x1", layNum2(0.5 - Math.cos(a) / 2));
+    lg.setAttribute("y1", layNum2(0.5 - Math.sin(a) / 2));
+    lg.setAttribute("x2", layNum2(0.5 + Math.cos(a) / 2));
+    lg.setAttribute("y2", layNum2(0.5 + Math.sin(a) / 2));
+    var s0 = doc.createElementNS(ns, "stop");
+    s0.setAttribute("offset", "0"); s0.setAttribute("stop-color", fill);
+    var s1 = doc.createElementNS(ns, "stop");
+    s1.setAttribute("offset", "1"); s1.setAttribute("stop-color", g.to);
+    lg.appendChild(s0); lg.appendChild(s1);
+    var defs = doc.createElementNS(ns, "defs");
+    defs.appendChild(lg);
+    return defs;
+  }
   function layBoxTextValue(item) {
     if (item.text == null) return layBoxShape(item) === "rect" ? "Box" : "";
     return String(item.text);
@@ -24538,9 +24643,16 @@
   }
   function layBoxNode(item) {
     var st = layBoxStyle(item), shape = layBoxShape(item);
-    var box = mkEl("div", "ps-lbox");
+    var box = mkEl("div", "ps-lbox"), grad = layBoxGradient(item);
+    var turn = layItemTurn(item);
+    if (turn) {
+      box.style.transform = "rotate(" + turn + "deg)";
+      box.style.transformOrigin = "center center";
+    }
     if (shape === "rect") {
-      box.style.background = st.fill === "none" ? "transparent" : st.fill;
+      box.style.background = st.fill === "none" ? "transparent"
+        : grad ? "linear-gradient(" + (grad.angle + 90) + "deg, " + st.fill + ", " + grad.to + ")"
+        : st.fill;
       box.style.border = st.borderW
         ? st.borderW + "px solid " + st.borderColor : "0";
       box.style.borderRadius = st.corner + "px";
@@ -24553,7 +24665,16 @@
       box.style.borderRadius = "0";
       box.style.padding = LAY_BOX_PAD_Y + "px " +
         layNum2(layShapeInset(shape, bw)) + "px";
-      box.appendChild(layShapeSvg(item, st, bw, bh));
+      var shapeSvg = layShapeSvg(item, st, bw, bh);
+      if (grad && st.fill !== "none") {
+        shapeSvg.insertBefore(layGradientNode(document, "lg-c-" + item.id, st.fill, grad),
+          shapeSvg.firstChild);
+        var fillPaths = shapeSvg.querySelectorAll("path");
+        for (var fp = 0; fp < fillPaths.length; fp++)
+          if (fillPaths[fp].getAttribute("fill") === st.fill)
+            fillPaths[fp].setAttribute("fill", "url(#lg-c-" + item.id + ")");
+      }
+      box.appendChild(shapeSvg);
     }
     box.style.fontSize = st.fs + "px";
     box.style.fontWeight = item.bold ? "700" : "400";
@@ -25241,6 +25362,21 @@
       segs[i].setAttribute("aria-pressed",
         !borderMixed && segs[i].getAttribute("data-lbox-border") === border
           ? "true" : "false");
+    var grad = layBoxGradient(item);
+    var gradMixed = !agree(function (t) { return layBoxGradient(t) ? "on" : "none"; });
+    var gradSegs = document.querySelectorAll("[data-lbox-grad]");
+    for (i = 0; i < gradSegs.length; i++)
+      gradSegs[i].setAttribute("aria-pressed",
+        !gradMixed && gradSegs[i].getAttribute("data-lbox-grad") === (grad ? "on" : "none") ? "true" : "false");
+    var gradOpts = el("ps-lbox-gradopts");
+    if (gradOpts) gradOpts.style.display = grad && !gradMixed ? "" : "none";
+    if (grad) {
+      var angSegs = document.querySelectorAll("[data-lbox-gradangle]");
+      for (i = 0; i < angSegs.length; i++)
+        angSegs[i].setAttribute("aria-pressed",
+          Number(angSegs[i].getAttribute("data-lbox-gradangle")) === grad.angle ? "true" : "false");
+      layPaintCustomChip("ps-lbox-gradcolor", grad.to, false);
+    }
     var shape = layBoxShape(item), shapeMixed = !agree(layBoxShape);
     var shapeBtns = document.querySelectorAll("[data-lbox-shape]");
     for (i = 0; i < shapeBtns.length; i++)
@@ -25481,6 +25617,53 @@
       "box corner", "lbox-corner", function (it, v) {
         it.corner = layClamp(Math.round(v), 0, 24);
       });
+    wirePair("ps-ctx-lturn", "ps-ctx-lturn-num", layTurnTargets,
+      "turn", "lturn", function (it, v) {
+        var t = layClamp(Math.round(v), -180, 180);
+        if (t) it.turn = t; else delete it.turn;
+      });
+    var flipBtns = document.querySelectorAll("[data-lflip]");
+    for (i = 0; i < flipBtns.length; i++) (function (btn) {
+      btn.addEventListener("click", function () {
+        var axis = btn.getAttribute("data-lflip") === "x" ? "flipX" : "flipY";
+        var targets = layTurnTargets().filter(function (it) { return it.kind === "image"; });
+        var on = btn.getAttribute("aria-pressed") !== "true";
+        layPartApply(targets, "flip", null, function (it) {
+          if (on) it[axis] = true; else delete it[axis];
+        });
+      });
+    })(flipBtns[i]);
+    var gradBtns = document.querySelectorAll("[data-lbox-grad]");
+    for (i = 0; i < gradBtns.length; i++) (function (btn) {
+      btn.addEventListener("click", function () {
+        var on = btn.getAttribute("data-lbox-grad") === "on";
+        layPartApply(layBoxTargets(), "box gradient", null, function (it) {
+          if (!on) { delete it.gradient; return; }
+          if (!layBoxGradient(it))
+            it.gradient = { to: layShade(layBoxFill(it) === "none" ? "#ffffff" : layBoxFill(it), -0.25), angle: 90 };
+        });
+      });
+    })(gradBtns[i]);
+    var angBtns = document.querySelectorAll("[data-lbox-gradangle]");
+    for (i = 0; i < angBtns.length; i++) (function (btn) {
+      btn.addEventListener("click", function () {
+        var a = Number(btn.getAttribute("data-lbox-gradangle"));
+        layPartApply(layBoxTargets(), "gradient direction", null, function (it) {
+          var g = layBoxGradient(it);
+          if (g) it.gradient = { to: g.to, angle: a };
+        });
+      });
+    })(angBtns[i]);
+    var gradChip = el("ps-lbox-gradcolor");
+    if (gradChip) gradChip.addEventListener("click", function () {
+      var targets = layBoxTargets().filter(layBoxGradient);
+      if (!targets.length) return;
+      var ids = targets.map(function (t) { return t.id; }).join(",");
+      layOpenColorPop(gradChip, layBoxGradient(targets[0]).to, function (hex, live) {
+        layPartApply(layBoxTargets().filter(layBoxGradient), "gradient color", "cpop:gradient:" + ids,
+          function (it) { it.gradient = { to: hex, angle: layBoxGradient(it).angle }; }, live);
+      });
+    });
     wirePair("ps-ctx-lop", "ps-ctx-lop-num", laySelectedItemsList,
       "opacity", "lopacity", function (it, v) {
         var o = layClamp(Math.round(v) / 100, 0, 1);
@@ -28116,9 +28299,18 @@
       pic.alt = ""; pic.draggable = false;
       pic.style.cssText = "width:100%;height:100%;object-fit:contain;" +
         "pointer-events:none;display:block;";
-      elI.appendChild(pic);
+      if (item.flipX || item.flipY)
+        pic.style.transform = "scale(" + (item.flipX ? -1 : 1) + ", " + (item.flipY ? -1 : 1) + ")";
+      var imgWrap = mkEl("div", "ps-limg-wrap");
+      var imgTurn = layItemTurn(item);
+      if (imgTurn) {
+        imgWrap.style.transform = "rotate(" + imgTurn + "deg)";
+        imgWrap.style.transformOrigin = "center center";
+      }
+      imgWrap.appendChild(pic);
       var decor = layImageDecorSvg(item);
-      if (decor) elI.appendChild(decor);
+      if (decor) imgWrap.appendChild(decor);
+      elI.appendChild(imgWrap);
       setTip(elI, "Image");
     } else if (item.kind === "box") {
       elI.style.width = (Number(item.w) || 150) + "px";
@@ -28128,7 +28320,12 @@
     } else if (item.kind === "timeline") {
       elI.style.width = (Number(item.w) || 360) + "px";
       elI.style.height = (Number(item.h) || 84) + "px";
-      elI.appendChild(layTimelineSvg(item, selected));
+      var tlSvg = layTimelineSvg(item, selected), tlTurn = layItemTurn(item);
+      if (tlTurn) {
+        tlSvg.style.transform = "rotate(" + tlTurn + "deg)";
+        tlSvg.style.transformOrigin = "center center";
+      }
+      elI.appendChild(tlSvg);
       setTip(elI, "Timeline. Drag a tick along the line; double-click the line to add one.");
     } else if (item.kind === "arrow") {
       // The sync re-derives the box from the attached boxes, so the
@@ -32205,6 +32402,31 @@
       if (document.activeElement !== opNm) {
         if (opMixed) { opNm.value = ""; opNm.placeholder = "Mixed"; }
         else { opNm.value = String(op0); opNm.placeholder = ""; }
+      }
+    }
+    var turnRow = el("ps-ctx-lturn-row"), flipRow = el("ps-ctx-lflip-row");
+    if (turnRow && flipRow) {
+      var turnT = layTurnTargets(), allTurn = selItems.length && turnT.length === selItems.length;
+      var allImg = allTurn && selItems.every(function (it) { return it.kind === "image"; });
+      turnRow.style.display = allTurn ? "" : "none";
+      flipRow.style.display = allImg ? "" : "none";
+      if (allTurn) {
+        var t0 = layItemTurn(turnT[0]), tMixed = false, ti;
+        for (ti = 1; ti < turnT.length; ti++) if (layItemTurn(turnT[ti]) !== t0) tMixed = true;
+        var tRg = el("ps-ctx-lturn"), tNm = el("ps-ctx-lturn-num");
+        if (tRg && document.activeElement !== tRg) tRg.value = String(t0);
+        if (tNm && document.activeElement !== tNm) {
+          if (tMixed) { tNm.value = ""; tNm.placeholder = "Mixed"; }
+          else { tNm.value = String(t0); tNm.placeholder = ""; }
+        }
+      }
+      if (allImg) {
+        var flips = document.querySelectorAll("[data-lflip]");
+        for (ti = 0; ti < flips.length; ti++) {
+          var axis = flips[ti].getAttribute("data-lflip") === "x" ? "flipX" : "flipY", on = true;
+          for (var fi = 0; fi < turnT.length; fi++) if (!turnT[fi][axis]) on = false;
+          flips[ti].setAttribute("aria-pressed", on ? "true" : "false");
+        }
       }
     }
     var txtSec = el("ps-layout-text-section");

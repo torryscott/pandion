@@ -19,6 +19,15 @@ punch lists are maintainer-local and not published with this repo.
   `export-formats-check` (the TIFF's tags, the two-page PDF, both
   clipboard copies), each red on the tree before it.
 
+- Turn, flip and gradients (Oct 16, 2026): boxes, shapes, images and
+  timelines turn about their centre from a Turn row (the canvas node turns,
+  the export wraps the node in a rotate); images flip horizontally or
+  vertically (the picture mirrors, its frame and scale bar do not); boxes
+  and shapes take a gradient fill (a second color seeded as a darker shade,
+  four directions; CSS on the canvas, a linearGradient in the file).
+  Verified by `layout-transform-check` (control red against the tree
+  before it).
+
 - Marks and symbols in layout text (Oct 16, 2026): text items, boxes and
   arrow labels understand **bold**, *italic*, x^2 and H_2O (braces group),
   drawn on the canvas as styled runs and in the file as tspans with the

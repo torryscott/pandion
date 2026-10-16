@@ -1249,7 +1249,7 @@
     width: 24px; height: 22px; padding: 0; display: inline-flex;
     align-items: center; justify-content: center; flex: 0 0 auto;
     color: var(--ps-ink-3); background: transparent; border: 1px solid transparent;
-    border-radius: var(--ps-r-sm); cursor: pointer; font-size: 9px;
+    border-radius: var(--ps-r-sm); cursor: pointer; font-size: 10px;
   }
   .ps-llayer-btn:hover { border-color: var(--ps-l3); background: var(--ps-s0); }
   .ps-llayer-btn:disabled { color: var(--ps-l3); cursor: default; }
@@ -3204,6 +3204,8 @@
     position: absolute; left: 0; top: 0; width: 100%; height: 100%;
     display: block; pointer-events: none; overflow: visible;
   }
+  .ps-limg-wrap { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+  .ps-litem[data-kind="timeline"] > svg { transform-origin: center center; }
   .ps-ltx-stylerow { margin: 6px 0; }
   .ps-ltx-stylerow .ps-btn[aria-pressed="true"] {
     color: #ffffff; background: var(--ps-accent); border-color: var(--ps-accent);
@@ -5412,6 +5414,22 @@
             <input id="ps-ctx-lop-num" type="number" min="0" max="100"
                    step="1" aria-label="Opacity in percent">
           </div>
+          <div class="ps-inspector-field ps-ltx-row" id="ps-ctx-lturn-row" style="display:none;">
+            <span class="ps-layout-field-label" id="ps-ctx-lturn-label">Turn</span>
+            <input id="ps-ctx-lturn" type="range" min="-180" max="180" step="1"
+                   aria-labelledby="ps-ctx-lturn-label">
+            <input id="ps-ctx-lturn-num" type="number" min="-180" max="180"
+                   step="1" aria-label="Turn in degrees">
+          </div>
+          <div class="ps-inspector-field ps-ltx-row" id="ps-ctx-lflip-row" style="display:none;">
+            <span class="ps-layout-field-label" id="ps-ctx-lflip-label">Flip</span>
+            <div class="ps-lunit-seg" role="group" aria-labelledby="ps-ctx-lflip-label">
+              <button type="button" data-lflip="x" aria-pressed="false"
+                      data-tip="Mirror the picture left to right">Horizontal</button>
+              <button type="button" data-lflip="y" aria-pressed="false"
+                      data-tip="Mirror the picture top to bottom">Vertical</button>
+            </div>
+          </div>
         </div>
         <!-- Text styling in the RAIL (Torry, Aug 6 2026): capability
              parity with the chart workspace's text panel - size, bold,
@@ -5590,6 +5608,28 @@
             <button type="button" class="ps-lcp-open" id="ps-lbox-bordercolor"
                     aria-pressed="false" aria-label="Choose the border color"
                     data-tip="Border color"></button>
+          </div>
+          <div class="ps-inspector-field ps-ltx-row">
+            <span class="ps-layout-field-label" id="ps-lbox-grad-label">Gradient</span>
+            <div class="ps-lunit-seg" role="group" aria-labelledby="ps-lbox-grad-label">
+              <button type="button" data-lbox-grad="none" aria-pressed="false">None</button>
+              <button type="button" data-lbox-grad="on" aria-pressed="false"
+                      data-tip="Fade from the fill to a second color">Fade</button>
+            </div>
+            <span id="ps-lbox-gradopts" class="ps-lunit-seg" role="group"
+                  aria-label="Gradient direction and second color" style="display:none;">
+              <button type="button" data-lbox-gradangle="90" aria-pressed="false"
+                      aria-label="Downward" data-tip="Top to bottom">&#8595;</button>
+              <button type="button" data-lbox-gradangle="0" aria-pressed="false"
+                      aria-label="Rightward" data-tip="Left to right">&#8594;</button>
+              <button type="button" data-lbox-gradangle="45" aria-pressed="false"
+                      aria-label="Down and right" data-tip="Top left to bottom right">&#8600;</button>
+              <button type="button" data-lbox-gradangle="135" aria-pressed="false"
+                      aria-label="Down and left" data-tip="Top right to bottom left">&#8601;</button>
+              <button type="button" class="ps-lcp-open" id="ps-lbox-gradcolor"
+                      aria-pressed="false" aria-label="Choose the gradient's second color"
+                      data-tip="Second color"></button>
+            </span>
           </div>
           <div class="ps-inspector-field ps-ltx-row" id="ps-lbox-corner-row">
             <span class="ps-layout-field-label" id="ps-lbox-corner-label">Corner</span>
