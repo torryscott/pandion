@@ -3109,6 +3109,19 @@
   .ps-ltx-row .ps-layout-field-label { flex: 0 0 auto; }
   .ps-ltx-row input[type="range"] { flex: 1 1 auto; min-width: 0; }
   .ps-ltx-row input[type="number"] { width: 52px; flex: 0 0 auto; }
+  /* The Image section's calibration row: a unit select beside the
+     number, and a Label checkbox that must not take the rail's 100%
+     input width. */
+  .ps-ltx-row select { width: auto; flex: 0 0 auto; }
+  .ps-ltx-row input[type="checkbox"] { width: auto; height: auto; flex: 0 0 auto; margin: 0; }
+  .ps-limg-check {
+    display: flex; align-items: center; gap: 4px; margin-left: auto;
+    font-size: 11px; color: var(--ps-ink-3); cursor: pointer;
+  }
+  .ps-limg-decor {
+    position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+    display: block; pointer-events: none; overflow: visible;
+  }
   .ps-ltx-stylerow { margin: 6px 0; }
   .ps-ltx-stylerow .ps-btn[aria-pressed="true"] {
     color: #ffffff; background: var(--ps-accent); border-color: var(--ps-accent);
@@ -5554,6 +5567,73 @@
           </label>
           <div class="ps-loader-hint">
             Drag an arrow's end onto a box to attach it. An attached end follows its box.
+          </div>
+        </div>
+        <!-- Image items (Oct 2026, from the Illustrations app): a frame
+             around the painted picture and, for a raster, a scale bar from
+             a size per pixel. The scale bar block hides for SVG sources. -->
+        <div class="ps-inspector-section" id="ps-layout-image-section"
+             style="display:none;">
+          <span class="ps-inspector-section-title">Image</span>
+          <div class="ps-inspector-field ps-ltx-row">
+            <span class="ps-layout-field-label" id="ps-limg-frame-label">Frame</span>
+            <div class="ps-lunit-seg" role="group" aria-labelledby="ps-limg-frame-label">
+              <button type="button" data-limg-frame="none" aria-pressed="false">None</button>
+              <button type="button" data-limg-frame="thin" aria-pressed="false">Thin</button>
+              <button type="button" data-limg-frame="thick" aria-pressed="false">Thick</button>
+            </div>
+            <button type="button" class="ps-lcp-open" id="ps-limg-framecolor"
+                    aria-pressed="false" aria-label="Choose the frame color"
+                    data-tip="Frame color"></button>
+          </div>
+          <div id="ps-limg-scalebar">
+            <div class="ps-inspector-field ps-ltx-row">
+              <span class="ps-layout-field-label" id="ps-limg-bar-label">Scale bar</span>
+              <div class="ps-lunit-seg" role="group" aria-labelledby="ps-limg-bar-label">
+                <button type="button" data-limg-bar="off" aria-pressed="false">Off</button>
+                <button type="button" data-limg-bar="on" aria-pressed="false">On</button>
+              </div>
+              <button type="button" class="ps-lcp-open" id="ps-limg-barcolor"
+                      aria-pressed="false" aria-label="Choose the scale bar color"
+                      data-tip="Scale bar color"></button>
+            </div>
+            <div id="ps-limg-barfields">
+              <div class="ps-inspector-field ps-ltx-row">
+                <span class="ps-layout-field-label" id="ps-limg-perpx-label">Per pixel</span>
+                <input id="ps-limg-perpx" type="number" min="0" step="any"
+                       aria-labelledby="ps-limg-perpx-label"
+                       data-tip="The size of one image pixel, from the microscope or the camera">
+                <select id="ps-limg-unit" aria-label="Scale bar unit">
+                  <option value="nm">nm</option>
+                  <option value="um">&micro;m</option>
+                  <option value="mm">mm</option>
+                </select>
+              </div>
+              <div class="ps-inspector-field ps-ltx-row">
+                <span class="ps-layout-field-label" id="ps-limg-len-label">Bar length</span>
+                <input id="ps-limg-len" type="number" min="0" step="any"
+                       aria-labelledby="ps-limg-len-label">
+                <span class="ps-layout-field-label" id="ps-limg-len-unit"
+                      aria-hidden="true">&micro;m</span>
+              </div>
+              <div class="ps-inspector-field ps-ltx-row">
+                <span class="ps-layout-field-label" id="ps-limg-corner-label">Corner</span>
+                <div class="ps-lunit-seg" role="group" aria-labelledby="ps-limg-corner-label">
+                  <button type="button" data-limg-corner="tl" aria-pressed="false"
+                          aria-label="TL, top left corner">TL</button>
+                  <button type="button" data-limg-corner="tr" aria-pressed="false"
+                          aria-label="TR, top right corner">TR</button>
+                  <button type="button" data-limg-corner="bl" aria-pressed="false"
+                          aria-label="BL, bottom left corner">BL</button>
+                  <button type="button" data-limg-corner="br" aria-pressed="false"
+                          aria-label="BR, bottom right corner">BR</button>
+                </div>
+                <label class="ps-limg-check">
+                  <input type="checkbox" id="ps-limg-barlabel"> Label
+                </label>
+              </div>
+              <div class="ps-loader-hint" id="ps-limg-hint"></div>
+            </div>
           </div>
         </div>
         <div class="ps-inspector-section" id="ps-layout-timeline-section"

@@ -19,6 +19,15 @@ punch lists are maintainer-local and not published with this repo.
   `export-formats-check` (the TIFF's tags, the two-page PDF, both
   clipboard copies), each red on the tree before it.
 
+- Image scale bars and frames (Oct 16, 2026): an image item's rail gains
+  a Frame (none, thin, thick, any color, drawn around the painted picture)
+  and, for a raster, a Scale bar from a size per pixel (nm, um, mm), a bar
+  length, a corner and a color, labeled. Its page length follows the
+  picture's size, a downscaled import keeps the original's pixel count for
+  the calibration, a bar wider than the picture is held and flagged, and
+  both ride into exports and copies. Verified by `image-decor-check`
+  (control red against the tree before it).
+
 - Diagram wizards (Oct 16, 2026): the pieces of the Pandion Illustrations
   app worth keeping, ported into Layouts without its art library. Add part
   gains Diagram wizards (an experimental timeline from its days, phases and

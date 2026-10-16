@@ -5089,6 +5089,7 @@
     var items = c.items || [];
     if (!items.length) return "Figure canvas with no placed items.";
     var charts = [], text = [], images = 0, boxes = 0, arrows = 0, timelines = 0;
+    var scaleBars = 0;
     for (var i = 0; i < items.length; i++) {
       var item = items[i] || {};
       if (item.kind === "box") {
@@ -5106,7 +5107,10 @@
       } else if (item.kind === "text") {
         var words = String(item.text || "").replace(/\s+/g, " ").trim();
         if (words) text.push(words.substring(0, 120));
-      } else if (item.kind === "image") images++;
+      } else if (item.kind === "image") {
+        images++;
+        if (layScaleBarGeom(item)) scaleBars++;
+      }
     }
     var parts = ["Multi-panel figure with " + items.length +
       (items.length === 1 ? " item" : " items")];
@@ -5117,7 +5121,8 @@
       parts.push("Visible text includes: " + text.slice(0, 5).join("; ") +
         (text.length > 5 ? "; and more" : ""));
     if (images)
-      parts.push(images + (images === 1 ? " added image" : " added images"));
+      parts.push(images + (images === 1 ? " added image" : " added images") +
+        (scaleBars ? " (" + scaleBars + " with a scale bar)" : ""));
     if (boxes || arrows || timelines) {
       var dp = [];
       if (boxes) dp.push(boxes + (boxes === 1 ? " box" : " boxes"));
@@ -6207,6 +6212,8 @@
               String(Math.max(24, Number(item.h) || 180)));
             nested.setAttribute("preserveAspectRatio", "xMidYMid meet");
             layer.appendChild(nested);
+            var decorInl = layImageDecorNode(doc, item);
+            if (decorInl) layer.appendChild(decorInl);
             continue;
           } catch (eInl) { /* fall through to the <image> path */ }
         }
@@ -6220,6 +6227,8 @@
         pic.setAttributeNS("http://www.w3.org/1999/xlink",
           "xlink:href", item.src);
         layer.appendChild(pic);
+        var decorPic = layImageDecorNode(doc, item);
+        if (decorPic) layer.appendChild(decorPic);
         continue;
       }
       if (item.kind !== "chart") continue;
@@ -19749,7 +19758,8 @@
       if (!pend) return;
       downscaleImage(pend.src, pend.type, function (smallSrc, w, h) {
         layPlaceImage(smallSrc, w, h,
-          "smaller copy placed (long edge capped at 2000px)");
+          "smaller copy placed (long edge capped at 2000px)",
+          { w: pend.natW, h: pend.natH });
       }, function () {
         layPlaceImage(pend.src, pend.natW, pend.natH,
           "could not downscale - original kept");
@@ -22919,6 +22929,9 @@
       name = chart ? ", " + (chart.name || "Untitled chart") : ", missing chart";
     } else if (item.kind === "image") {
       kind = item.srcChart ? "Notebook snapshot" : "Image item";
+      var imgBar = layScaleBarGeom(item);
+      if (layImageFrame(item).width) name += ", framed";
+      if (imgBar) name += ", scale bar " + imgBar.text;
     } else if (item.kind === "arrow") {
       kind = "Arrow";
       name = layArrowEndsText(item);
@@ -24306,6 +24319,58 @@
     layWireCustomChip("ps-lbox-fillcustom", layBoxTargets, "fill", "box fill", "#ffffff");
     layWireCustomChip("ps-lbox-bordercolor", layBoxTargets, "borderColor", "box border color", "#22364d");
     layWireCustomChip("ps-larrow-custom", layArrowTargets, "color", "arrow color", "#22364d");
+    layWireCustomChip("ps-limg-framecolor", layImageTargets, "frameColor",
+      "image frame color", "#22364d");
+    layWireCustomChip("ps-limg-barcolor", layImageTargets, "sbColor",
+      "scale bar color", "#ffffff");
+    function wireImageSeg(attr, label, field, map) {
+      var btns = document.querySelectorAll("[" + attr + "]");
+      for (var b = 0; b < btns.length; b++) (function (btn) {
+        btn.addEventListener("click", function () {
+          var v = btn.getAttribute(attr);
+          layPartApply(layImageTargets(), label, null,
+            function (it) { it[field] = map ? map(v) : v; });
+        });
+      })(btns[b]);
+    }
+    wireImageSeg("data-limg-frame", "image frame", "frame");
+    wireImageSeg("data-limg-bar", "scale bar", "sbShow",
+      function (v) { return v === "on"; });
+    wireImageSeg("data-limg-corner", "scale bar corner", "sbCorner");
+    // A number typed into the calibration previews as it is typed (one
+    // undo step per field) and persists on change; a blank or zero never
+    // reaches the item, the control reads the model back instead.
+    function wireImageNum(id, label, field, read) {
+      var n = el(id);
+      if (!n) return;
+      n.addEventListener("input", function () {
+        var v = Number(n.value);
+        if (!(v > 0)) return;
+        layPartApply(layImageTargets(), label, "limg-" + field,
+          function (it) { it[field] = v; }, true);
+      });
+      n.addEventListener("change", function () {
+        var v = Number(n.value), t = layImageTargets();
+        if (!(v > 0) && t.length) n.value = String(read(t[0]));
+        persist();
+      });
+    }
+    wireImageNum("ps-limg-perpx", "size per pixel", "sbPerPixel",
+      function (it) { return layScaleBarStyle(it).perPixel; });
+    wireImageNum("ps-limg-len", "scale bar length", "sbLength",
+      function (it) { return layScaleBarStyle(it).length; });
+    var unitSel = el("ps-limg-unit");
+    if (unitSel) unitSel.addEventListener("change", function () {
+      var v = LAY_SB_UNITS[unitSel.value] ? unitSel.value : "um";
+      layPartApply(layImageTargets(), "scale bar unit", null,
+        function (it) { it.sbUnit = v; });
+    });
+    var barLabel = el("ps-limg-barlabel");
+    if (barLabel) barLabel.addEventListener("change", function () {
+      var on = !!barLabel.checked;
+      layPartApply(layImageTargets(), "scale bar label", null,
+        function (it) { it.sbLabel = on; });
+    });
     var borders = document.querySelectorAll("[data-lbox-border]");
     for (i = 0; i < borders.length; i++) (function (btn) {
       btn.addEventListener("click", function () {
@@ -26928,6 +26993,8 @@
       pic.style.cssText = "width:100%;height:100%;object-fit:contain;" +
         "pointer-events:none;display:block;";
       elI.appendChild(pic);
+      var decor = layImageDecorSvg(item);
+      if (decor) elI.appendChild(decor);
       setTip(elI, "Image");
     } else if (item.kind === "box") {
       elI.style.width = (Number(item.w) || 150) + "px";
@@ -26970,6 +27037,242 @@
     }
     layDecorateItemElement(elI, item, selected, primary);
     return elI;
+  }
+  // ---- image scale bars and frames (Oct 2026, from the Illustrations
+  // app). A micrograph carries its calibration as a size per pixel; the
+  // bar's length on the page follows the picture's painted size, so
+  // resizing the image keeps the bar true. A frame outlines the painted
+  // picture, not the item box, so a letterboxed image is framed where its
+  // pixels are. Both are flat fields on the item (frame, frameColor,
+  // sb*), the arrow idiom, so they ride JSON, copies and the .pand file
+  // with nothing to teach the loader.
+  var LAY_SB_UNITS = { nm: "nm", um: "µm", mm: "mm" };
+  var LAY_SB_CORNERS = { tl: 1, tr: 1, bl: 1, br: 1 };
+  function layImageIsRaster(item) {
+    var src = String(item && item.src || "");
+    return src.indexOf("data:image/") === 0 &&
+      src.indexOf("data:image/svg+xml") !== 0;
+  }
+  // The pixels a calibration refers to: the camera's, when the import
+  // made a smaller copy (origW), else the embedded picture's.
+  function layImagePx(item) {
+    return { w: Number(item.origW) || Number(item.natW) || 0,
+             h: Number(item.origH) || Number(item.natH) || 0 };
+  }
+  // Where the picture paints inside the item box (object-fit: contain on
+  // the canvas, xMidYMid meet in the export); the box itself when the
+  // embedded size is unknown.
+  function layImageBox(item) {
+    var w = Math.max(1, Number(item.w) || 240);
+    var h = Math.max(1, Number(item.h) || 180);
+    var nw = Number(item.natW) || 0, nh = Number(item.natH) || 0;
+    if (!(nw > 0) || !(nh > 0)) return { x: 0, y: 0, w: w, h: h };
+    var sc = Math.min(w / nw, h / nh);
+    var pw = nw * sc, ph = nh * sc;
+    return { x: (w - pw) / 2, y: (h - ph) / 2, w: pw, h: ph };
+  }
+  function layImageFrame(item) {
+    var f = item.frame === "thin" || item.frame === "thick" ? item.frame : "none";
+    return { kind: f, width: f === "none" ? 0 : f === "thick" ? 2 : 1,
+             color: layHexOr(item.frameColor, "#22364d") };
+  }
+  function layScaleBarStyle(item) {
+    var per = Number(item.sbPerPixel), len = Number(item.sbLength);
+    return { show: !!item.sbShow,
+             perPixel: per > 0 ? per : 1,
+             unit: LAY_SB_UNITS[item.sbUnit] ? item.sbUnit : "um",
+             length: len > 0 ? len : 50,
+             corner: LAY_SB_CORNERS[item.sbCorner] ? item.sbCorner : "br",
+             color: layHexOr(item.sbColor, "#ffffff"),
+             label: item.sbLabel !== false };
+  }
+  function layScaleBarText(st) {
+    return String(Math.round(st.length * 1000) / 1000) + " " +
+      LAY_SB_UNITS[st.unit];
+  }
+  // The bar in item coordinates, or null when nothing draws (off, an
+  // SVG source, or no pixel size to measure by). Thickness and inset
+  // follow the picture's smaller side, the label is a small fixed face.
+  // A bar longer than the picture is held to the picture's width and
+  // flagged, so the rail can say the length is wrong instead of letting
+  // the bar run past the edge.
+  function layScaleBarGeom(item) {
+    var st = layScaleBarStyle(item);
+    if (!st.show || !layImageIsRaster(item)) return null;
+    var px = layImagePx(item);
+    if (!(px.w > 0)) return null;
+    var box = layImageBox(item);
+    var m = Math.min(box.w, box.h);
+    var inset = Math.max(4, 0.05 * m);
+    var thick = Math.max(1.5, 0.014 * m);
+    var fs = Math.max(7, Math.min(12, Math.round(0.065 * m)));
+    var room = Math.max(1, box.w - inset * 2);
+    var len = st.length / st.perPixel * (box.w / px.w);
+    var clipped = len > room;
+    if (clipped) len = room;
+    var right = st.corner === "tr" || st.corner === "br";
+    var bottom = st.corner === "bl" || st.corner === "br";
+    var x = box.x + (right ? box.w - inset - len : inset);
+    var y = box.y + (bottom ? box.h - inset - thick
+                            : inset + (st.label ? 1.15 * fs : 0));
+    return { x: x, y: y, w: len, h: thick, fs: fs, text: layScaleBarText(st),
+             label: st.label, color: st.color, clipped: clipped,
+             tx: x + len / 2, ty: y - 0.3 * fs };
+  }
+  // Shared by the canvas overlay and the export: the frame rect, then the
+  // bar and its label, offset by (ox, oy) - zero on the canvas, the item's
+  // page position in the export.
+  function layImageDecorInto(parent, item, ox, oy, fr, g) {
+    var ns = "http://www.w3.org/2000/svg", doc = parent.ownerDocument;
+    var box = layImageBox(item);
+    if (fr.width) {
+      var r = doc.createElementNS(ns, "rect");
+      r.setAttribute("class", "ps-limg-frame");
+      r.setAttribute("x", layNum2(ox + box.x + fr.width / 2));
+      r.setAttribute("y", layNum2(oy + box.y + fr.width / 2));
+      r.setAttribute("width", layNum2(Math.max(0.5, box.w - fr.width)));
+      r.setAttribute("height", layNum2(Math.max(0.5, box.h - fr.width)));
+      r.setAttribute("fill", "none");
+      r.setAttribute("stroke", fr.color);
+      r.setAttribute("stroke-width", String(fr.width));
+      parent.appendChild(r);
+    }
+    if (g) {
+      var b = doc.createElementNS(ns, "rect");
+      b.setAttribute("class", "ps-limg-bar");
+      b.setAttribute("x", layNum2(ox + g.x));
+      b.setAttribute("y", layNum2(oy + g.y));
+      b.setAttribute("width", layNum2(g.w));
+      b.setAttribute("height", layNum2(g.h));
+      b.setAttribute("fill", g.color);
+      parent.appendChild(b);
+      if (g.label) {
+        var t = doc.createElementNS(ns, "text");
+        t.setAttribute("class", "ps-limg-bartext");
+        t.setAttribute("x", layNum2(ox + g.tx));
+        t.setAttribute("y", layNum2(oy + g.ty));
+        t.setAttribute("text-anchor", "middle");
+        t.setAttribute("fill", g.color);
+        t.setAttribute("font-size", String(g.fs));
+        t.setAttribute("font-family", "sans-serif");
+        t.setAttribute("font-weight", "700");
+        t.textContent = g.text;
+        parent.appendChild(t);
+      }
+    }
+  }
+  // The canvas overlay: an svg over the picture in the item's own units,
+  // scaled WITH the element (no aspect lock) so a live resize, which only
+  // writes the element's size, keeps the bar in proportion until the next
+  // render redraws it exactly.
+  function layImageDecorSvg(item) {
+    var fr = layImageFrame(item), g = layScaleBarGeom(item);
+    if (!fr.width && !g) return null;
+    var ns = "http://www.w3.org/2000/svg";
+    var w = Math.max(1, Number(item.w) || 240);
+    var h = Math.max(1, Number(item.h) || 180);
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "ps-limg-decor");
+    svg.setAttribute("viewBox", "0 0 " + layNum2(w) + " " + layNum2(h));
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("aria-hidden", "true");
+    layImageDecorInto(svg, item, 0, 0, fr, g);
+    return svg;
+  }
+  function layImageDecorNode(doc, item) {
+    var fr = layImageFrame(item), g = layScaleBarGeom(item);
+    if (!fr.width && !g) return null;
+    var grp = doc.createElementNS("http://www.w3.org/2000/svg", "g");
+    layImageDecorInto(grp, item, Number(item.x) || 0, Number(item.y) || 0, fr, g);
+    return grp;
+  }
+  function layImageTargets() {
+    var ids = laySelectedIds(), out = [];
+    for (var i = 0; i < ids.length; i++) {
+      var it = layItemById(ids[i]);
+      if (it && it.kind === "image") out.push(it);
+    }
+    return out;
+  }
+  function layScaleBarHint(item) {
+    var px = layImagePx(item), st = layScaleBarStyle(item);
+    if (!(px.w > 0))
+      return "The image's pixel size is unknown, so no bar can be measured.";
+    var out = Math.round(px.w) + " × " + Math.round(px.h) + " pixels";
+    if (Number(item.origW) && Number(item.origW) !== Number(item.natW))
+      out += " as imported; the size per pixel refers to those";
+    out += ".";
+    if (!st.show) return out;
+    var g = layScaleBarGeom(item);
+    if (g && g.clipped)
+      out += " The bar would be wider than the picture, so it is held to " +
+        "the picture's width: shorten the bar or check the size per pixel.";
+    else if (g)
+      out += " The bar spans " +
+        String(Math.round(st.length / st.perPixel * 100) / 100) +
+        " image pixels.";
+    return out;
+  }
+  function layImageSyncControls(items) {
+    var item = items[0], i;
+    function agree(read) {
+      for (var k = 1; k < items.length; k++)
+        if (read(items[k]) !== read(items[0])) return false;
+      return true;
+    }
+    var fr = layImageFrame(item);
+    var frMixed = !agree(function (t) { return layImageFrame(t).kind; });
+    var segs = document.querySelectorAll("[data-limg-frame]");
+    for (i = 0; i < segs.length; i++)
+      segs[i].setAttribute("aria-pressed",
+        !frMixed && segs[i].getAttribute("data-limg-frame") === fr.kind
+          ? "true" : "false");
+    layPaintCustomChip("ps-limg-framecolor", fr.color, false);
+    // The scale bar needs pixels to measure by: an SVG pin or a Notebook
+    // snapshot has none, so the block steps aside for those.
+    var raster = true;
+    for (i = 0; i < items.length; i++)
+      if (!layImageIsRaster(items[i])) raster = false;
+    var sbBlock = el("ps-limg-scalebar");
+    if (sbBlock) sbBlock.style.display = raster ? "" : "none";
+    if (!raster) return;
+    var st = layScaleBarStyle(item);
+    var showMixed = !agree(function (t) { return layScaleBarStyle(t).show; });
+    segs = document.querySelectorAll("[data-limg-bar]");
+    for (i = 0; i < segs.length; i++)
+      segs[i].setAttribute("aria-pressed",
+        !showMixed && segs[i].getAttribute("data-limg-bar") ===
+          (st.show ? "on" : "off") ? "true" : "false");
+    var fields = el("ps-limg-barfields");
+    if (fields) fields.style.display = st.show || showMixed ? "" : "none";
+    layPaintCustomChip("ps-limg-barcolor", st.color, false);
+    function setNum(id, v, mixed) {
+      var n = el(id);
+      if (!n || document.activeElement === n) return;
+      if (mixed) { n.value = ""; n.placeholder = "Mixed"; }
+      else { n.value = String(v); n.placeholder = ""; }
+    }
+    setNum("ps-limg-perpx", st.perPixel,
+      !agree(function (t) { return layScaleBarStyle(t).perPixel; }));
+    setNum("ps-limg-len", st.length,
+      !agree(function (t) { return layScaleBarStyle(t).length; }));
+    var unitSel = el("ps-limg-unit");
+    if (unitSel && document.activeElement !== unitSel) unitSel.value = st.unit;
+    var unitTag = el("ps-limg-len-unit");
+    if (unitTag) unitTag.textContent = LAY_SB_UNITS[st.unit];
+    var cornerMixed = !agree(function (t) { return layScaleBarStyle(t).corner; });
+    segs = document.querySelectorAll("[data-limg-corner]");
+    for (i = 0; i < segs.length; i++)
+      segs[i].setAttribute("aria-pressed",
+        !cornerMixed && segs[i].getAttribute("data-limg-corner") === st.corner
+          ? "true" : "false");
+    var lab = el("ps-limg-barlabel");
+    if (lab) {
+      lab.checked = st.label;
+      lab.indeterminate = !agree(function (t) { return layScaleBarStyle(t).label; });
+    }
+    var hint = el("ps-limg-hint");
+    if (hint) hint.textContent = items.length === 1 ? layScaleBarHint(item) : "";
   }
   // ---- image items (Tier 2, Torry's ruling: ORIGINALS ARE HONORED.
   // No silent downscaling; a genuinely large file gets a disclosure
@@ -27034,7 +27337,10 @@
     img.onerror = fail;
     img.src = src;
   }
-  function layPlaceImage(src, natW, natH, note) {
+  // orig: the pixel size of the file as it came in, when the picture
+  // placed is a smaller copy of it. A scale bar's size per pixel refers
+  // to the camera's pixels, so the original count rides on the item.
+  function layPlaceImage(src, natW, natH, note, orig) {
     var page = layPage();
     var maxW = page.w * 0.45, maxH = page.h * 0.6;
     var scale = Math.min(1, maxW / natW, maxH / natH);
@@ -27047,9 +27353,13 @@
     var h = Math.max(1, Math.round(natH * scale));
     var spot = layPlaceRect(layItems(), page, w, h);
     var grew = spot.needH > page.h;
-    layAddItem({ id: layNewItemId(), kind: "image", src: src,
-                 natW: natW, natH: natH,
-                 x: spot.x, y: spot.y, w: w, h: h }, false, spot.needH);
+    var placed = { id: layNewItemId(), kind: "image", src: src,
+                   natW: natW, natH: natH,
+                   x: spot.x, y: spot.y, w: w, h: h };
+    if (orig && orig.w > 0 && orig.h > 0 && orig.w !== natW) {
+      placed.origW = orig.w; placed.origH = orig.h;
+    }
+    layAddItem(placed, false, spot.needH);
     showToast("Image added" + (note ? " \u00b7 " + note : "") +
       (grew ? " \u00b7 the page grew to fit it \u00b7 drag to place"
             : " \u00b7 drag to place, corner to resize"));
@@ -30777,6 +31087,16 @@
         arrowTitle.textContent = arrowTargets.length > 1
           ? "Arrow (" + arrowTargets.length + " items)" : "Arrow";
       if (arrowTargets.length) layArrowSyncControls(arrowTargets);
+    }
+    var imgSec = el("ps-layout-image-section");
+    if (imgSec) {
+      var imgTargets = layImageTargets();
+      imgSec.style.display = imgTargets.length ? "" : "none";
+      var imgTitle = imgSec.querySelector(".ps-inspector-section-title");
+      if (imgTitle)
+        imgTitle.textContent = imgTargets.length > 1
+          ? "Image (" + imgTargets.length + " items)" : "Image";
+      if (imgTargets.length) layImageSyncControls(imgTargets);
     }
     var tlSec = el("ps-layout-timeline-section");
     if (tlSec) {

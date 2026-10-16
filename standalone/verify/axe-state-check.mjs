@@ -229,6 +229,23 @@ contract(await page.evaluate(() =>
     !document.querySelector('.ps-page').hasAttribute('inert')),
     'Large image dialog closes with Escape and restores its opener');
 await page.evaluate(() => { window.PS_IMG_WARN_BYTES = null; });
+// The Image rail (Oct 2026): an image item selected with its frame on and
+// its scale bar fields unfolded, every control labeled.
+await page.evaluate(() => {
+    const cv = document.createElement('canvas'); cv.width = 200; cv.height = 150;
+    cv.getContext('2d').fillRect(0, 0, 200, 150);
+    const c = window.PS_SHELL.chart();
+    c.items.push({ id: 'axeimg', kind: 'image', src: cv.toDataURL('image/png'),
+                   natW: 200, natH: 150, x: 20, y: 20, w: 200, h: 150,
+                   frame: 'thin', sbShow: true, sbPerPixel: 0.5 });
+    window.PS_SHELL.selectLayoutItems(['axeimg']);
+});
+await page.waitForTimeout(250);
+contract(await page.evaluate(() =>
+    document.getElementById('ps-layout-image-section').style.display === '' &&
+    document.getElementById('ps-limg-barfields').style.display === ''),
+    'the Image rail shows with its scale bar fields unfolded');
+await audit('Image rail');
 
 console.log('case 5: row-filter popover and shared lower chart editor');
 await page.evaluate(() => window.PS_SHELL.setWorkspace('data'));
