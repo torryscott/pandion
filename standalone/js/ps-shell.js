@@ -30490,12 +30490,6 @@
     var info = layItemSourceInfo(item);
     var src = info && info.chartId ? chartById(info.chartId) : null;
     var head = [];
-    if (item && (layLensOf(item) || layLensFrameFor(item.id)))
-      head.push({ label: "Remove the magnified view", key: "lay-unmagnify",
-        action: function () { layRemoveMagnifier(id); } });
-    else if (item && item.kind === "image")
-      head.push({ label: "Magnify a region", key: "lay-magnify",
-        action: function () { layMagnify(id); } });
     if (item && item.kind === "chart" &&
         PROJECT.charts.filter(function (c) { return !isLayoutTab(c); }).length > 1)
       head.push({ label: "Show a different chart here",
@@ -30536,6 +30530,15 @@
           } });
       })(entry);
     }
+    // The magnified view's entries come after a snapshot's source links:
+    // a pin's first entry stays Open source chart, and a chart snapshot
+    // (an SVG) is not a picture to magnify.
+    if (item && (layLensOf(item) || layLensFrameFor(item.id)))
+      head.push({ label: "Remove the magnified view", key: "lay-unmagnify",
+        action: function () { layRemoveMagnifier(id); } });
+    else if (item && item.kind === "image" && layImageIsRaster(item))
+      head.push({ label: "Magnify a region", key: "lay-magnify",
+        action: function () { layMagnify(id); } });
     if (head.length) out.unshift.apply(out, head.concat(["separator"]));
     return out;
   }
