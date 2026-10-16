@@ -1223,6 +1223,21 @@
   }
   .ps-lbox-shapes svg { display: block; width: 100%; height: 100%; }
   /* The Layers list rows. */
+  .ps-ltx-symbols { display: flex; flex-wrap: wrap; gap: 3px; }
+  .ps-ltx-symbols button {
+    min-width: 26px; height: 24px; padding: 0 5px; cursor: pointer;
+    font-size: 13px; line-height: 1; color: var(--ps-ink-2);
+    background: var(--ps-s0); border: 1px solid var(--ps-l3);
+    border-radius: var(--ps-r-sm);
+  }
+  .ps-ltx-symbols button:hover { border-color: var(--ps-accent); }
+  /* Inline marks on the canvas: raised and lowered runs at 70%, the
+     same offsets the file writes. */
+  .ps-ltext sup, .ps-lbox sup, .ps-ltext sub, .ps-lbox sub {
+    font-size: 70%; line-height: 0; position: relative; vertical-align: baseline;
+  }
+  .ps-ltext sup, .ps-lbox sup { top: -0.36em; }
+  .ps-ltext sub, .ps-lbox sub { top: 0.18em; }
   .ps-llayers { display: flex; flex-direction: column; gap: 2px; }
   .ps-llayer {
     display: flex; align-items: center; gap: 3px; padding: 1px 2px;
@@ -5530,6 +5545,20 @@
                    aria-labelledby="ps-ltx-rot-label">
             <input id="ps-ltx-rot-num" type="number" min="-90" max="90"
                    step="1" aria-label="Rotation in degrees">
+          </div>
+          <!-- Symbols and marks (Oct 2026, from the Illustrations app): a
+               row of Greek letters and signs that insert at the caret of
+               the open editor (or append to the selected text), and the
+               marks the text understands. -->
+          <div class="ps-inspector-field">
+            <span class="ps-layout-field-label" id="ps-ltx-symbols-label">Symbols</span>
+            <div id="ps-ltx-symbols" class="ps-ltx-symbols" role="group"
+                 aria-labelledby="ps-ltx-symbols-label"></div>
+            <div class="ps-loader-hint">
+              Type a backslash and a name, \alpha or \to, and it becomes the
+              symbol when you finish editing. **bold**, *italic*, x^2 and
+              H_2O mark bold, italic, superscript and subscript.
+            </div>
           </div>
         </div>
         <!-- Figure parts (Sep 2026). A box is a text item with a fill, a

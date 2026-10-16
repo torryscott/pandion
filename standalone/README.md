@@ -19,6 +19,15 @@ punch lists are maintainer-local and not published with this repo.
   `export-formats-check` (the TIFF's tags, the two-page PDF, both
   clipboard copies), each red on the tree before it.
 
+- Marks and symbols in layout text (Oct 16, 2026): text items, boxes and
+  arrow labels understand **bold**, *italic*, x^2 and H_2O (braces group),
+  drawn on the canvas as styled runs and in the file as tspans with the
+  same raised and lowered offsets, wrapped run by run; a backslash name
+  typed in the editor (\alpha, \to, \micro, \degC, about 120 names)
+  becomes its symbol on commit, and the Text rail's Symbols row inserts
+  the common ones at the caret. Verified by `layout-marks-check` (control
+  red against the tree before it).
+
 - Checks, legend, re-letter, find and replace (Oct 16, 2026): the export
   dialog runs journal checks on a layout (type under 6 pt, images under
   300 dpi at their size, items past the edge, empty chart panels, hidden

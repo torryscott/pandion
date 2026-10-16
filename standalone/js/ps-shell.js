@@ -6032,6 +6032,11 @@
     var pageW = layPage().w;
     var wrapW = Math.max(40, Math.min(LAY_TEXT_MAX_W,
       pageW - (Number(item.x) || 0))) - LAY_TEXT_PAD_X * 2;
+    if (layHasMarks(item.text)) {
+      layRunsInto(doc, t, layMarkedLines(String(item.text), wrapW, fs,
+        !!item.bold, !!item.italic), x, fs, fs * LAY_TEXT_LINE);
+      return t;
+    }
     var lines = wrapCaptionLines(String(item.text || "Text"), wrapW, fs,
       (item.italic ? "italic " : "") + (item.bold ? "700" : "400") +
       " " + fs + "px sans-serif");
@@ -6076,10 +6081,13 @@
       " " + fs + "px sans-serif";
     var inset = shape === "rect" ? LAY_BOX_PAD_X : layShapeInset(shape, w);
     var inner = (layBoxTextRotated(item) ? h : w) - inset * 2 - bw * 2;
-    var lines = wrapCaptionLines(text, Math.max(8, inner), fs, font);
+    var marked = layHasMarks(text), mlines = null, lines = null;
+    if (marked) mlines = layMarkedLines(text, Math.max(8, inner), fs, !!item.bold, !!item.italic);
+    else lines = wrapCaptionLines(text, Math.max(8, inner), fs, font);
+    var nLines = marked ? mlines.length : lines.length;
     var t = doc.createElementNS(ns, "text");
     var cx = x + w / 2, cy = y + h / 2, lineH = fs * LAY_TEXT_LINE;
-    var top = cy - lines.length * lineH / 2;
+    var top = cy - nLines * lineH / 2;
     t.setAttribute("x", layNum2(cx));
     t.setAttribute("y", layNum2(top + fs * 0.9));
     t.setAttribute("text-anchor", "middle");
@@ -6090,7 +6098,8 @@
     if (item.italic) t.setAttribute("font-style", "italic");
     if (rot) t.setAttribute("transform", "rotate(" + rot + " " +
       layNum2(cx) + " " + layNum2(cy) + ")");
-    for (var i = 0; i < lines.length; i++) {
+    if (marked) layRunsInto(doc, t, mlines, cx, fs, lineH);
+    else for (var i = 0; i < lines.length; i++) {
       var sp = doc.createElementNS(ns, "tspan");
       sp.setAttribute("x", layNum2(cx));
       if (i > 0) sp.setAttribute("dy", LAY_TEXT_LINE + "em");
@@ -22959,7 +22968,7 @@
         ? (layBoxShape(item) === "rect" ? "Box"
            : LAY_SHAPE_LABEL[layBoxShape(item)] + " shape")
         : "Text item";
-      var copy = String(item.text || "Text").replace(/\s+/g, " ").trim();
+      var copy = layPlainText(item.text || "Text").replace(/\s+/g, " ").trim();
       if (copy.length > 60) copy = copy.slice(0, 57) + "\u2026";
       name = ', "' + copy + '"';
     }
@@ -23945,7 +23954,7 @@
         row.replaceChild(inp, nameBtn);
         inp.focus(); inp.select();
       });
-      var up = mkEl("button", "ps-llayer-btn ps-llayer-step", "▲");
+      var up = mkEl("button", "ps-llayer-btn ps-llayer-step", "\u25b2");
       up.type = "button";
       up.setAttribute("aria-label", "Move " + name + " forward");
       up.disabled = idx === items.length - 1;
@@ -23953,7 +23962,7 @@
       up.addEventListener("click", function () {
         laySetSelection([it.id]); layMoveLayer(1);
       });
-      var down = mkEl("button", "ps-llayer-btn ps-llayer-step", "▼");
+      var down = mkEl("button", "ps-llayer-btn ps-llayer-step", "\u25bc");
       down.type = "button";
       down.setAttribute("aria-label", "Move " + name + " backward");
       down.disabled = idx === 0;
@@ -24094,7 +24103,7 @@
       if (bst.fill === "none") continue;
       var fkey = bst.fill + "|" + bst.borderColor + "|" + layBoxBorder(it);
       if (!fills[fkey]) { fills[fkey] = { it: it, names: [] }; order.push(fkey); }
-      fills[fkey].names.push(String(layBoxTextValue(it)).replace(/\s+/g, " ").trim());
+      fills[fkey].names.push(layPlainText(layBoxTextValue(it)).replace(/\s+/g, " ").trim());
       if (fills[fkey].names.length > 1) many = true;
     }
     if (order.length > 1 && many)
@@ -24102,7 +24111,7 @@
         var g = fills[order[i]];
         rows.push({ kind: "fill", fill: g.it.fill, border: g.it.border,
                     borderColor: g.it.borderColor, shape: layBoxShape(g.it),
-                    label: g.names.slice(0, 2).join(", ") + (g.names.length > 2 ? ", …" : "") });
+                    label: g.names.slice(0, 2).join(", ") + (g.names.length > 2 ? ", \u2026" : "") });
       }
     return rows.slice(0, LAY_LEGEND_MAX);
   }
@@ -24141,8 +24150,10 @@
     var items = layItems(), cands = [], i;
     for (i = 0; i < items.length; i++) {
       var it = items[i];
-      if (it.kind !== "text" || it.hidden || !it.bold) continue;
-      if (/^\(?[A-Za-z]\)?$/.test(String(it.text || "").trim())) cands.push(it);
+      if (it.kind !== "text" || it.hidden) continue;
+      var raw = String(it.text || "").trim();
+      if (!it.bold && !/^\*\*.*\*\*$/.test(raw)) continue;
+      if (/^\(?[A-Za-z]\)?$/.test(layPlainText(raw))) cands.push(it);
     }
     if (cands.length < 2) {
       showToast("Re-lettering needs at least two bold single-letter labels (Add part > Panel label).");
@@ -24159,12 +24170,14 @@
       rows[i].sort(function (a, b) { return a.x - b.x; });
       ordered = ordered.concat(rows[i]);
     }
-    var first = String(ordered[0].text).trim();
+    var first = layPlainText(String(ordered[0].text).trim());
     var lower = /[a-z]/.test(first), paren = first.charAt(0) === "(";
     laySnapshot("re-letter panels");
     for (i = 0; i < ordered.length; i++) {
       var letter = String.fromCharCode((lower ? 97 : 65) + (i % 26));
-      ordered[i].text = paren ? "(" + letter + ")" : letter;
+      var starred = /^\*\*.*\*\*$/.test(String(ordered[i].text).trim());
+      var next = paren ? "(" + letter + ")" : letter;
+      ordered[i].text = starred ? "**" + next + "**" : next;
     }
     persist(); renderLayout();
     var last = String(ordered[ordered.length - 1].text);
@@ -24282,6 +24295,219 @@
   // A box with NO text field reads "Box" (the template placeholder); a
   // box whose text was emptied on purpose stays empty, as a legend's
   // swatch or a plain colored block must.
+  // ---- marks and symbols in layout text (Oct 2026, from the Illustrations
+  // app). **bold**, *italic*, ^raised and _lowered runs (a brace groups
+  // several characters) in a text item, a box or an arrow label, drawn on
+  // the canvas as styled runs and in the file as tspans; a backslash name
+  // typed in the editor becomes its symbol on commit. Text with no mark
+  // character at all takes the old path, untouched.
+  var LAY_SYMBOLS = {};
+  (function () {
+    var greek = ("alpha beta gamma delta epsilon zeta eta theta iota kappa " +
+      "lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega").split(" ");
+    for (var i = 0; i < greek.length; i++) {
+      var code = i + (i >= 17 ? 1 : 0);   // the final sigma sits before sigma
+      LAY_SYMBOLS[greek[i]] = String.fromCharCode(0x3b1 + code);
+      LAY_SYMBOLS[greek[i].charAt(0).toUpperCase() + greek[i].slice(1)] =
+        String.fromCharCode(0x391 + code);
+    }
+    var list = [["pm", 0xb1], ["mp", 0x2213], ["times", 0xd7], ["div", 0xf7],
+      ["cdot", 0xb7], ["deg", 0xb0], ["degree", 0xb0], ["micro", 0xb5], ["AA", 0xc5],
+      ["permil", 0x2030], ["prime", 0x2032], ["dprime", 0x2033], ["to", 0x2192],
+      ["rightarrow", 0x2192], ["leftarrow", 0x2190], ["gets", 0x2190],
+      ["leftrightarrow", 0x2194], ["Rightarrow", 0x21d2], ["Leftarrow", 0x21d0],
+      ["Leftrightarrow", 0x21d4], ["rightleftharpoons", 0x21cc], ["uparrow", 0x2191],
+      ["downarrow", 0x2193], ["updownarrow", 0x2195], ["nearrow", 0x2197],
+      ["searrow", 0x2198], ["mapsto", 0x21a6], ["approx", 0x2248], ["sim", 0x223c],
+      ["simeq", 0x2243], ["cong", 0x2245], ["equiv", 0x2261], ["neq", 0x2260],
+      ["ne", 0x2260], ["leq", 0x2264], ["le", 0x2264], ["geq", 0x2265], ["ge", 0x2265],
+      ["ll", 0x226a], ["gg", 0x226b], ["propto", 0x221d], ["infty", 0x221e],
+      ["partial", 0x2202], ["nabla", 0x2207], ["sqrt", 0x221a], ["sum", 0x2211],
+      ["prod", 0x220f], ["int", 0x222b], ["in", 0x2208], ["notin", 0x2209],
+      ["subset", 0x2282], ["cup", 0x222a], ["cap", 0x2229], ["emptyset", 0x2205],
+      ["forall", 0x2200], ["exists", 0x2203], ["neg", 0xac], ["therefore", 0x2234],
+      ["because", 0x2235], ["male", 0x2642], ["female", 0x2640], ["dagger", 0x2020],
+      ["ddagger", 0x2021], ["bullet", 0x2022], ["dots", 0x2026], ["ldots", 0x2026],
+      ["cdots", 0x22ef], ["checkmark", 0x2713], ["check", 0x2713], ["cross", 0x2717],
+      ["star", 0x2605], ["circ", 0x2218], ["bigcirc", 0x25cb], ["square", 0x25a1],
+      ["blacksquare", 0x25a0], ["triangle", 0x25b3], ["diamond", 0x25c7],
+      ["inhibit", 0x22a3]];
+    for (i = 0; i < list.length; i++) LAY_SYMBOLS[list[i][0]] = String.fromCharCode(list[i][1]);
+    LAY_SYMBOLS.degC = String.fromCharCode(0xb0) + "C";
+  })();
+  // The Symbols row, in this order; each button's tooltip is its name.
+  var LAY_SYMBOL_ROW = ("alpha beta gamma delta epsilon theta kappa lambda mu pi sigma tau " +
+    "phi chi psi omega Delta Sigma Phi Psi Omega pm times cdot deg micro AA permil to " +
+    "leftarrow leftrightarrow rightleftharpoons uparrow downarrow inhibit approx ne le ge " +
+    "infty male female dagger bullet dots prime check cross").split(" ");
+  // A known backslash name becomes its symbol (the space after it stays:
+  // a caption is prose, not TeX); an unknown name stays as typed; a doubled
+  // backslash is left alone.
+  function laySymbolize(text) {
+    var str = String(text == null ? "" : text), out = "", i = 0, n = str.length;
+    while (i < n) {
+      var ch = str.charAt(i);
+      if (ch === "\\" && i + 1 < n) {
+        if (str.charAt(i + 1) === "\\") { out += "\\\\"; i += 2; continue; }
+        var j = i + 1;
+        while (j < n && /[A-Za-z]/.test(str.charAt(j))) j++;
+        var name = str.slice(i + 1, j);
+        if (name && LAY_SYMBOLS.hasOwnProperty(name)) {
+          out += LAY_SYMBOLS[name];
+          i = j;
+          continue;
+        }
+      }
+      out += ch;
+      i++;
+    }
+    return out;
+  }
+  function layHasMarks(text) { return /[*^_]/.test(String(text == null ? "" : text)); }
+  // One line into runs {text, bold, italic, shift}: bold and italic spans
+  // first (no space just inside the stars, so "p < 0.05 *" stays literal),
+  // then a raised (^) or lowered (_) character or {group} inside each.
+  function layTextRuns(line) {
+    var out = [], re = /\*\*(\S(?:[^*]*?\S)?)\*\*|\*(\S(?:[^*]*?\S)?)\*/g, m, last = 0;
+    function shifts(text, bold, italic) {
+      var sre = /([_^])(\{([^}]*)\}|(\S))/g, sm, at = 0;
+      while ((sm = sre.exec(text))) {
+        if (sm.index > at)
+          out.push({ text: text.slice(at, sm.index), bold: bold, italic: italic, shift: 0 });
+        out.push({ text: sm[3] != null ? sm[3] : sm[4], bold: bold, italic: italic,
+                   shift: sm[1] === "^" ? -1 : 1 });
+        at = sm.index + sm[0].length;
+      }
+      if (at < text.length) out.push({ text: text.slice(at), bold: bold, italic: italic, shift: 0 });
+    }
+    while ((m = re.exec(line))) {
+      if (m.index > last) shifts(line.slice(last, m.index), false, false);
+      if (m[1] != null) shifts(m[1], true, false); else shifts(m[2], false, true);
+      last = m.index + m[0].length;
+    }
+    if (last < line.length) shifts(line.slice(last), false, false);
+    if (!out.length) out.push({ text: " ", bold: false, italic: false, shift: 0 });
+    return out;
+  }
+  // The words without their marks, for names, measuring and search.
+  function layPlainText(text) {
+    var str = String(text == null ? "" : text);
+    if (!layHasMarks(str)) return str;
+    var lines = str.split(/\r?\n/), out = [];
+    for (var i = 0; i < lines.length; i++) {
+      if (!lines[i]) { out.push(""); continue; }
+      var runs = layTextRuns(lines[i]), t = "";
+      for (var k = 0; k < runs.length; k++) t += runs[k].text;
+      out.push(t);
+    }
+    return out.join("\n");
+  }
+  // Marked text into lines of runs that fit maxW (null = no wrapping). The
+  // words are measured in their own weight, slant and size and the lines
+  // filled greedily, so a bold phrase that breaks across lines stays bold
+  // on both; runs of one style merge back together.
+  function layMarkedLines(text, maxW, fs, baseBold, baseItalic) {
+    var ctx = layTextCtx(), paras = String(text == null ? "" : text).split(/\r?\n/);
+    var lines = [], p, k, q;
+    function width(r, str) {
+      if (!ctx) return str.length * fs * 0.55;
+      ctx.font = ((r.italic || baseItalic) ? "italic " : "") +
+        ((r.bold || baseBold) ? "700" : "400") + " " +
+        (r.shift ? fs * 0.7 : fs) + "px sans-serif";
+      return ctx.measureText(str).width;
+    }
+    for (p = 0; p < paras.length; p++) {
+      var runs = layTextRuns(paras[p]);
+      if (maxW == null) { lines.push(runs); continue; }
+      var tokens = [];
+      for (k = 0; k < runs.length; k++) {
+        var pieces = runs[k].text.split(/( +)/);
+        for (q = 0; q < pieces.length; q++)
+          if (pieces[q]) tokens.push({ r: runs[k], s: pieces[q], space: pieces[q].charAt(0) === " " });
+      }
+      var line = [], lineW = 0, pending = null;
+      function add(tok) {
+        var last = line[line.length - 1];
+        if (last && last.bold === tok.r.bold && last.italic === tok.r.italic &&
+            last.shift === tok.r.shift) last.text += tok.s;
+        else line.push({ text: tok.s, bold: tok.r.bold, italic: tok.r.italic, shift: tok.r.shift });
+        lineW += width(tok.r, tok.s);
+      }
+      for (k = 0; k < tokens.length; k++) {
+        var tok = tokens[k];
+        if (tok.space) { if (line.length) pending = tok; continue; }
+        var need = width(tok.r, tok.s) + (pending ? width(pending.r, pending.s) : 0);
+        if (line.length && lineW + need > maxW) {
+          lines.push(line); line = []; lineW = 0; pending = null;
+        }
+        if (pending) { add(pending); pending = null; }
+        add(tok);
+      }
+      lines.push(line.length ? line : [{ text: " ", bold: false, italic: false, shift: 0 }]);
+    }
+    return lines;
+  }
+  // Lines of runs as tspans in t: the first run of a line carries x (and
+  // the step down to the next line), later runs flow on; a raised or
+  // lowered run shifts by dy and the next run shifts back, at 70% size.
+  function layRunsInto(doc, t, lines, x, fs, lineH) {
+    var ns = "http://www.w3.org/2000/svg", shift = 0;
+    for (var i = 0; i < lines.length; i++) {
+      for (var k = 0; k < lines[i].length; k++) {
+        var r = lines[i][k], sp = doc.createElementNS(ns, "tspan");
+        var target = r.shift < 0 ? -0.36 * fs : r.shift > 0 ? 0.18 * fs : 0;
+        var dy = target - shift;
+        if (k === 0) { sp.setAttribute("x", layNum2(x)); if (i > 0) dy += lineH; }
+        if (dy) sp.setAttribute("dy", layNum2(dy));
+        shift = target;
+        if (r.bold) sp.setAttribute("font-weight", "700");
+        if (r.italic) sp.setAttribute("font-style", "italic");
+        if (r.shift) sp.setAttribute("font-size", layNum2(fs * 0.7));
+        sp.textContent = exportSafeText(r.text) || " ";
+        t.appendChild(sp);
+      }
+    }
+  }
+  // The canvas: b, i, sup and sub around the runs, lines as newlines
+  // inside a pre-wrap block.
+  function layMarkedDom(parent, text) {
+    var paras = String(text == null ? "" : text).split(/\r?\n/);
+    for (var p = 0; p < paras.length; p++) {
+      if (p > 0) parent.appendChild(document.createTextNode("\n"));
+      var runs = layTextRuns(paras[p]);
+      for (var k = 0; k < runs.length; k++) {
+        var r = runs[k], host = parent, tags = [];
+        if (r.bold) tags.push("b");
+        if (r.italic) tags.push("i");
+        if (r.shift) tags.push(r.shift < 0 ? "sup" : "sub");
+        for (var g = 0; g < tags.length; g++) {
+          var e = document.createElement(tags[g]);
+          host.appendChild(e); host = e;
+        }
+        host.appendChild(document.createTextNode(exportSafeText(r.text)));
+      }
+    }
+  }
+  // A symbol into the open editor at its caret, else onto the end of the
+  // selected text items and boxes.
+  function layInsertSymbol(sym) {
+    var cv = el("ps-lcanvas");
+    var ta = cv && cv.querySelector("textarea.ps-ltext-edit");
+    if (ta) {
+      var a = ta.selectionStart, b = ta.selectionEnd, v = ta.value;
+      if (typeof a !== "number") { a = v.length; b = a; }
+      ta.value = v.slice(0, a) + sym + v.slice(b);
+      ta.selectionStart = ta.selectionEnd = a + sym.length;
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      ta.focus();
+      return;
+    }
+    var targets = layTextTargets();
+    if (!targets.length) { showToast("Select a text item or a box, or open its editor, to insert a symbol."); return; }
+    layPartApply(targets, "symbol", null, function (it) {
+      it.text = (it.text == null ? "" : String(it.text)) + sym;
+    });
+  }
   function layBoxTextValue(item) {
     if (item.text == null) return layBoxShape(item) === "rect" ? "Box" : "";
     return String(item.text);
@@ -24333,7 +24559,9 @@
     box.style.fontWeight = item.bold ? "700" : "400";
     box.style.fontStyle = item.italic ? "italic" : "normal";
     box.style.color = layTextColor(item);
-    var span = mkEl("span", "", exportSafeText(layBoxTextValue(item)));
+    var boxText = layBoxTextValue(item);
+    var span = mkEl("span", "", layHasMarks(boxText) ? "" : exportSafeText(boxText));
+    if (layHasMarks(boxText)) layMarkedDom(span, boxText);
     var rot = layTextRotate(item);
     if (rot) {
       // Rotation stays on the inner text, as for text items. A side
@@ -24409,10 +24637,10 @@
     return side && LAY_ARROW_SIDES[side] ? { id: id, side: side } : { id: id };
   }
   function layArrowLabelW(text, fs) {
-    var ctx = layTextCtx();
-    if (!ctx) return String(text).length * fs * 0.55;
+    var ctx = layTextCtx(), plain = layPlainText(text);
+    if (!ctx) return plain.length * fs * 0.55;
     ctx.font = fs + "px sans-serif";
-    return ctx.measureText(String(text)).width;
+    return ctx.measureText(plain).width;
   }
   // Which side of a box an end leaves from: the side facing the other
   // end, judged in the box's own proportions so a wide box prefers its
@@ -24771,7 +24999,9 @@
     t.setAttribute("fill", st.color);
     t.setAttribute("font-size", String(lb.fs));
     t.setAttribute("font-family", "sans-serif");
-    t.textContent = exportSafeText(lb.text);
+    if (layHasMarks(lb.text))
+      layRunsInto(doc, t, layMarkedLines(lb.text, null, lb.fs, false, false), lb.x + ox, lb.fs, 0);
+    else t.textContent = exportSafeText(lb.text);
     return t;
   }
   // What an arrow's end is attached to, for the rail's selects and the
@@ -24781,7 +25011,7 @@
     var it = layItemById(id);
     if (!it) return null;
     var t = it.name ? String(it.name) : "";
-    if (!t && (it.kind === "box" || it.kind === "text")) t = String(it.text || "");
+    if (!t && (it.kind === "box" || it.kind === "text")) t = layPlainText(it.text || "");
     else if (it.kind === "chart") {
       var ch = chartById(it.chartId);
       t = ch ? (ch.name || "Untitled chart") : "Chart panel";
@@ -25297,8 +25527,33 @@
         layPartApply(layArrowTargets(), "arrow label", "larrow-label",
           function (it) { it.label = v; }, true);
       });
-      lblIn.addEventListener("change", function () { persist(); });
+      lblIn.addEventListener("change", function () {
+        var sym = laySymbolize(lblIn.value);
+        if (sym !== lblIn.value) {
+          lblIn.value = sym;
+          layPartApply(layArrowTargets(), "arrow label", "larrow-label",
+            function (it) { it.label = sym; }, true);
+        }
+        persist();
+      });
     }
+    // The Symbols row: the common Greek letters and signs, inserted at
+    // the open editor's caret or appended to the selected text.
+    var symRow = el("ps-ltx-symbols");
+    if (symRow) for (i = 0; i < LAY_SYMBOL_ROW.length; i++) (function (name) {
+      var sym = LAY_SYMBOLS[name];
+      if (!sym) return;
+      var b = document.createElement("button");
+      b.type = "button";
+      b.textContent = sym;
+      b.setAttribute("data-symbol", name);
+      b.setAttribute("aria-label", sym + ", " + name);
+      setTip(b, "\\" + name);
+      // A press must not take the caret away from the open editor.
+      b.addEventListener("mousedown", function (e) { e.preventDefault(); });
+      b.addEventListener("click", function () { layInsertSymbol(sym); });
+      symRow.appendChild(b);
+    })(LAY_SYMBOL_ROW[i]);
     var sideSels = document.querySelectorAll("select[data-larrow-side]");
     for (i = 0; i < sideSels.length; i++) (function (sel) {
       var endKey = sel.getAttribute("data-larrow-side");
@@ -27396,7 +27651,7 @@
       Number(capW) || LAY_TEXT_MAX_W));
     var font = (item.italic ? "italic " : "") +
       (item.bold ? "700" : "400") + " " + fs + "px sans-serif";
-    var lines = wrapCaptionLines(String(item.text || "Text"),
+    var lines = wrapCaptionLines(layPlainText(item.text || "Text"),
       cap - LAY_TEXT_PAD_X * 2, fs, font);
     var ctx = layTextCtx(), wide = 0, i;
     if (ctx) {
@@ -27888,7 +28143,9 @@
       elI.appendChild(layArrowSvg(item, selected));
       setTip(elI, layArrowTip(item));
     } else {
-      var txt = mkEl("div", "ps-ltext", exportSafeText(item.text || "Text"));
+      var txt = mkEl("div", "ps-ltext",
+        layHasMarks(item.text) ? "" : exportSafeText(item.text || "Text"));
+      if (layHasMarks(item.text)) layMarkedDom(txt, item.text);
       txt.style.fontSize = (item.fontSize || 14) + "px";
       txt.style.fontWeight = item.bold ? "700" : "400";
       txt.style.fontStyle = item.italic ? "italic" : "normal";
@@ -27915,7 +28172,7 @@
   // pixels are. Both are flat fields on the item (frame, frameColor,
   // sb*), the arrow idiom, so they ride JSON, copies and the .pand file
   // with nothing to teach the loader.
-  var LAY_SB_UNITS = { nm: "nm", um: "µm", mm: "mm" };
+  var LAY_SB_UNITS = { nm: "nm", um: "\u00b5m", mm: "mm" };
   var LAY_SB_CORNERS = { tl: 1, tr: 1, bl: 1, br: 1 };
   function layImageIsRaster(item) {
     var src = String(item && item.src || "");
@@ -28067,7 +28324,7 @@
     var px = layImagePx(item), st = layScaleBarStyle(item);
     if (!(px.w > 0))
       return "The image's pixel size is unknown, so no bar can be measured.";
-    var out = Math.round(px.w) + " × " + Math.round(px.h) + " pixels";
+    var out = Math.round(px.w) + " \u00d7 " + Math.round(px.h) + " pixels";
     if (Number(item.origW) && Number(item.origW) !== Number(item.natW))
       out += " as imported; the size per pixel refers to those";
     out += ".";
@@ -30252,7 +30509,7 @@
       if (done) return;
       done = true;
       if (!cancel) {
-        var value = ta.value;
+        var value = laySymbolize(ta.value);
         if (value.trim() && value !== item.text) {
           laySnapshot("edit text");
           item.text = value;
