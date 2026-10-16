@@ -5092,6 +5092,7 @@
     var scaleBars = 0;
     for (var i = 0; i < items.length; i++) {
       var item = items[i] || {};
+      if (item.hidden) continue;
       if (item.kind === "box") {
         boxes++;
         var boxWords = String(item.text || "").replace(/\s+/g, " ").trim();
@@ -5435,6 +5436,7 @@
       if (allText) allText.textContent = "Every layout in the project, one page each (" +
         lays.length + " layouts)";
     }
+    layChecksSync();
     var pxW = Math.max(1, Math.round(base.w * scale));
     var pxH = Math.max(1, Math.round(base.h * scale));
     var forcedWhite = fmt === "jpg";
@@ -6170,28 +6172,35 @@
       r.setAttribute("width", String(Math.max(24, Number(it.w) || 240)));
       r.setAttribute("height", String(Math.max(24, Number(it.h) || 180)));
       r.setAttribute("fill", "#ffffff");
-      layer.appendChild(r);
+      put(r, it);
+    }
+    // An item's opacity rides its node, and the white panel under it.
+    function put(node, it) {
+      var o = layItemOpacity(it);
+      if (o < 1) node.setAttribute("opacity", layNum2(o));
+      layer.appendChild(node);
     }
     var items = layItems();
     for (var i = 0; i < items.length; i++) {
       var item = items[i];
       if (pick && !pick[item.id]) continue;
+      if (item.hidden) continue;
       if (item.kind === "chart" ||
           (item.kind === "image" && item.srcPin)) panelRect(item);
       if (item.kind === "box") {
-        layer.appendChild(layoutBoxNode(doc, item));
+        put(layoutBoxNode(doc, item), item);
         continue;
       }
       if (item.kind === "arrow") {
-        layer.appendChild(layoutArrowNode(doc, item));
+        put(layoutArrowNode(doc, item), item);
         continue;
       }
       if (item.kind === "timeline") {
-        layer.appendChild(layoutTimelineNode(doc, item));
+        put(layoutTimelineNode(doc, item), item);
         continue;
       }
       if (item.kind === "text") {
-        layer.appendChild(layoutTextNode(doc, item));
+        put(layoutTextNode(doc, item), item);
         continue;
       }
       if (item.kind === "image" && item.src) {
@@ -6215,9 +6224,9 @@
             nested.setAttribute("height",
               String(Math.max(24, Number(item.h) || 180)));
             nested.setAttribute("preserveAspectRatio", "xMidYMid meet");
-            layer.appendChild(nested);
+            put(nested, item);
             var decorInl = layImageDecorNode(doc, item);
-            if (decorInl) layer.appendChild(decorInl);
+            if (decorInl) put(decorInl, item);
             continue;
           } catch (eInl) { /* fall through to the <image> path */ }
         }
@@ -6230,9 +6239,9 @@
         pic.setAttribute("href", item.src);
         pic.setAttributeNS("http://www.w3.org/1999/xlink",
           "xlink:href", item.src);
-        layer.appendChild(pic);
+        put(pic, item);
         var decorPic = layImageDecorNode(doc, item);
-        if (decorPic) layer.appendChild(decorPic);
+        if (decorPic) put(decorPic, item);
         continue;
       }
       if (item.kind !== "chart") continue;
@@ -6251,7 +6260,7 @@
       nested.removeAttribute("aria-labelledby");
       nested.removeAttribute("style");
       stampSnapshotFonts(nested, snap);
-      layer.appendChild(nested);
+      put(nested, item);
     }
     applySvgAccessibility(doc, exportAccessibleTitle(),
       exportAccessibleDescription());
@@ -22904,7 +22913,8 @@
   }
   function laySetSelection(ids) {
     LAYOUT_SEL = layExpandGroups(
-      Array.isArray(ids) ? ids.slice() : (ids ? [ids] : []));
+      Array.isArray(ids) ? ids.slice() : (ids ? [ids] : []))
+      .filter(function (id) { var it = layItemById(id); return !(it && it.hidden); });
     var valid = laySelectedIds();
     if (valid.length) LAYOUT_ACTIVE_ID = valid[valid.length - 1];
     else if (LAYOUT_ACTIVE_ID && !layItemById(LAYOUT_ACTIVE_ID))
@@ -22957,6 +22967,9 @@
       ? ", width " + Math.round(r.w) + " pixels, height " +
         Math.round(r.h) + " pixels"
       : "";
+    if (item.name) name += ', named "' + String(item.name) + '"';
+    if (item.hidden) kind += " (hidden)";
+    if (item.locked) kind += " (locked)";
     return kind + name + ", item " + (index + 1) + " of " + items.length +
       ", layer " + (index + 1) + ", x " + Math.round(r.x) +
       " pixels, y " + Math.round(r.y) + " pixels" + size;
@@ -22983,7 +22996,7 @@
     else viewport.removeAttribute("aria-activedescendant");
   }
   function layNavigateItem(delta, edge, extend) {
-    var items = layItems();
+    var items = layItems().filter(function (it) { return !it.hidden; });
     if (!items.length) return;
     var active = layActiveId(), at = 0;
     for (var i = 0; i < items.length; i++)
@@ -23796,9 +23809,482 @@
     }
     return svg;
   }
+  // ---- the Layers list, hiding, locking and opacity (Oct 2026, from the
+  // Illustrations app). The rail lists every item front to back with its
+  // name, an eye and a lock. A HIDDEN item draws nowhere and exports
+  // nowhere but keeps its place in the stack and its arrows; a LOCKED item
+  // ignores the pointer, the marquee and the nudge keys, and only this
+  // list selects it. A name typed here is what the arrow lists and the
+  // accessible names use. Opacity is one number on any item, written on
+  // its node on screen and on its export node.
+  function layItemOpacity(item) {
+    var o = item && item.opacity != null ? Number(item.opacity) : 1;
+    return isFinite(o) ? layClamp(o, 0, 1) : 1;
+  }
+  function layLayerName(item) {
+    if (item.name) return String(item.name);
+    return layBoxLabel(item.id) || item.kind;
+  }
+  function laySelectedItemsList() {
+    var ids = laySelectedIds(), out = [];
+    for (var i = 0; i < ids.length; i++) {
+      var it = layItemById(ids[i]);
+      if (it) out.push(it);
+    }
+    return out;
+  }
+  var LAY_EYE_ON = '<svg viewBox="0 0 16 12" aria-hidden="true" focusable="false">' +
+    '<path d="M1 6c2-3 4-4.5 7-4.5S13 3 15 6c-2 3-4 4.5-7 4.5S3 9 1 6z" ' +
+    'fill="none" stroke="currentColor" stroke-width="1.3"/>' +
+    '<circle cx="8" cy="6" r="2" fill="currentColor"/></svg>';
+  var LAY_EYE_OFF = '<svg viewBox="0 0 16 12" aria-hidden="true" focusable="false">' +
+    '<path d="M1 6c2-3 4-4.5 7-4.5S13 3 15 6c-2 3-4 4.5-7 4.5S3 9 1 6z" ' +
+    'fill="none" stroke="currentColor" stroke-width="1.3"/>' +
+    '<path d="M2.5 11L13.5 1" stroke="currentColor" stroke-width="1.4"/></svg>';
+  var LAY_LOCK_ON = '<svg viewBox="0 0 12 14" aria-hidden="true" focusable="false">' +
+    '<rect x="1.5" y="6" width="9" height="7" rx="1.2" fill="currentColor"/>' +
+    '<path d="M3.5 6V4a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
+  var LAY_LOCK_OFF = '<svg viewBox="0 0 12 14" aria-hidden="true" focusable="false">' +
+    '<rect x="1.5" y="6" width="9" height="7" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/>' +
+    '<path d="M3.5 6V4a2.5 2.5 0 0 1 5 0" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>';
+  function layToggleHidden(id) {
+    var it = layItemById(id);
+    if (!it) return;
+    var hide = !it.hidden;
+    laySnapshot(hide ? "hide" : "show", null);
+    if (hide) it.hidden = true; else delete it.hidden;
+    // A hidden item cannot stay selected: nothing on the canvas shows it.
+    if (hide) laySetSelection(laySelectedIds().filter(function (x) { return x !== id; }));
+    persist(); renderLayout();
+    layAnnounce(layLayerName(it) + (hide ? " hidden" : " shown"));
+  }
+  function layToggleLocked(id) {
+    var it = layItemById(id);
+    if (!it) return;
+    var lock = !it.locked;
+    laySnapshot(lock ? "lock" : "unlock", null);
+    if (lock) it.locked = true; else delete it.locked;
+    persist(); renderLayout();
+    layAnnounce(layLayerName(it) + (lock ? " locked" : " unlocked"));
+  }
+  function layRenameItem(id, name) {
+    var it = layItemById(id);
+    if (!it) return;
+    var v = String(name || "").replace(/\s+/g, " ").trim();
+    if ((it.name || "") === v) return;
+    laySnapshot("rename", null);
+    if (v) it.name = v; else delete it.name;
+    persist(); renderLayout();
+  }
+  function layLayersSync() {
+    var list = el("ps-layout-layers");
+    if (!list) return;
+    var items = layItems(), sel = laySelectedIds();
+    list.innerHTML = "";
+    if (!items.length) {
+      list.appendChild(mkEl("div", "ps-llayer-empty", "No items yet."));
+      return;
+    }
+    for (var i = items.length - 1; i >= 0; i--) (function (it, idx) {
+      var selected = sel.indexOf(it.id) !== -1, name = layLayerName(it);
+      var row = mkEl("div", "ps-llayer" + (selected ? " ps-llayer-sel" : "") +
+        (it.hidden ? " ps-llayer-hidden" : "") + (it.locked ? " ps-llayer-locked" : ""));
+      row.setAttribute("data-layer-id", it.id);
+      var eye = mkEl("button", "ps-llayer-btn ps-llayer-eye");
+      eye.type = "button";
+      eye.innerHTML = it.hidden ? LAY_EYE_OFF : LAY_EYE_ON;
+      eye.setAttribute("aria-pressed", it.hidden ? "false" : "true");
+      eye.setAttribute("aria-label", (it.hidden ? "Show " : "Hide ") + name);
+      setTip(eye, it.hidden ? "Hidden. Click to show it." : "Shown. Click to hide it.");
+      eye.addEventListener("click", function () { layToggleHidden(it.id); });
+      var lock = mkEl("button", "ps-llayer-btn ps-llayer-lock");
+      lock.type = "button";
+      lock.innerHTML = it.locked ? LAY_LOCK_ON : LAY_LOCK_OFF;
+      lock.setAttribute("aria-pressed", it.locked ? "true" : "false");
+      lock.setAttribute("aria-label", (it.locked ? "Unlock " : "Lock ") + name);
+      setTip(lock, it.locked ? "Locked: the pointer passes through it. Click to unlock."
+                             : "Click to lock it against the pointer.");
+      lock.addEventListener("click", function () { layToggleLocked(it.id); });
+      var nameBtn = mkEl("button", "ps-llayer-name", name);
+      nameBtn.type = "button";
+      nameBtn.setAttribute("aria-pressed", selected ? "true" : "false");
+      nameBtn.setAttribute("aria-label", name + ", " + it.kind +
+        (it.hidden ? ", hidden" : "") + (it.locked ? ", locked" : "") +
+        (selected ? ", selected" : ""));
+      setTip(nameBtn, "Click to select. Shift-click to add to the selection. Double-click to rename.");
+      nameBtn.addEventListener("click", function (e) {
+        var ids = laySelectedIds();
+        if (e.shiftKey || e.metaKey || e.ctrlKey) {
+          var at = ids.indexOf(it.id);
+          if (at === -1) ids.push(it.id); else ids.splice(at, 1);
+          laySetSelection(ids);
+        } else if (ids.length === 1 && ids[0] === it.id) {
+          // Already the selection: nothing to redraw. A redraw here would
+          // replace this button under a double-click's second click, and
+          // the rename field would open on a row no longer on the page.
+          return;
+        } else laySetSelection([it.id]);
+        renderLayout();
+      });
+      nameBtn.addEventListener("dblclick", function () {
+        var inp = document.createElement("input");
+        inp.type = "text"; inp.className = "ps-llayer-rename";
+        inp.value = it.name || ""; inp.placeholder = name;
+        inp.setAttribute("aria-label", "Name for " + name);
+        var done = false;
+        function commit() {
+          if (done) return; done = true;
+          layRenameItem(it.id, inp.value);
+          layLayersSync();
+        }
+        inp.addEventListener("keydown", function (ke) {
+          if (ke.key === "Enter") { ke.preventDefault(); commit(); }
+          else if (ke.key === "Escape") { ke.preventDefault(); done = true; layLayersSync(); }
+        });
+        inp.addEventListener("blur", commit);
+        row.replaceChild(inp, nameBtn);
+        inp.focus(); inp.select();
+      });
+      var up = mkEl("button", "ps-llayer-btn ps-llayer-step", "▲");
+      up.type = "button";
+      up.setAttribute("aria-label", "Move " + name + " forward");
+      up.disabled = idx === items.length - 1;
+      setTip(up, "Forward, over the item above it");
+      up.addEventListener("click", function () {
+        laySetSelection([it.id]); layMoveLayer(1);
+      });
+      var down = mkEl("button", "ps-llayer-btn ps-llayer-step", "▼");
+      down.type = "button";
+      down.setAttribute("aria-label", "Move " + name + " backward");
+      down.disabled = idx === 0;
+      setTip(down, "Backward, under the item below it");
+      down.addEventListener("click", function () {
+        laySetSelection([it.id]); layMoveLayer(-1);
+      });
+      row.appendChild(eye); row.appendChild(lock); row.appendChild(nameBtn);
+      row.appendChild(up); row.appendChild(down);
+      list.appendChild(row);
+    })(items[i], i);
+  }
+  // ---- journal checks, a legend from the figure, re-lettering and find
+  // and replace (Oct 2026, from the Illustrations app).
+  //
+  // The checks run in the export dialog, the moment they matter: type
+  // smaller than 6 pt (8 px on this page), a raster that would print below
+  // 300 dpi at its size, an item past the page edge, a chart panel with
+  // nothing to show, and a note about hidden items, which export nowhere.
+  // Each finding carries the ids it is about, so Show can select them.
+  var LAY_CHECK_MIN_PX = 8;
+  var LAY_CHECK_PHOTO_DPI = 300;
+  function layChecks() {
+    var items = layItems(), page = layPage(), out = [], i, it;
+    var shown = [], hidden = 0;
+    for (i = 0; i < items.length; i++)
+      if (items[i].hidden) hidden++; else shown.push(items[i]);
+    if (!shown.length) {
+      out.push({ level: "info", text: "The layout is empty.", ids: [] });
+      return out;
+    }
+    var small = [], smallest = Infinity, soft = [], softest = Infinity;
+    var edge = [], missing = [];
+    for (i = 0; i < shown.length; i++) {
+      it = shown[i];
+      var fs = null;
+      if (it.kind === "text") fs = Math.max(1, Number(it.fontSize) || 14);
+      else if (it.kind === "box" && layBoxTextValue(it)) fs = layBoxStyle(it).fs;
+      else if (it.kind === "timeline") {
+        try { fs = layTimelineGeom(it).st.fs; } catch (e) { fs = null; }
+      }
+      if (fs != null && fs < LAY_CHECK_MIN_PX) {
+        small.push(it.id); smallest = Math.min(smallest, fs);
+      }
+      if (it.kind === "image" && layImageIsRaster(it)) {
+        var px = layImagePx(it), box = layImageBox(it);
+        if (px.w > 0 && box.w > 0) {
+          var dpi = px.w / (box.w / 96);
+          if (dpi < LAY_CHECK_PHOTO_DPI) { soft.push(it.id); softest = Math.min(softest, dpi); }
+        }
+      }
+      var r = layItemRect(it, page);
+      if (r.x < -0.5 || r.y < -0.5 || r.right > page.w + 0.5 || r.bottom > page.h + 0.5)
+        edge.push(it.id);
+      if (it.kind === "chart" && !validSnap(it.chartId)) missing.push(it.id);
+    }
+    if (small.length)
+      out.push({ level: "warn", ids: small,
+        text: "Type smaller than 6 pt on " + small.length +
+          (small.length === 1 ? " item" : " items") + " (smallest " +
+          (Math.round(smallest * 10) / 10) + " px); journals ask for 6 pt or more." });
+    if (soft.length)
+      out.push({ level: "warn", ids: soft,
+        text: (soft.length === 1 ? "An image prints" : soft.length + " images print") +
+          " below 300 dpi at this size (lowest " + Math.round(softest) +
+          " dpi); make it smaller on the page or use a larger file." });
+    if (edge.length)
+      out.push({ level: "warn", ids: edge,
+        text: edge.length + (edge.length === 1 ? " item runs" : " items run") +
+          " past the page edge and will be cut off." });
+    if (missing.length)
+      out.push({ level: "warn", ids: missing,
+        text: missing.length + (missing.length === 1 ? " chart panel has" : " chart panels have") +
+          " no chart to show and will export empty." });
+    if (hidden)
+      out.push({ level: "info", ids: [],
+        text: hidden + (hidden === 1 ? " hidden item is" : " hidden items are") +
+          " left out of the export (the Layers list shows them)." });
+    if (!out.length)
+      out.push({ level: "info", ids: [], text: "Nothing to fix.", clean: true });
+    return out;
+  }
+  function layChecksSync() {
+    var field = el("ps-export-checks-field"), list = el("ps-export-checks");
+    var head = el("ps-export-checks-head");
+    if (!field || !list || !head) return;
+    var on = isLayoutTab(activeChart());
+    field.style.display = on ? "" : "none";
+    if (!on) return;
+    var finds = layChecks(), warns = 0, i;
+    for (i = 0; i < finds.length; i++) if (finds[i].level === "warn") warns++;
+    head.textContent = warns
+      ? "Checks: " + warns + (warns === 1 ? " thing" : " things") + " to look at"
+      : "Checks: nothing to fix";
+    list.innerHTML = "";
+    for (i = 0; i < finds.length; i++) (function (f) {
+      var row = mkEl("div", "ps-export-check-row ps-export-check-" + f.level);
+      row.setAttribute("role", "listitem");
+      row.appendChild(mkEl("span", "", f.text));
+      if (f.ids && f.ids.length) {
+        var btn = mkEl("button", "ps-btn ps-export-check-show", "Show");
+        btn.type = "button";
+        btn.setAttribute("aria-label", "Show: " + f.text);
+        btn.addEventListener("click", function () {
+          closeExporter();
+          laySetSelection(f.ids);
+          renderLayout();
+          layScrollItemIntoView(f.ids[0]);
+          layFocusViewport();
+          layAnnounce(f.ids.length + (f.ids.length === 1 ? " item" : " items") + " selected: " + f.text);
+        });
+        row.appendChild(btn);
+      }
+      list.appendChild(row);
+    })(finds[i]);
+  }
+  // A legend from what is on the page: one row per arrow style in use
+  // (heads, color, dashed), one per fill that more than one labeled box
+  // shares, inserted as ordinary parts in one group.
+  var LAY_LEGEND_FS = 10, LAY_LEGEND_ROW = 19, LAY_LEGEND_MAX = 10;
+  function layLegendRows() {
+    var items = layItems(), rows = [], seen = {}, i, it;
+    var verbs = { end: "Activates", inhibit: "Inhibits", none: "Connects", both: "Connects" };
+    for (i = 0; i < items.length; i++) {
+      it = items[i];
+      if (it.kind !== "arrow" || it.hidden) continue;
+      var st = layArrowStyle(it), key = st.heads + "|" + st.color + "|" + (st.dashed ? 1 : 0);
+      if (seen[key]) continue;
+      seen[key] = 1;
+      rows.push({ kind: "arrow", heads: st.heads, color: st.color, dashed: st.dashed,
+                  width: st.width, label: verbs[st.heads] + (st.dashed ? ", indirectly" : "") });
+    }
+    var fills = {}, order = [], many = false;
+    for (i = 0; i < items.length; i++) {
+      it = items[i];
+      if (it.kind !== "box" || it.hidden || !layBoxTextValue(it)) continue;
+      var bst = layBoxStyle(it);
+      if (bst.fill === "none") continue;
+      var fkey = bst.fill + "|" + bst.borderColor + "|" + layBoxBorder(it);
+      if (!fills[fkey]) { fills[fkey] = { it: it, names: [] }; order.push(fkey); }
+      fills[fkey].names.push(String(layBoxTextValue(it)).replace(/\s+/g, " ").trim());
+      if (fills[fkey].names.length > 1) many = true;
+    }
+    if (order.length > 1 && many)
+      for (i = 0; i < order.length; i++) {
+        var g = fills[order[i]];
+        rows.push({ kind: "fill", fill: g.it.fill, border: g.it.border,
+                    borderColor: g.it.borderColor, shape: layBoxShape(g.it),
+                    label: g.names.slice(0, 2).join(", ") + (g.names.length > 2 ? ", …" : "") });
+      }
+    return rows.slice(0, LAY_LEGEND_MAX);
+  }
+  function layLegendFromFigure() {
+    if (!isLayoutTab(activeChart())) return false;
+    var rows = layLegendRows();
+    if (!rows.length) {
+      showToast("Nothing to put in a legend: the arrows share one style and " +
+        "no fill is shared by two labeled boxes.");
+      return false;
+    }
+    var sheet = [], i;
+    for (i = 0; i < rows.length; i++) {
+      var r = rows[i], y = i * LAY_LEGEND_ROW, id = "w" + (i * 2 + 1);
+      if (r.kind === "arrow")
+        sheet.push({ id: id, kind: "arrow", route: "straight", heads: r.heads,
+                     width: r.width, color: r.color, dashed: r.dashed,
+                     from: null, to: null, x: 0, y: y, ax: 0, ay: 9, bx: 34, by: 9 });
+      else
+        sheet.push({ id: id, kind: "box", shape: r.shape === "rect" ? undefined : r.shape,
+                     text: "", fill: r.fill, border: r.border, borderColor: r.borderColor,
+                     corner: 3, x: 3, y: y + 2, w: 28, h: 14 });
+      sheet.push({ id: "w" + (i * 2 + 2), kind: "text", text: r.label,
+                   fontSize: LAY_LEGEND_FS, x: 42, y: y + 1 });
+    }
+    for (i = 0; i < sheet.length; i++)
+      if (sheet[i].kind === "arrow") layWithItems(sheet, function () { layArrowSync(sheet[i]); });
+    var made = layInsertItems(sheet, "a legend");
+    return made.length > 0;
+  }
+  // Panel letters in reading order: the bold single-letter labels, rowed
+  // by their tops (within 22 px), left to right within a row, lettered A,
+  // B, C... in the first label's own style (case, parentheses).
+  function layReletterPanels() {
+    if (!isLayoutTab(activeChart())) return false;
+    var items = layItems(), cands = [], i;
+    for (i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (it.kind !== "text" || it.hidden || !it.bold) continue;
+      if (/^\(?[A-Za-z]\)?$/.test(String(it.text || "").trim())) cands.push(it);
+    }
+    if (cands.length < 2) {
+      showToast("Re-lettering needs at least two bold single-letter labels (Add part > Panel label).");
+      return false;
+    }
+    cands.sort(function (a, b) { return (a.y - b.y) || (a.x - b.x); });
+    var rows = [], row = null;
+    for (i = 0; i < cands.length; i++) {
+      if (!row || Math.abs(cands[i].y - row[0].y) >= 22) { row = [cands[i]]; rows.push(row); }
+      else row.push(cands[i]);
+    }
+    var ordered = [];
+    for (i = 0; i < rows.length; i++) {
+      rows[i].sort(function (a, b) { return a.x - b.x; });
+      ordered = ordered.concat(rows[i]);
+    }
+    var first = String(ordered[0].text).trim();
+    var lower = /[a-z]/.test(first), paren = first.charAt(0) === "(";
+    laySnapshot("re-letter panels");
+    for (i = 0; i < ordered.length; i++) {
+      var letter = String.fromCharCode((lower ? 97 : 65) + (i % 26));
+      ordered[i].text = paren ? "(" + letter + ")" : letter;
+    }
+    persist(); renderLayout();
+    var last = String(ordered[ordered.length - 1].text);
+    showToast("Re-lettered " + ordered.length + " panels, " + ordered[0].text + " to " + last + ".");
+    layAnnounce("Re-lettered " + ordered.length + " panels in reading order.");
+    return true;
+  }
+  // Find and replace across the words on this layout: box and text items,
+  // arrow labels, timeline tick labels and sub-labels, phase band labels.
+  function layReplaceFields() {
+    var items = layItems(), out = [], i, k;
+    for (i = 0; i < items.length; i++) (function (it) {
+      if (it.kind === "text" || it.kind === "box")
+        out.push({ item: it, get: function () { return String(it.text || ""); },
+                   set: function (v) { it.text = v; } });
+      else if (it.kind === "arrow")
+        out.push({ item: it, get: function () { return String(it.label || ""); },
+                   set: function (v) { it.label = v; } });
+      else if (it.kind === "timeline") {
+        var ticks = Array.isArray(it.ticks) ? it.ticks : [], bands = Array.isArray(it.bands) ? it.bands : [];
+        for (k = 0; k < ticks.length; k++) (function (t) {
+          out.push({ item: it, get: function () { return String(t.label || ""); }, set: function (v) { t.label = v; } });
+          out.push({ item: it, get: function () { return String(t.sub || ""); }, set: function (v) { t.sub = v; } });
+        })(ticks[k]);
+        for (k = 0; k < bands.length; k++) (function (b) {
+          out.push({ item: it, get: function () { return String(b.label || ""); }, set: function (v) { b.label = v; } });
+        })(bands[k]);
+      }
+    })(items[i]);
+    return out;
+  }
+  function layReplaceRegex() {
+    var q = el("ps-lreplace-find") ? el("ps-lreplace-find").value : "";
+    if (!q) return null;
+    var esc = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    var words = el("ps-lreplace-words") && el("ps-lreplace-words").checked;
+    var caseOn = el("ps-lreplace-case") && el("ps-lreplace-case").checked;
+    try {
+      if (words) esc = "(?<![\\p{L}\\p{N}])" + esc + "(?![\\p{L}\\p{N}])";
+      return new RegExp(esc, "gu" + (caseOn ? "" : "i"));
+    } catch (e) {
+      try { return new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g" + (caseOn ? "" : "i")); }
+      catch (e2) { return null; }
+    }
+  }
+  function layReplaceCount() {
+    var re = layReplaceRegex(), fields = layReplaceFields(), n = 0, items = {}, k = 0;
+    if (!re) return { matches: 0, items: 0 };
+    for (var i = 0; i < fields.length; i++) {
+      var m = fields[i].get().match(re);
+      if (m && m.length) { n += m.length; if (!items[fields[i].item.id]) { items[fields[i].item.id] = 1; k++; } }
+    }
+    return { matches: n, items: k };
+  }
+  function layReplaceSyncCount() {
+    var line = el("ps-lreplace-count"), btn = el("ps-lreplace-all");
+    if (!line) return;
+    var find = el("ps-lreplace-find") ? el("ps-lreplace-find").value : "";
+    var c = layReplaceCount();
+    line.textContent = !find ? "Type what to find."
+      : c.matches ? c.matches + (c.matches === 1 ? " match in " : " matches in ") +
+        c.items + (c.items === 1 ? " item" : " items")
+      : "No matches on this layout.";
+    // Disabling the focused button would drop focus to the page, outside
+    // the dialog's own Escape and Tab handling; Find takes it first.
+    if (btn && !c.matches && document.activeElement === btn && el("ps-lreplace-find"))
+      el("ps-lreplace-find").focus();
+    if (btn) btn.disabled = !c.matches;
+  }
+  function layReplaceAll() {
+    var re = layReplaceRegex();
+    if (!re) return 0;
+    var withText = el("ps-lreplace-with") ? el("ps-lreplace-with").value : "";
+    var fields = layReplaceFields(), n = 0, i;
+    for (i = 0; i < fields.length; i++) {
+      var m = fields[i].get().match(re);
+      if (m && m.length) n += m.length;
+    }
+    if (!n) return 0;
+    laySnapshot("replace text");
+    for (i = 0; i < fields.length; i++) {
+      var v = fields[i].get();
+      if (v.match(re)) fields[i].set(v.replace(re, withText));
+    }
+    persist(); renderLayout();
+    layReplaceSyncCount();
+    showToast("Replaced " + n + (n === 1 ? " match." : " matches."));
+    layAnnounce("Replaced " + n + (n === 1 ? " match." : " matches."));
+    return n;
+  }
+  function showLayoutReplace() {
+    if (!isLayoutTab(activeChart()) || !el("ps-lreplace-dialog")) return;
+    openShellDialog("ps-lreplace-dialog");
+    layReplaceSyncCount();
+    // The shell focuses a dialog's first control (the Close button in the
+    // head); the work starts in Find, so focus moves there after it.
+    window.setTimeout(function () {
+      var find = el("ps-lreplace-find");
+      if (find) { find.focus(); find.select(); }
+    }, 20);
+  }
+  function wireLayoutReplace() {
+    if (!el("ps-lreplace-dialog")) return;
+    function close() { closeShellDialog("ps-lreplace-dialog"); }
+    el("ps-lreplace-close").addEventListener("click", close);
+    el("ps-lreplace-cancel").addEventListener("click", close);
+    el("ps-lreplace-all").addEventListener("click", function () { layReplaceAll(); });
+    el("ps-lreplace-find").addEventListener("input", layReplaceSyncCount);
+    el("ps-lreplace-case").addEventListener("change", layReplaceSyncCount);
+    el("ps-lreplace-words").addEventListener("change", layReplaceSyncCount);
+    el("ps-lreplace-find").addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); layReplaceAll(); }
+    });
+  }
+  // A box with NO text field reads "Box" (the template placeholder); a
+  // box whose text was emptied on purpose stays empty, as a legend's
+  // swatch or a plain colored block must.
   function layBoxTextValue(item) {
-    return layBoxShape(item) === "rect" ? String(item.text || "Box")
-                                        : String(item.text || "");
+    if (item.text == null) return layBoxShape(item) === "rect" ? "Box" : "";
+    return String(item.text);
   }
   function layBoxFill(item) {
     var f = String(item.fill || "");
@@ -24294,13 +24780,17 @@
   function layBoxLabel(id) {
     var it = layItemById(id);
     if (!it) return null;
-    var t = "";
-    if (it.kind === "box" || it.kind === "text") t = String(it.text || "");
+    var t = it.name ? String(it.name) : "";
+    if (!t && (it.kind === "box" || it.kind === "text")) t = String(it.text || "");
     else if (it.kind === "chart") {
       var ch = chartById(it.chartId);
       t = ch ? (ch.name || "Untitled chart") : "Chart panel";
     } else if (it.kind === "image") t = it.srcChart ? "Notebook snapshot" : "Image";
     else if (it.kind === "timeline") t = "Timeline";
+    else if (it.kind === "arrow") {
+      var al = layArrowStyle(it).label;
+      t = al ? "Arrow " + al : "Arrow";
+    }
     if (!t) t = it.kind === "box"
       ? (layBoxShape(it) === "rect" ? "Box" : LAY_SHAPE_LABEL[layBoxShape(it)])
       : "Text";
@@ -24396,7 +24886,7 @@
     var items = layItems();
     for (var i = items.length - 1; i >= 0; i--) {
       var it = items[i];
-      if (it.kind === "arrow" || it === except) continue;
+      if (it.kind === "arrow" || it === except || it.hidden) continue;
       var r = layItemRect(it);
       if (px >= r.x && px <= r.right && py >= r.y && py <= r.bottom) return it;
     }
@@ -24760,6 +25250,11 @@
     wirePair("ps-lbox-corner", "ps-lbox-corner-num", layBoxTargets,
       "box corner", "lbox-corner", function (it, v) {
         it.corner = layClamp(Math.round(v), 0, 24);
+      });
+    wirePair("ps-ctx-lop", "ps-ctx-lop-num", laySelectedItemsList,
+      "opacity", "lopacity", function (it, v) {
+        var o = layClamp(Math.round(v) / 100, 0, 1);
+        if (o >= 1) delete it.opacity; else it.opacity = o;
       });
     wirePair("ps-larrow-bend", "ps-larrow-bend-num", layArrowTargets,
       "arrow bend", "larrow-bend", function (it, v) {
@@ -27099,7 +27594,8 @@
     canvas.appendChild(margin);
     laySyncMarginGuide();
     var items = layItems();
-    for (var i = 0; i < items.length; i++) canvas.appendChild(layBuildItem(items[i]));
+    for (var i = 0; i < items.length; i++)
+      if (!items[i].hidden) canvas.appendChild(layBuildItem(items[i]));
     var semanticItems = el("ps-layout-options");
     semanticItems.innerHTML = "";
     for (var oi = 0; oi < items.length; oi++) {
@@ -27218,7 +27714,10 @@
   }
   function layDecorateItemElement(node, item, selected, primary) {
     node.className = "ps-litem" + (selected ? " ps-litem-sel" : "") +
-      (primary ? " ps-litem-primary" : "");
+      (primary ? " ps-litem-primary" : "") +
+      (item.locked ? " ps-litem-locked" : "");
+    var opacity = layItemOpacity(item);
+    node.style.opacity = opacity < 1 ? String(opacity) : "";
     node.removeAttribute("id");
     node.removeAttribute("role");
     node.removeAttribute("aria-selected");
@@ -27286,7 +27785,9 @@
     // all. The old single-unit gate left a multi-selection with no way to
     // resize at all.
     var multiUnits = layUnits(laySelectedIds()).length > 1;
-    if ((primary && !multiUnits) || (selected && multiUnits)) {
+    // A locked item wears no handles and no bar: nothing on it is for the
+    // pointer. The Layers list is where it is unlocked.
+    if (!item.locked && ((primary && !multiUnits) || (selected && multiUnits))) {
       if (laySizedKind(item)) {
         var hnd = mkEl("div", "ps-lhandle");
         hnd.setAttribute("data-role", "lay-resize");
@@ -28187,7 +28688,10 @@
         ? layItemAccessibleLabel(layItemById(layPrimaryId())) : ""));
   }
   function layMoveSelected(dx, dy, renderNow) {
-    var ids = laySelectedIds(), b = laySelectionBounds(ids), p = layPage();
+    var ids = laySelectedIds().filter(function (id) {
+      var it = layItemById(id); return !(it && it.locked);
+    });
+    var b = laySelectionBounds(ids), p = layPage();
     if (!ids.length || !b) return;
     // The pointer drag snapshots itself at pointer-down (it knows whether the
     // gesture actually moved anything); everything else that lands here is a
@@ -28219,7 +28723,7 @@
     var ids = laySelectedIds();
     if (layUnits(ids).length !== 1) return null;
     var sized = laySizedSelection();
-    return sized.length === 1 ? sized[0] : null;
+    return sized.length === 1 && !sized[0].locked ? sized[0] : null;
   }
   function layResizeSelectedFree(dw, dh) {
     var item = layResizeTarget();
@@ -29295,6 +29799,7 @@
   function layMarqueeHits(r, canvasBox, z) {
     var items = layItems(), out = [];
     for (var i = 0; i < items.length; i++) {
+      if (items[i].hidden || items[i].locked) continue;
       var b = layMarqueeItemRect(items[i], canvasBox, z);
       if (b.x < r.x + r.w && b.x + b.w > r.x &&
           b.y < r.y + r.h && b.y + b.h > r.y) out.push(items[i].id);
@@ -31412,6 +31917,7 @@
   }
   function syncLayoutContextInspector() {
     var ids = laySelectedIds(), has = ids.length > 0;
+    layLayersSync();
     el("ps-layout-orientation").value = layPageOrientation();
     el("ps-layout-selection-empty").style.display = has ? "none" : "block";
     el("ps-layout-selection-properties").style.display = has ? "block" : "none";
@@ -31432,6 +31938,18 @@
       }
     }
     var srcInfo = one ? layItemSourceInfo(one) : null;
+    var selItems = laySelectedItemsList();
+    var opRg = el("ps-ctx-lop"), opNm = el("ps-ctx-lop-num");
+    if (opRg && opNm && selItems.length) {
+      var op0 = Math.round(layItemOpacity(selItems[0]) * 100), opMixed = false;
+      for (var opi = 1; opi < selItems.length; opi++)
+        if (Math.round(layItemOpacity(selItems[opi]) * 100) !== op0) opMixed = true;
+      if (document.activeElement !== opRg) opRg.value = String(op0);
+      if (document.activeElement !== opNm) {
+        if (opMixed) { opNm.value = ""; opNm.placeholder = "Mixed"; }
+        else { opNm.value = String(op0); opNm.placeholder = ""; }
+      }
+    }
     var txtSec = el("ps-layout-text-section");
     if (txtSec) {
       var texts = layTextTargets();
@@ -36354,6 +36872,7 @@
     el("ps-layout-gallery-create").addEventListener("click",
       createLayoutFromTemplate);
     wireLayoutWizards();
+    wireLayoutReplace();
     var orientationButtons = document.querySelectorAll(
       "[data-layout-orientation]");
     for (var oi = 0; oi < orientationButtons.length; oi++)
@@ -36508,6 +37027,8 @@
       "separator",
       { label: "Find in data\u2026", shortcut: "Cmd/Ctrl+F", command: "find-data" },
       { label: "Replace in data\u2026", command: "replace-data" },
+      { label: "Find and replace in layout\u2026", command: "layout-replace", layoutOnly: true },
+      { label: "Re-letter panels", command: "layout-reletter", layoutOnly: true },
       "separator",
       { label: "Copy as image", command: "copy-image" },
       { label: "Copy as SVG", command: "copy-svg" },
@@ -36605,7 +37126,8 @@
       { label: "Shape", command: "insert-shape", layoutOnly: true },
       { label: "Timeline", command: "insert-timeline", layoutOnly: true },
       { label: "Diagram wizards\u2026", command: "insert-wizard", layoutOnly: true },
-      { label: "Diagram from text\u2026", command: "insert-diagram", layoutOnly: true }
+      { label: "Diagram from text\u2026", command: "insert-diagram", layoutOnly: true },
+      { label: "Legend from the figure", command: "insert-legend", layoutOnly: true }
     ],
     // Punch list 3 and 4. Which graph?, Check graph, Glossary and Label parts
     // were reachable only through one unlabelled 29px "?" inside the engine
@@ -37452,6 +37974,9 @@
     else if (command === "insert-box") layAddBox();
     else if (command === "insert-arrow") layAddArrow();
     else if (command === "insert-shape") layAddShape("ellipse");
+    else if (command === "insert-legend") layLegendFromFigure();
+    else if (command === "layout-reletter") layReletterPanels();
+    else if (command === "layout-replace") showLayoutReplace();
     else if (command === "insert-timeline") layAddTimeline();
     else if (command === "insert-wizard") showLayoutWizards();
     else if (command === "insert-diagram") showLayoutWizards("diagram");

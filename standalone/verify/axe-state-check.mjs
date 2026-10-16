@@ -196,6 +196,13 @@ await auditShellDialog('Diagnostics dialog', 'ps-diagnostics',
     () => page.evaluate(() => window.PS_SHELL.runCommand('diagnostics')));
 // The diagram wizards (Oct 2026) open on a layout: the first one, or a
 // new one when the project has none yet.
+await auditShellDialog('Find and replace in layout dialog', 'ps-lreplace-dialog',
+    () => page.evaluate(() => {
+        const lay = window.PS_SHELL.charts().find(c => c.type === 'layout');
+        if (lay) window.PS_SHELL.switchChart(lay.id); else window.PS_SHELL.addLayout();
+        window.PS_SHELL.setWorkspace('layout');
+        window.PS_SHELL.runCommand('layout-replace');
+    }));
 await auditShellDialog('Diagram wizards dialog', 'ps-wizard-dialog',
     () => page.evaluate(() => {
         const lay = window.PS_SHELL.charts().find(c => c.type === 'layout');
@@ -268,6 +275,25 @@ contract(await page.evaluate(() =>
     document.getElementById('ps-larrow-bend-row').style.display === ''),
     'the Arrow rail shows Bend for a curved arrow with a free end');
 await audit('Curved arrow rail');
+// The Layers list with a hidden row, a locked row and a selected row.
+await page.evaluate(() => {
+    const c = window.PS_SHELL.chart();
+    c.items.find(i => i.id === 'axeimg').hidden = true;
+    c.items.find(i => i.id === 'axeshape').locked = true;
+    window.PS_SHELL.selectLayoutItems(['axeshape']);
+});
+await page.waitForTimeout(250);
+contract(await page.evaluate(() =>
+    document.querySelectorAll('#ps-layout-layers .ps-llayer').length >= 3 &&
+    !!document.querySelector('#ps-layout-layers .ps-llayer-hidden') &&
+    !!document.querySelector('#ps-layout-layers .ps-llayer-locked')),
+    'the Layers list shows hidden and locked rows');
+await audit('Layers list');
+await page.evaluate(() => {
+    const c = window.PS_SHELL.chart();
+    delete c.items.find(i => i.id === 'axeimg').hidden;
+    delete c.items.find(i => i.id === 'axeshape').locked;
+});
 
 console.log('case 5: row-filter popover and shared lower chart editor');
 await page.evaluate(() => window.PS_SHELL.setWorkspace('data'));

@@ -1222,6 +1222,56 @@
     background: var(--ps-tint-2);
   }
   .ps-lbox-shapes svg { display: block; width: 100%; height: 100%; }
+  /* The Layers list rows. */
+  .ps-llayers { display: flex; flex-direction: column; gap: 2px; }
+  .ps-llayer {
+    display: flex; align-items: center; gap: 3px; padding: 1px 2px;
+    border-radius: var(--ps-r-sm);
+  }
+  .ps-llayer-sel { background: var(--ps-tint-2); }
+  .ps-llayer-hidden .ps-llayer-name { color: var(--ps-muted); font-style: italic; }
+  .ps-llayer-btn {
+    width: 24px; height: 22px; padding: 0; display: inline-flex;
+    align-items: center; justify-content: center; flex: 0 0 auto;
+    color: var(--ps-ink-3); background: transparent; border: 1px solid transparent;
+    border-radius: var(--ps-r-sm); cursor: pointer; font-size: 9px;
+  }
+  .ps-llayer-btn:hover { border-color: var(--ps-l3); background: var(--ps-s0); }
+  .ps-llayer-btn:disabled { color: var(--ps-l3); cursor: default; }
+  .ps-llayer-btn svg { width: 15px; height: 12px; display: block; }
+  .ps-llayer-eye[aria-pressed="false"], .ps-llayer-lock[aria-pressed="true"] {
+    color: var(--ps-accent-ink);
+  }
+  .ps-llayer-name {
+    flex: 1 1 auto; min-width: 0; text-align: left; padding: 2px 5px;
+    font-size: 11.5px; color: var(--ps-ink-2); background: transparent;
+    border: 1px solid transparent; border-radius: var(--ps-r-sm); cursor: pointer;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .ps-llayer-name:hover { border-color: var(--ps-l3); }
+  .ps-llayer-name[aria-pressed="true"] { font-weight: 600; }
+  .ps-llayer-rename {
+    flex: 1 1 auto; min-width: 0; height: 24px !important; padding: 2px 5px !important;
+    font-size: 11.5px !important;
+  }
+  .ps-llayer-empty { font-size: 11px; color: var(--ps-muted); }
+  /* A locked item lets the pointer through; selected from the Layers
+     list it shows a dashed outline and no handles. */
+  .ps-export-checks { display: flex; flex-direction: column; gap: 5px; }
+  .ps-export-check-row {
+    display: flex; align-items: center; gap: 8px; font-size: 12px;
+    color: var(--ps-ink-2);
+  }
+  .ps-export-check-row::before {
+    content: ""; width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto;
+    background: var(--ps-accent);
+  }
+  .ps-export-check-warn::before { background: #d98b1e; }
+  .ps-export-check-show { margin-left: auto; flex: 0 0 auto; min-height: 24px; padding: 2px 9px; }
+  .ps-lreplace-opts { display: flex; gap: 16px; margin: 4px 0 8px; }
+  .ps-lreplace-opts .ps-limg-check { margin-left: 0; }
+  .ps-litem-locked { pointer-events: none; }
+  .ps-litem-locked.ps-litem-sel { outline-style: dashed; }
   .ps-litem[data-kind="arrow"] { pointer-events: none; }
   .ps-litem[data-kind="arrow"] > svg {
     display: block; overflow: visible; width: 100%; height: 100%;
@@ -5340,6 +5390,13 @@
             <label class="ps-inspector-field"><span class="ps-layout-field-label">Width (<span data-unit-label>in</span>)</span><input id="ps-ctx-lw" type="number" step="1"></label>
             <label class="ps-inspector-field"><span class="ps-layout-field-label">Height (<span data-unit-label>in</span>)</span><input id="ps-ctx-lh" type="number" step="1"></label>
           </div>
+          <div class="ps-inspector-field ps-ltx-row" id="ps-ctx-lop-row">
+            <span class="ps-layout-field-label" id="ps-ctx-lop-label">Opacity</span>
+            <input id="ps-ctx-lop" type="range" min="0" max="100" step="1"
+                   aria-labelledby="ps-ctx-lop-label">
+            <input id="ps-ctx-lop-num" type="number" min="0" max="100"
+                   step="1" aria-label="Opacity in percent">
+          </div>
         </div>
         <!-- Text styling in the RAIL (Torry, Aug 6 2026): capability
              parity with the chart workspace's text panel - size, bold,
@@ -5736,6 +5793,16 @@
             you clicked, or a label to edit it here.
           </div>
         </div>
+      </div>
+      <!-- The Layers list (Oct 2026, from the Illustrations app): every
+           item front to back, with an eye, a lock, its name and forward
+           and backward steps. A hidden item draws and exports nowhere
+           but keeps its place; a locked item ignores the pointer and is
+           selected from here. -->
+      <div class="ps-inspector-section" id="ps-layout-layers-section">
+        <span class="ps-inspector-section-title">Layers</span>
+        <div id="ps-layout-layers" class="ps-llayers" role="group"
+             aria-label="Layout items, front to back"></div>
       </div>
     </div>
     <!-- Punch list 46. Document administration is used once per document and
@@ -6238,6 +6305,38 @@
       <button type="button" class="ps-btn" id="ps-wizard-cancel">Cancel</button>
       <button type="button" class="ps-btn ps-primary"
               id="ps-wizard-add">Add to layout</button>
+    </div>
+  </div>
+</div>
+<div id="ps-lreplace-dialog" class="ps-dialog-overlay" role="dialog"
+     aria-modal="true" aria-labelledby="ps-lreplace-title">
+  <div class="ps-dialog-card" style="max-width:480px;">
+    <div class="ps-dialog-head">
+      <div>
+        <h2 id="ps-lreplace-title">Find and replace in the layout</h2>
+        <p>Searches the text of boxes and text items, arrow labels, and
+           timeline tick and band labels on this layout. Replace all is one
+           undo step.</p>
+      </div>
+      <button type="button" class="ps-btn ps-dialog-close"
+              id="ps-lreplace-close">Close</button>
+    </div>
+    <div class="ps-dialog-body">
+      <label class="ps-inspector-field">Find
+        <input id="ps-lreplace-find" type="text" spellcheck="false" autocomplete="off">
+      </label>
+      <label class="ps-inspector-field">Replace with
+        <input id="ps-lreplace-with" type="text" spellcheck="false" autocomplete="off">
+      </label>
+      <div class="ps-lreplace-opts">
+        <label class="ps-limg-check"><input type="checkbox" id="ps-lreplace-case"> Match case</label>
+        <label class="ps-limg-check"><input type="checkbox" id="ps-lreplace-words"> Whole words</label>
+      </div>
+      <p class="ps-loader-hint" id="ps-lreplace-count" role="status" aria-live="polite"></p>
+    </div>
+    <div class="ps-dialog-actions">
+      <button type="button" class="ps-btn" id="ps-lreplace-cancel">Cancel</button>
+      <button type="button" class="ps-btn ps-primary" id="ps-lreplace-all" disabled>Replace all</button>
     </div>
   </div>
 </div>
@@ -7093,6 +7192,14 @@
           <input type="checkbox" id="ps-export-alllayouts">
           <span id="ps-export-alllayouts-text">Every layout in the project, one page each</span>
         </label>
+      </div>
+      <!-- Journal checks (Oct 2026, from the Illustrations app): small
+           type, soft images, items past the edge, empty chart panels,
+           hidden items; Show selects what a finding is about. Layouts only. -->
+      <div class="ps-export-field" id="ps-export-checks-field" style="display:none;">
+        <span class="ps-export-label" id="ps-export-checks-head">Checks</span>
+        <div id="ps-export-checks" class="ps-export-checks" role="list"
+             aria-labelledby="ps-export-checks-head"></div>
       </div>
       <label class="ps-export-field" style="display:block;">
         <span class="ps-export-label">Filename</span>

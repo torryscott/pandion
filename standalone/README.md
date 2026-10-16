@@ -19,6 +19,26 @@ punch lists are maintainer-local and not published with this repo.
   `export-formats-check` (the TIFF's tags, the two-page PDF, both
   clipboard copies), each red on the tree before it.
 
+- Checks, legend, re-letter, find and replace (Oct 16, 2026): the export
+  dialog runs journal checks on a layout (type under 6 pt, images under
+  300 dpi at their size, items past the edge, empty chart panels, hidden
+  items) with Show selecting each finding; Insert > Legend from the figure
+  builds a legend from the arrow styles and shared fills as one group;
+  Edit > Re-letter panels renumbers bold single-letter labels in reading
+  order in the first label's style; Edit > Find and replace in layout
+  searches boxes, text, arrow labels and timeline labels (match case,
+  whole words), one undo step. Verified by `layout-finish-check` (4 cases,
+  control red against the tree before it).
+
+- Layers, hiding, locking, naming, opacity (Oct 16, 2026): the rail's
+  Layers list names every item front to back; a row selects (Shift adds),
+  renames on double-click (the arrow lists and accessible names follow),
+  steps forward or back, hides (draws and exports nowhere, keeps its place
+  and arrows) and locks (pointer-inert, no handles, skipped by the marquee
+  and the nudge keys, selected only from the list). An Opacity row on the
+  selection writes the canvas node and the export node. Verified by
+  `layout-layers-check` (7 cases, control red against the tree before it).
+
 - Shapes, attach anywhere, curved arrows (Oct 16, 2026): a box can wear
   one of nineteen outlines (Add part > Shape, or the Box rail's Shape row;
   a shape is a box, so fill, border, text, arrows, wizards and the file

@@ -430,6 +430,28 @@ the arrow's From and To lists, and the end follows it. <b>Route &gt;
 Curved</b> draws the arrow as a curve that leaves each attached end square
 to its side (two ends on the same side make a loop around the outside); a
 free end bows by the <b>Bend</b>.</p>
+<p><b>Layers, hiding, locking and opacity.</b> The rail's <b>Layers</b>
+list names every item front to back. Click a name to select it (Shift-click
+adds), double-click to rename it (the name is what the arrow lists and the
+accessible names then use), and use the arrows to step it forward or back.
+The eye hides an item: it draws nowhere and exports nowhere, but keeps its
+place and its arrows until you show it again. The lock makes an item ignore
+the pointer, the marquee and the nudge keys, so a background panel stays
+put while you work over it; the list still selects it, and unlocks it.
+<b>Opacity</b> in the Selection section fades any selected items, on the
+canvas and in every export.</p>
+<p><b>Checks, a legend, re-lettering, find and replace.</b> The export
+dialog runs a few journal checks on a layout before you export: type
+smaller than 6 pt, an image that would print below 300 dpi at its size, an
+item past the page edge, a chart panel with nothing to show, and a note on
+hidden items; <b>Show</b> selects what a finding is about. <b>Insert &gt;
+Legend from the figure</b> builds a legend from the arrow styles in use and
+from any fill that two or more labeled boxes share, as ordinary parts in one
+group. <b>Edit &gt; Re-letter panels</b> renumbers the bold single-letter
+panel labels in reading order (top row first, left to right), keeping the
+first label's style, (a) or A. <b>Edit &gt; Find and replace in layout</b>
+searches box and text items, arrow labels and timeline labels, with Match
+case and Whole words, and replaces every match in one undo step.</p>
 <h3 id="app-saving">Saving and opening</h3>
 <p><b>Save</b> writes a <code>.pand</code> project: the data, every chart and
 its styling, layouts, and the Notebook, all in one file. The app also keeps a
