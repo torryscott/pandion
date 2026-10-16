@@ -6086,6 +6086,7 @@
     p.setAttribute("stroke", st.color);
     p.setAttribute("stroke-width", String(st.width));
     p.setAttribute("stroke-linejoin", "round");
+    if (st.dashed) p.setAttribute("stroke-dasharray", layArrowDash(st));
     g.appendChild(p);
     for (var i = 0; i < r.heads.length; i++) {
       var poly = doc.createElementNS(ns, "polygon");
@@ -6093,6 +6094,9 @@
       poly.setAttribute("fill", st.color);
       g.appendChild(poly);
     }
+    for (i = 0; i < r.bars.length; i++)
+      g.appendChild(layArrowBarNode(doc, r.bars[i], ox, oy, st));
+    if (r.label) g.appendChild(layArrowLabelNode(doc, r.label, ox, oy, st));
     return g;
   }
   function layoutExportSource(mode) {
@@ -19410,6 +19414,11 @@
         { label: "Arrow", key: "part-arrow", action: function () { layAddArrow(); } },
         { label: "Timeline", key: "part-timeline", action: function () { layAddTimeline(); } },
         "separator",
+        { label: "Diagram wizards\u2026", key: "part-wizards",
+          action: function () { showLayoutWizards(); } },
+        { label: "Diagram from text\u2026", key: "part-diagram",
+          action: function () { showLayoutWizards("diagram"); } },
+        "separator",
         { label: "Templates\u2026", key: "part-templates",
           action: function () { showLayoutGallery(); } }
       ], null);
@@ -22197,11 +22206,20 @@
     layNormalizeLayout(c);
     return c.items;
   }
+  // A scratch list stands in for the layout's items while a diagram wizard
+  // measures and previews what it will add: arrows attach by id, and these
+  // ids are not on the page yet. Set only inside layWithItems.
+  var LAY_ITEM_SCOPE = null;
   function layItemById(id) {
-    var items = layItems();
+    var items = LAY_ITEM_SCOPE || layItems();
     for (var i = 0; i < items.length; i++)
       if (items[i].id === id) return items[i];
     return null;
+  }
+  function layWithItems(items, fn) {
+    var prev = LAY_ITEM_SCOPE;
+    LAY_ITEM_SCOPE = items;
+    try { return fn(); } finally { LAY_ITEM_SCOPE = prev; }
   }
   function laySelectedIds() {
     var out = [];
@@ -23121,19 +23139,48 @@
     persist(!live);
     renderLayout();
   }
+  // Diagram arrows (Oct 2026, the pieces of the Illustrations app worth
+  // keeping, ported into Layouts): an "inhibit" head is the flat bar a
+  // pathway draws for A -| B; a dashed line; a label on the longest
+  // segment; and an attached end may be PINNED to a side (from.side /
+  // to.side, l r t b), which the diagram wizards use to send an arrow that
+  // closes a loop around the outside of the diagram. Unpinned ends keep
+  // facing the other end, as before.
+  var LAY_ARROW_SIDES = { l: 1, r: 1, t: 1, b: 1 };
+  var LAY_ARROW_LABEL_FS = 11;
+  var LAY_ARROW_LOOP = 28;
   function layArrowStyle(item) {
     return { width: layClamp(item.width == null ? 1.5 : item.width, 0.5, 6),
              color: layHexOr(item.color, "#22364d"),
              route: item.route === "straight" ? "straight" : "elbow",
-             heads: item.heads === "none" || item.heads === "both"
-               ? item.heads : "end" };
+             heads: item.heads === "none" || item.heads === "both" ||
+                    item.heads === "inhibit" ? item.heads : "end",
+             dashed: !!item.dashed,
+             label: String(item.label || "").replace(/\s+/g, " ").trim() };
   }
   function layArrowHeadLen(w) { return 7 + w * 2.5; }
+  function layArrowPin(ref) {
+    return ref && ref.side && LAY_ARROW_SIDES[ref.side] ? ref.side : null;
+  }
+  // An attachment reference, keeping a valid pinned side and nothing else.
+  function layArrowRef(id, side) {
+    return side && LAY_ARROW_SIDES[side] ? { id: id, side: side } : { id: id };
+  }
+  function layArrowLabelW(text, fs) {
+    var ctx = layTextCtx();
+    if (!ctx) return String(text).length * fs * 0.55;
+    ctx.font = fs + "px sans-serif";
+    return ctx.measureText(String(text)).width;
+  }
   // Which side of a box an end leaves from: the side facing the other
   // end, judged in the box's own proportions so a wide box prefers its
-  // long sides. Computed, never stored.
-  function layArrowSideOf(rect, ox, oy) {
+  // long sides. Computed, never stored, unless the end is pinned.
+  function layArrowSideOf(rect, ox, oy, pin) {
     var cx = rect.x + rect.w / 2, cy = rect.y + rect.h / 2;
+    if (pin === "r") return { x: rect.x + rect.w, y: cy, side: "r" };
+    if (pin === "l") return { x: rect.x, y: cy, side: "l" };
+    if (pin === "b") return { x: cx, y: rect.y + rect.h, side: "b" };
+    if (pin === "t") return { x: cx, y: rect.y, side: "t" };
     var dx = ox - cx, dy = oy - cy;
     var hx = Math.max(1, rect.w / 2), hy = Math.max(1, rect.h / 2);
     if (Math.abs(dx) / hx >= Math.abs(dy) / hy)
@@ -23149,12 +23196,87 @@
     return { x: Number(it.x) || 0, y: Number(it.y) || 0,
              w: Number(it.w) || 150, h: Number(it.h) || 44 };
   }
+  // Several arrows on one side of a box spread along it, in the order of
+  // where their other ends are, so they never pile onto the side's centre
+  // or cross each other on the way in (a circuit diagram's four inputs).
+  // The side itself is decided from box centres alone, so this never
+  // depends on another arrow's port.
+  function layArrowEndSide(o, key, rect) {
+    var ref = o[key], pin = layArrowPin(ref);
+    if (pin) return { side: pin, along: layArrowOtherAlong(o, key, pin) };
+    var other = layArrowOther(o, key);
+    var s = layArrowSideOf(rect, other.x, other.y, null).side;
+    return { side: s, along: s === "t" || s === "b" ? other.x : other.y };
+  }
+  // The point the OTHER end of an arrow aims from: its box's centre, or
+  // the free end itself.
+  function layArrowOther(o, key) {
+    var okey = key === "from" ? "to" : "from";
+    var r = layArrowAnchorBox(o[okey]);
+    if (r) return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    var x0 = Number(o.x) || 0, y0 = Number(o.y) || 0;
+    return key === "from"
+      ? { x: x0 + (Number(o.bx) || 0), y: y0 + (Number(o.by) || 0) }
+      : { x: x0 + (Number(o.ax) || 0), y: y0 + (Number(o.ay) || 0) };
+  }
+  function layArrowOtherAlong(o, key, side) {
+    var other = layArrowOther(o, key);
+    return side === "t" || side === "b" ? other.x : other.y;
+  }
+  function layArrowPort(item, ref, rect, pt, target) {
+    var items = LAY_ITEM_SCOPE || layItems(), mates = [], i;
+    for (i = 0; i < items.length; i++) {
+      var o = items[i];
+      if (o.kind !== "arrow") continue;
+      var keys = [];
+      if (o.from && o.from.id === ref.id) keys.push("from");
+      if (o.to && o.to.id === ref.id) keys.push("to");
+      for (var k = 0; k < keys.length; k++) {
+        var e = o === item && keys[k] === (ref === item.from ? "from" : "to")
+          ? { side: pt.side, along: pt.side === "t" || pt.side === "b"
+              ? (target.w != null ? target.x + target.w / 2 : target.x)
+              : (target.h != null ? target.y + target.h / 2 : target.y) }
+          : layArrowEndSide(o, keys[k], rect);
+        if (e.side === pt.side)
+          mates.push({ o: o, key: keys[k], along: e.along });
+      }
+    }
+    if (mates.length < 2) return pt;
+    mates.sort(function (p, q) {
+      return p.along - q.along || (p.o.id < q.o.id ? -1 : p.o.id > q.o.id ? 1 : 0);
+    });
+    var idx = -1, mine = ref === item.from ? "from" : "to";
+    for (i = 0; i < mates.length; i++)
+      if (mates[i].o === item && mates[i].key === mine) { idx = i; break; }
+    if (idx < 0) return pt;
+    var horiz = pt.side === "t" || pt.side === "b";
+    var span = horiz ? rect.w : rect.h;
+    var step = Math.min(24, span * 0.7 / (mates.length - 1));
+    var off = (idx - (mates.length - 1) / 2) * step;
+    return horiz ? { x: pt.x + off, y: pt.y, side: pt.side }
+                 : { x: pt.x, y: pt.y + off, side: pt.side };
+  }
   // The polyline between two ends. An attached end must LEAVE its box
   // through the side it sits on, so a horizontal side gets a horizontal
   // first or last segment; a free end takes whatever the other end needs.
   function layArrowPoints(A, B, route) {
     if (route === "straight")
       return [{ x: A.x, y: A.y }, { x: B.x, y: B.y }];
+    // Both ends on the SAME side of their boxes (pinned there by a wizard
+    // for an arrow that closes a loop): out past the outer edge, along,
+    // and back in, so the loop runs around the outside instead of a Z
+    // through the boxes. Orthogonal like every other elbow; no curves.
+    if (A.side && A.side === B.side) {
+      var out = LAY_ARROW_LOOP, lx, ly;
+      if (A.side === "r" || A.side === "l") {
+        lx = A.side === "r" ? Math.max(A.x, B.x) + out : Math.min(A.x, B.x) - out;
+        return [{ x: A.x, y: A.y }, { x: lx, y: A.y }, { x: lx, y: B.y },
+                { x: B.x, y: B.y }];
+      }
+      ly = A.side === "b" ? Math.max(A.y, B.y) + out : Math.min(A.y, B.y) - out;
+      return [{ x: A.x, y: A.y }, { x: A.x, y: ly }, { x: B.x, y: ly },
+              { x: B.x, y: B.y }];
+    }
     var aH = A.side === "l" || A.side === "r";
     var aV = A.side === "t" || A.side === "b";
     var bH = B.side === "l" || B.side === "r";
@@ -23180,17 +23302,24 @@
     var A = { x: x0 + (Number(item.ax) || 0), y: y0 + (Number(item.ay) || 0) };
     var B = { x: x0 + (Number(item.bx) || 0), y: y0 + (Number(item.by) || 0) };
     var ra = layArrowAnchorBox(item.from), rb = layArrowAnchorBox(item.to);
+    var pinA = layArrowPin(item.from), pinB = layArrowPin(item.to);
     if (ra && rb) {
-      A = layArrowSideOf(ra, rb.x + rb.w / 2, rb.y + rb.h / 2);
-      B = layArrowSideOf(rb, ra.x + ra.w / 2, ra.y + ra.h / 2);
-    } else if (ra) A = layArrowSideOf(ra, B.x, B.y);
-    else if (rb) B = layArrowSideOf(rb, A.x, A.y);
+      A = layArrowSideOf(ra, rb.x + rb.w / 2, rb.y + rb.h / 2, pinA);
+      B = layArrowSideOf(rb, ra.x + ra.w / 2, ra.y + ra.h / 2, pinB);
+    } else if (ra) A = layArrowSideOf(ra, B.x, B.y, pinA);
+    else if (rb) B = layArrowSideOf(rb, A.x, A.y, pinB);
+    if (ra) A = layArrowPort(item, item.from, ra, A, rb ? rb : B);
+    if (rb) B = layArrowPort(item, item.to, rb, B, ra ? ra : A);
     // A box that is gone (deleted, or this arrow was pasted into another
     // figure) leaves the end where it last was, as a free end.
     if (!ra && item.from) item.from = null;
     if (!rb && item.to) item.to = null;
     var pts = layArrowPoints(A, B, st.route);
     var pad = layArrowHeadLen(st.width) + st.width + 6;
+    // A label sits beside the line, so the item's box has to reach it.
+    if (st.label)
+      pad = Math.max(pad, LAY_ARROW_LABEL_FS + 10,
+        layArrowLabelW(st.label, LAY_ARROW_LABEL_FS) / 2 + 8);
     var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (var i = 0; i < pts.length; i++) {
       if (pts[i].x < minX) minX = pts[i].x;
@@ -23218,6 +23347,7 @@
     }
     if (clean.length === 1) clean.push({ x: clean[0].x + 0.01, y: clean[0].y });
     var len = layArrowHeadLen(st.width), half = len * 0.42, heads = [];
+    var bars = [];
     function head(tip, prev) {
       var dx = tip.x - prev.x, dy = tip.y - prev.y;
       var L = Math.sqrt(dx * dx + dy * dy) || 1;
@@ -23228,12 +23358,48 @@
                   { x: bx + uy * half, y: by - ux * half }]);
       return { x: bx + ux * 0.5, y: by + uy * 0.5 };
     }
-    if (st.heads === "end" || st.heads === "both")
+    // The inhibition bar: flat across the tip, as wide as a head's base.
+    function bar(tip, prev) {
+      var dx = tip.x - prev.x, dy = tip.y - prev.y;
+      var L = Math.sqrt(dx * dx + dy * dy) || 1;
+      var ux = dx / L, uy = dy / L, bw = Math.max(1.5, st.width * 1.6);
+      bars.push({ x1: tip.x - uy * half, y1: tip.y + ux * half,
+                  x2: tip.x + uy * half, y2: tip.y - ux * half, w: bw });
+      return { x: tip.x - ux * bw / 2, y: tip.y - uy * bw / 2 };
+    }
+    if (st.heads === "inhibit")
+      clean[clean.length - 1] = bar(clean[clean.length - 1],
+                                    clean[clean.length - 2]);
+    else if (st.heads === "end" || st.heads === "both")
       clean[clean.length - 1] = head(clean[clean.length - 1],
                                      clean[clean.length - 2]);
     if (st.heads === "both") clean[0] = head(clean[0], clean[1]);
-    return { line: clean, heads: heads, style: st, ends: ends };
+    // The label rides the longest segment: above a horizontal one, beside
+    // a vertical one on the side away from the ends (a loop's outer run).
+    var label = null;
+    if (st.label) {
+      var bi = 1, best = -1;
+      for (i = 1; i < clean.length; i++) {
+        var sl = Math.abs(clean[i].x - clean[i - 1].x) +
+          Math.abs(clean[i].y - clean[i - 1].y);
+        if (sl > best) { best = sl; bi = i; }
+      }
+      var p1 = clean[bi - 1], p2 = clean[bi], fs = LAY_ARROW_LABEL_FS;
+      var mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
+      if (Math.abs(p2.x - p1.x) >= Math.abs(p2.y - p1.y))
+        label = { x: mx, y: my - st.width / 2 - 4, anchor: "middle",
+                  fs: fs, text: st.label };
+      else {
+        var right = mx > (clean[0].x + clean[clean.length - 1].x) / 2;
+        label = { x: mx + (right ? 1 : -1) * (st.width / 2 + 5),
+                  y: my + fs * 0.35, anchor: right ? "start" : "end",
+                  fs: fs, text: st.label };
+      }
+    }
+    return { line: clean, heads: heads, bars: bars, label: label,
+             style: st, ends: ends };
   }
+  function layArrowDash(st) { return st.width * 4 + " " + st.width * 3; }
   function layNum2(v) { return String(Math.round(v * 100) / 100); }
   function layArrowD(pts, ox, oy) {
     var d = "";
@@ -23279,6 +23445,7 @@
     line.setAttribute("stroke", st.color);
     line.setAttribute("stroke-width", String(st.width));
     line.setAttribute("stroke-linejoin", "round");
+    if (st.dashed) line.setAttribute("stroke-dasharray", layArrowDash(st));
     svg.appendChild(line);
     for (i = 0; i < r.heads.length; i++) {
       var poly = document.createElementNS(ns, "polygon");
@@ -23286,7 +23453,30 @@
       poly.setAttribute("fill", st.color);
       svg.appendChild(poly);
     }
+    for (i = 0; i < r.bars.length; i++)
+      svg.appendChild(layArrowBarNode(document, r.bars[i], 0, 0, st));
+    if (r.label) svg.appendChild(layArrowLabelNode(document, r.label, 0, 0, st));
     return svg;
+  }
+  function layArrowBarNode(doc, b, ox, oy, st) {
+    var ln = doc.createElementNS("http://www.w3.org/2000/svg", "line");
+    ln.setAttribute("x1", layNum2(b.x1 + ox)); ln.setAttribute("y1", layNum2(b.y1 + oy));
+    ln.setAttribute("x2", layNum2(b.x2 + ox)); ln.setAttribute("y2", layNum2(b.y2 + oy));
+    ln.setAttribute("stroke", st.color);
+    ln.setAttribute("stroke-width", String(b.w));
+    ln.setAttribute("stroke-linecap", "butt");
+    return ln;
+  }
+  function layArrowLabelNode(doc, lb, ox, oy, st) {
+    var t = doc.createElementNS("http://www.w3.org/2000/svg", "text");
+    t.setAttribute("x", layNum2(lb.x + ox));
+    t.setAttribute("y", layNum2(lb.y + oy));
+    t.setAttribute("text-anchor", lb.anchor);
+    t.setAttribute("fill", st.color);
+    t.setAttribute("font-size", String(lb.fs));
+    t.setAttribute("font-family", "sans-serif");
+    t.textContent = exportSafeText(lb.text);
+    return t;
   }
   function layBoxLabel(id) {
     var it = layItemById(id);
@@ -23298,10 +23488,12 @@
   function layArrowEndsText(item) {
     var f = item.from ? layBoxLabel(item.from.id) : null;
     var t = item.to ? layBoxLabel(item.to.id) : null;
-    if (f && t) return ' from "' + f + '" to "' + t + '"';
-    if (f) return ' from "' + f + '" to a free end';
-    if (t) return ' from a free end to "' + t + '"';
-    return ", free at both ends";
+    var lb = layArrowStyle(item).label;
+    var tail = lb ? ', labeled "' + lb + '"' : "";
+    if (f && t) return ' from "' + f + '" to "' + t + '"' + tail;
+    if (f) return ' from "' + f + '" to a free end' + tail;
+    if (t) return ' from a free end to "' + t + '"' + tail;
+    return ", free at both ends" + tail;
   }
   function layArrowTip(item) {
     return "Arrow" + layArrowEndsText(item) +
@@ -23370,8 +23562,10 @@
     for (var i = 0; i < ids.length; i++) {
       var it = layItemById(ids[i]);
       if (!it || it.kind !== "arrow") continue;
-      if (it.from) it.from = idMap[it.from.id] ? { id: idMap[it.from.id] } : null;
-      if (it.to) it.to = idMap[it.to.id] ? { id: idMap[it.to.id] } : null;
+      if (it.from) it.from = idMap[it.from.id]
+        ? layArrowRef(idMap[it.from.id], it.from.side) : null;
+      if (it.to) it.to = idMap[it.to.id]
+        ? layArrowRef(idMap[it.to.id], it.to.side) : null;
     }
   }
   function layBoxAt(px, py, except) {
@@ -23511,6 +23705,28 @@
       segs[i].setAttribute("aria-pressed",
         !headsMixed && segs[i].getAttribute("data-larrow-heads") === st.heads
           ? "true" : "false");
+    var dashMixed = !agree(function (t) { return layArrowStyle(t).dashed; });
+    segs = document.querySelectorAll("[data-larrow-dash]");
+    for (i = 0; i < segs.length; i++)
+      segs[i].setAttribute("aria-pressed", !dashMixed &&
+        (segs[i].getAttribute("data-larrow-dash") === "dashed") === st.dashed
+          ? "true" : "false");
+    var labelMixed = !agree(function (t) { return layArrowStyle(t).label; });
+    var lbl = el("ps-larrow-label");
+    if (lbl && document.activeElement !== lbl) {
+      lbl.value = labelMixed ? "" : st.label;
+      lbl.placeholder = labelMixed ? "Mixed" : "None";
+    }
+    // A pinned side applies to ONE attached end of ONE arrow.
+    var sideSels = document.querySelectorAll("select[data-larrow-side]");
+    for (i = 0; i < sideSels.length; i++) {
+      var endKey = sideSels[i].getAttribute("data-larrow-side");
+      var ref = items.length === 1 ? item[endKey] : null;
+      sideSels[i].value = layArrowPin(ref) || "";
+      sideSels[i].disabled = !ref;
+      setTip(sideSels[i], !ref ? (items.length === 1
+        ? "Attach this end to a box first." : "Applies to one arrow at a time.") : "");
+    }
     var widthMixed = !agree(function (t) { return layArrowStyle(t).width; });
     var rg = el("ps-larrow-width"), nm = el("ps-larrow-width-num");
     if (rg && document.activeElement !== rg) rg.value = String(st.width);
@@ -23628,6 +23844,35 @@
       "arrow width", "larrow-width", function (it, v) {
         it.width = layClamp(Math.round(v * 2) / 2, 0.5, 6);
       });
+    var dashes = document.querySelectorAll("[data-larrow-dash]");
+    for (i = 0; i < dashes.length; i++) (function (btn) {
+      btn.addEventListener("click", function () {
+        var v = btn.getAttribute("data-larrow-dash") === "dashed";
+        layPartApply(layArrowTargets(), "arrow line", null,
+          function (it) { it.dashed = v; });
+      });
+    })(dashes[i]);
+    var lblIn = el("ps-larrow-label");
+    if (lblIn) {
+      // Typing is one undo step per burst, like a slider; the box commits
+      // on change so a label is never half-saved.
+      lblIn.addEventListener("input", function () {
+        var v = lblIn.value;
+        layPartApply(layArrowTargets(), "arrow label", "larrow-label",
+          function (it) { it.label = v; }, true);
+      });
+      lblIn.addEventListener("change", function () { persist(); });
+    }
+    var sideSels = document.querySelectorAll("select[data-larrow-side]");
+    for (i = 0; i < sideSels.length; i++) (function (sel) {
+      var endKey = sel.getAttribute("data-larrow-side");
+      sel.addEventListener("change", function () {
+        var v = sel.value;
+        layPartApply(layArrowTargets(), "arrow side", null, function (it) {
+          if (it[endKey]) it[endKey] = layArrowRef(it[endKey].id, v || null);
+        });
+      });
+    })(sideSels[i]);
     var colors = el("ps-larrow-colors");
     var colorNames = { "#22364d": "Ink", "#5f6f80": "Muted", "#94a3b1": "Faint",
       "#417499": "Blue", "#902634": "Red", "#266741": "Green" };
@@ -23661,53 +23906,11 @@
   // arrows between them and the three side labels, with every count left
   // as a field to fill in. Every part is an ordinary item afterward.
   function layBuildPrisma(c) {
-    var n = 0, ids = {};
-    function box(key, x, y, w, h, text, extra) {
-      var it = { id: "i" + (++n), kind: "box", text: text, fontSize: 11,
-                 x: x, y: y, w: w, h: h, fill: "#ffffff", border: "thin",
-                 corner: 2 };
-      if (extra) for (var k in extra) if (extra.hasOwnProperty(k)) it[k] = extra[k];
-      c.items.push(it);
-      ids[key] = it.id;
-      return it;
-    }
-    function arrow(fromKey, toKey) {
-      var it = { id: "i" + (++n), kind: "arrow",
-                 from: { id: ids[fromKey] }, to: { id: ids[toKey] },
-                 route: "elbow", heads: "end", width: 1.25, color: "#22364d",
-                 x: 0, y: 0, ax: 0, ay: 0, bx: 0, by: 0 };
-      c.items.push(it);
-    }
-    var L = 104, R = 464, W = 300, S = 44, SW = 36;
-    var side = { fill: "#dbe7f7", border: "none", bold: true, rotate: -90,
-                 corner: 2 };
-    c.items.push({ id: "i" + (++n), kind: "text",
-                   text: "PRISMA 2020 flow diagram", fontSize: 14,
-                   bold: true, x: 40, y: 22 });
-    box("side1", S, 64, SW, 104, "Identification", side);
-    box("side2", S, 220, SW, 268, "Screening", side);
-    box("side3", S, 560, SW, 76, "Included", side);
-    box("ident", L, 64, W, 76,
-        "Records identified from:\nDatabases (n = )\nRegisters (n = )");
-    // Right-hand boxes are centred on their left partner so the arrow
-    // between them runs straight, as the published diagram draws it.
-    box("removed", R, 50, W, 104,
-        "Records removed before screening:\nDuplicate records removed (n = )\n" +
-        "Records marked as ineligible by automation tools (n = )\n" +
-        "Records removed for other reasons (n = )");
-    box("screened", L, 220, W, 48, "Records screened\n(n = )");
-    box("excluded", R, 220, W, 48, "Records excluded\n(n = )");
-    box("sought", L, 316, W, 48, "Reports sought for retrieval\n(n = )");
-    box("notret", R, 316, W, 48, "Reports not retrieved\n(n = )");
-    box("assessed", L, 412, W, 48, "Reports assessed for eligibility\n(n = )");
-    box("rexcl", R, 398, W, 76,
-        "Reports excluded:\nReason 1 (n = )\nReason 2 (n = )\nReason 3 (n = )");
-    box("included", L, 560, W, 76,
-        "Studies included in review\n(n = )\nReports of included studies\n(n = )");
-    arrow("ident", "removed"); arrow("ident", "screened");
-    arrow("screened", "excluded"); arrow("screened", "sought");
-    arrow("sought", "notret"); arrow("sought", "assessed");
-    arrow("assessed", "rexcl"); arrow("assessed", "included");
+    // The New layout card and the PRISMA wizard draw ONE diagram: the
+    // card is the wizard with every count left blank, placed at the
+    // page margin.
+    var m = c.page.margin;
+    layWizIntoDoc(c, layWizPrisma(layWizDefaults("prisma", true)), m, m);
   }
 
   // ---- Timeline (figure parts, slice two): one line with named ticks at
@@ -23782,6 +23985,46 @@
                      label: bands[k].label, fill: bands[k].fill });
     return g;
   }
+  // Which row each main label takes (0 = beside its tick, 1.. = raised,
+  // in x order, the first clear row), and which sub-labels show: when any
+  // two sub-labels would touch, every k-th shows for the smallest k that
+  // keeps them apart. Measured like the export measures text.
+  function layTimelineFit(g) {
+    var ctx = layTextCtx(), fs = g.st.fs, i, j;
+    function width(s, size) {
+      if (!ctx) return String(s).length * size * 0.55;
+      ctx.font = size + "px sans-serif";
+      return ctx.measureText(String(s)).width;
+    }
+    var order = [];
+    for (i = 0; i < g.ticks.length; i++) order.push(i);
+    order.sort(function (a, b) { return g.ticks[a].x - g.ticks[b].x || a - b; });
+    var row = [], rowRight = [], gap = 6;
+    for (j = 0; j < order.length; j++) {
+      i = order[j];
+      var t = g.ticks[i];
+      if (!t.label) continue;
+      var w = width(t.label, fs), left = t.x - w / 2, r = 0;
+      while (r < 4 && rowRight[r] != null && left < rowRight[r] + gap) r++;
+      if (r === 4) r = 3;
+      row[i] = r;
+      rowRight[r] = Math.max(rowRight[r] == null ? -Infinity : rowRight[r], t.x + w / 2);
+    }
+    var subs = [];
+    for (j = 0; j < order.length; j++)
+      if (g.ticks[order[j]].sub)
+        subs.push({ i: order[j], x: g.ticks[order[j]].x,
+                    w: width(g.ticks[order[j]].sub, Math.max(7, fs - 1)) });
+    var showSub = [], k = 1;
+    for (k = 1; k < subs.length; k++) {
+      var clear = true;
+      for (i = 0; i + k < subs.length && clear; i += k)
+        if (subs[i + k].x - subs[i].x < (subs[i].w + subs[i + k].w) / 2 + gap) clear = false;
+      if (clear) break;
+    }
+    for (i = 0; i < subs.length; i++) showSub[subs[i].i] = i % k === 0;
+    return { row: row, showSub: showSub, rows: rowRight.length };
+  }
   function layTimelineLabelsText(item) {
     var ticks = layTimelineTicks(item), names = [];
     for (var i = 0; i < ticks.length; i++) if (ticks[i].label) names.push(ticks[i].label);
@@ -23846,15 +24089,30 @@
         layNum2(g.x1 - hl + ox) + "," + layNum2(g.lineY - hw + oy) + " " +
         layNum2(g.x1 - hl + ox) + "," + layNum2(g.lineY + hw + oy), fill: st.color })));
     }
+    // Labels that fit (Oct 2026, from the Illustrations timeline): a main
+    // label that would overlap its neighbour climbs to the next row, with
+    // a stem down to its tick; sub-labels that crowd thin to every k-th.
+    var fit = layTimelineFit(g), above = st.labels === "above";
+    var rowStep = Math.round(st.fs * 1.3);
     for (i = 0; i < g.ticks.length; i++) {
       var t = g.ticks[i];
       var half = st.tickLen / 2;
       root.appendChild(mk("line", withInert({ x1: layNum2(t.x + ox), y1: layNum2(g.lineY - half + oy),
         x2: layNum2(t.x + ox), y2: layNum2(g.lineY + half + oy), stroke: st.color,
         "stroke-width": layTickWidth(st, t) })));
-      if (t.label) root.appendChild(txt(t.x, g.labelY, t.label, st.fs, st.color, "400",
-        opts.canvas ? { "data-role": "lay-tick-label", "data-idx": i } : null));
-      if (t.sub) root.appendChild(txt(t.x, g.subY, t.sub, Math.max(7, st.fs - 1),
+      if (t.label) {
+        var row = fit.row[i] || 0;
+        var ly = above ? g.labelY - row * rowStep : g.labelY + row * rowStep;
+        if (row > 0)
+          root.appendChild(mk("line", withInert({ x1: layNum2(t.x + ox),
+            y1: layNum2((above ? g.lineY - half - 1 : g.lineY + half + 1) + oy),
+            x2: layNum2(t.x + ox),
+            y2: layNum2((above ? ly + 3 : ly - st.fs) + oy),
+            stroke: st.color, "stroke-width": 0.75, "stroke-opacity": 0.55 })));
+        root.appendChild(txt(t.x, ly, t.label, st.fs, st.color, "400",
+          opts.canvas ? { "data-role": "lay-tick-label", "data-idx": i } : null));
+      }
+      if (t.sub && fit.showSub[i]) root.appendChild(txt(t.x, g.subY, t.sub, Math.max(7, st.fs - 1),
         "#5f6f80", "400", opts.canvas ? { "data-role": "lay-tick-label", "data-idx": i } : null));
     }
     if (opts.canvas) {
@@ -23874,6 +24132,9 @@
     svg.setAttribute("width", String(w)); svg.setAttribute("height", String(h));
     svg.setAttribute("viewBox", "0 0 " + w + " " + h);
     svg.setAttribute("aria-hidden", "true"); svg.setAttribute("focusable", "false");
+    // A raised label may sit above the item's box; the file draws it
+    // unclipped, so the canvas does too.
+    svg.style.overflow = "visible";
     svg.appendChild(layTimelineDraw(document, item, { canvas: true }));
     return svg;
   }
@@ -24335,6 +24596,1168 @@
       ticks: names.map(function (nm, k) {
         return { pos: k / names.length, label: k === 0 ? "Fixation" : nm, sub: durs[k] };
       }) });
+  }
+
+  // ---- Diagram wizards (Oct 2026, Torry: the good parts of the Pandion
+  // Illustrations app belong in Layouts, without its art library). A
+  // wizard turns a few answers into a whole diagram: a PRISMA or CONSORT
+  // flow from its counts, a signaling pathway from a list of steps, a
+  // graphical abstract from three titles, a diagram from typed
+  // connections, an experimental timeline from its days and events.
+  // Everything a wizard makes is an ordinary item (box, arrow, text,
+  // timeline) in one group, edited afterward with the same tools as
+  // anything else. No new item kinds, no new workspace.
+  //
+  // A builder works on a SHEET: a scratch list of items with ids w1, w2...
+  // at coordinates of its own; layInsertItems gives them real ids and a
+  // place on the page, the New layout cards (layWizIntoDoc) put them into a
+  // fresh document.
+  var LAY_WIZ_FS = 11;
+  // The height a box needs for its text at width w, the export's own
+  // wrapping (wrapCaptionLines, the box padding, the border).
+  function layBoxFitH(text, w, fs, bold, italic, borderW) {
+    var bw = borderW == null ? 1 : borderW;
+    var font = (italic ? "italic " : "") + (bold ? "700" : "400") + " " +
+      fs + "px sans-serif";
+    var lines = wrapCaptionLines(String(text || ""),
+      Math.max(8, w - LAY_BOX_PAD_X * 2 - bw * 2), fs, font);
+    return Math.round(lines.length * fs * LAY_TEXT_LINE +
+      LAY_BOX_PAD_Y * 2 + bw * 2);
+  }
+  function layWizTextW(text, fs, bold) {
+    var ctx = layTextCtx(), lines = String(text || "").split(/\r?\n/), w = 0, i;
+    if (!ctx) {
+      for (i = 0; i < lines.length; i++) w = Math.max(w, lines[i].length * fs * 0.55);
+      return w;
+    }
+    ctx.font = (bold ? "700 " : "400 ") + fs + "px sans-serif";
+    for (i = 0; i < lines.length; i++)
+      w = Math.max(w, ctx.measureText(lines[i]).width);
+    return w;
+  }
+  function layWizSheet() {
+    var sheet = { items: [], n: 0 };
+    sheet.id = function () { return "w" + (++sheet.n); };
+    sheet.box = function (x, y, w, text, o) {
+      o = o || {};
+      var fs = o.fontSize || LAY_WIZ_FS;
+      var border = o.border || "thin";
+      var bw = border === "none" ? 0 : border === "thick" ? 2 : 1;
+      var it = { id: sheet.id(), kind: "box", text: text, fontSize: fs,
+        x: Math.round(x), y: Math.round(y), w: Math.round(w),
+        h: Math.round(o.h != null ? o.h
+          : layBoxFitH(text, w, fs, !!o.bold, !!o.italic, bw)),
+        fill: o.fill || "#ffffff", border: border,
+        corner: o.corner == null ? 4 : o.corner };
+      if (o.bold) it.bold = true;
+      if (o.italic) it.italic = true;
+      if (o.color) it.color = o.color;
+      if (o.borderColor) it.borderColor = o.borderColor;
+      if (o.rotate) it.rotate = o.rotate;
+      sheet.items.push(it);
+      return it;
+    };
+    sheet.arrow = function (a, b, o) {
+      o = o || {};
+      var it = { id: sheet.id(), kind: "arrow",
+        from: layArrowRef(a.id, o.fromSide), to: layArrowRef(b.id, o.toSide),
+        route: o.route || "elbow", heads: o.heads || "end",
+        width: o.width == null ? 1.25 : o.width, color: o.color || "#22364d",
+        x: 0, y: 0, ax: 0, ay: 0, bx: 0, by: 0 };
+      if (o.dashed) it.dashed = true;
+      if (o.label) it.label = o.label;
+      sheet.items.push(it);
+      return it;
+    };
+    // A text item by its top-left, or centred on a point.
+    sheet.text = function (x, y, text, o) {
+      o = o || {};
+      var it = { id: sheet.id(), kind: "text", text: text,
+        fontSize: o.fontSize || 12, bold: !!o.bold, italic: !!o.italic,
+        x: Math.round(x), y: Math.round(y) };
+      if (o.color) it.color = o.color;
+      sheet.items.push(it);
+      return it;
+    };
+    sheet.centered = function (cx, cy, text, o) {
+      o = o || {};
+      var r = layApproxTextRect({ text: text, fontSize: o.fontSize || 12,
+        bold: !!o.bold, italic: !!o.italic });
+      return sheet.text(cx - r.w / 2, cy - r.h / 2, text, o);
+    };
+    return sheet;
+  }
+  // Boxes, arrows and texts measured as the page will measure them.
+  function layWizBounds(items) {
+    return layWithItems(items, function () {
+      var b = null;
+      for (var i = 0; i < items.length; i++) {
+        var r = layItemRect(items[i]);
+        if (!(r.w > 0) || !(r.h > 0)) continue;
+        if (!b) b = { x: r.x, y: r.y, right: r.right, bottom: r.bottom };
+        else {
+          b.x = Math.min(b.x, r.x); b.y = Math.min(b.y, r.y);
+          b.right = Math.max(b.right, r.right);
+          b.bottom = Math.max(b.bottom, r.bottom);
+        }
+      }
+      if (!b) return null;
+      return { x: b.x, y: b.y, w: b.right - b.x, h: b.bottom - b.y };
+    });
+  }
+  // The preview is the export's own drawing of the items, so what the
+  // dialog shows is what the page and the file will show.
+  function layWizPreviewSvg(items) {
+    var ns = "http://www.w3.org/2000/svg", pad = 14;
+    var svg = document.createElementNS(ns, "svg");
+    var b = layWizBounds(items);
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "Preview of the diagram");
+    if (!b) return svg;
+    svg.setAttribute("viewBox", layNum2(b.x - pad) + " " + layNum2(b.y - pad) +
+      " " + layNum2(b.w + pad * 2) + " " + layNum2(b.h + pad * 2));
+    svg.setAttribute("width", "100%");
+    svg.setAttribute("height", String(Math.min(360, Math.round(b.h + pad * 2))));
+    svg.setAttribute("preserveAspectRatio", "xMidYMin meet");
+    layWithItems(items, function () {
+      for (var i = 0; i < items.length; i++) {
+        var it = items[i], node = null;
+        if (it.kind === "box") node = layoutBoxNode(document, it);
+        else if (it.kind === "arrow") node = layoutArrowNode(document, it);
+        else if (it.kind === "text") node = layoutTextNode(document, it);
+        else if (it.kind === "timeline") node = layoutTimelineNode(document, it);
+        if (node) svg.appendChild(node);
+      }
+    });
+    return svg;
+  }
+  // Sheet items into a new document at (x, y), with the document's own
+  // ids (the New layout cards; layPasteClipboard's shape).
+  function layWizIntoDoc(c, items, x, y) {
+    var b = layWizBounds(items) || { x: 0, y: 0 };
+    var idMap = {}, i, n = c.items.length;
+    for (i = 0; i < items.length; i++) {
+      var copy = JSON.parse(JSON.stringify(items[i]));
+      copy.id = "i" + (++n);
+      idMap[items[i].id] = copy.id;
+      copy.x = Math.round((Number(copy.x) || 0) - b.x + x);
+      copy.y = Math.round((Number(copy.y) || 0) - b.y + y);
+      c.items.push(copy);
+    }
+    for (i = 0; i < c.items.length; i++) {
+      var it = c.items[i];
+      if (it.kind !== "arrow") continue;
+      if (it.from && idMap[it.from.id]) it.from = layArrowRef(idMap[it.from.id], it.from.side);
+      if (it.to && idMap[it.to.id]) it.to = layArrowRef(idMap[it.to.id], it.to.side);
+    }
+  }
+  // Sheet items onto the open layout: one undo step, fresh ids, one group,
+  // the first clear spot in reading order (the page grows if it must), and
+  // the new group selected.
+  function layInsertItems(items, what) {
+    if (!isLayoutTab(activeChart()) || !items || !items.length) return [];
+    var p = layPage(), existing = layItems();
+    var b = layWizBounds(items) || { x: 0, y: 0, w: 100, h: 60 };
+    var spot = layPlaceRect(existing, p, Math.round(b.w), Math.round(b.h));
+    var dx = Math.round(spot.x - b.x), dy = Math.round(spot.y - b.y);
+    var grew = spot.needH > p.h;
+    laySnapshot("add " + (what || "diagram"));
+    if (spot.needH > p.h) {
+      p.h = Math.min(LAY_PAGE_MAX, Math.round(spot.needH));
+      p.preset = "custom";
+    }
+    var idMap = {}, made = [], i;
+    var gid = items.length > 1 ? layNewGroupId() : null;
+    var base = Number(layNewItemId().slice(1));
+    for (i = 0; i < items.length; i++) {
+      var copy = JSON.parse(JSON.stringify(items[i]));
+      copy.id = "i" + (base + i);
+      idMap[items[i].id] = copy.id;
+      if (gid) copy.group = gid;
+      copy.x = (Number(copy.x) || 0) + dx;
+      copy.y = (Number(copy.y) || 0) + dy;
+      existing.push(copy);
+      made.push(copy.id);
+    }
+    layArrowsRemap(made, idMap);
+    laySetSelection(made);
+    layClampAllItems();
+    persist();
+    renderLayout();
+    layScrollItemIntoView(made[0]);
+    layFocusViewport();
+    layGrewNote(grew, spot.capped);
+    layAnnounce("Added " + (what || "the diagram") + ": " + made.length +
+      " items in one group. Ungroup them to move the parts separately.");
+    return made;
+  }
+
+  // The diagrams. Every builder takes the wizard's values and returns a
+  // sheet's items; numbers are pixels at page size, type at 11 px.
+  function layWizCount(v) {
+    return v === "" || v == null || (typeof v === "number" && isNaN(v)) ? "" : v;
+  }
+  function layWizNum(v) { return Number(v) || 0; }
+  function layWizLines(text) {
+    var out = [], parts = String(text == null ? "" : text).split(/\r?\n/);
+    for (var i = 0; i < parts.length; i++) {
+      var t = parts[i].replace(/\s+/g, " ").trim();
+      if (t) out.push(t);
+    }
+    return out;
+  }
+  // PRISMA 2020, for a new review of databases and registers (Page et al.,
+  // 2021): the header, five rows of boxes, the arrows between them and the
+  // three stage bars. Counts the user leaves blank stay "(n = )" to fill in
+  // on the figure; records screened, reports sought and reports assessed
+  // are worked out from the others when those are given.
+  function layWizPrisma(v) {
+    var s = layWizSheet();
+    var c = layWizCount, n = layWizNum;
+    var given = c(v.databases) !== "" || c(v.registers) !== "";
+    var F = c(v.screened) !== "" ? v.screened : given
+      ? n(v.databases) + n(v.registers) - n(v.duplicates) - n(v.automation) -
+        n(v.removedOther) : "";
+    var H = c(v.sought) !== "" ? v.sought : F !== "" ? F - n(v.excluded) : "";
+    var J = c(v.assessed) !== "" ? v.assessed : H !== "" ? H - n(v.notRetrieved) : "";
+    var reasons = layWizLines(v.reasons);
+    var SW = 36, L = SW + 24, W = 300, R = L + W + 60, GAP = 28;
+    var header = s.box(L, 0, R + W - L,
+      "Identification of studies via databases and registers",
+      { fill: "#fdf6e3", bold: true, fontSize: 12, corner: 2 });
+    var rows = [
+      ["Records identified from:\nDatabases (n = " + c(v.databases) + ")\n" +
+       "Registers (n = " + c(v.registers) + ")",
+       "Records removed before screening:\nDuplicate records removed (n = " +
+       c(v.duplicates) + ")\nRecords marked as ineligible by automation tools (n = " +
+       c(v.automation) + ")\nRecords removed for other reasons (n = " +
+       c(v.removedOther) + ")"],
+      ["Records screened\n(n = " + F + ")",
+       "Records excluded\n(n = " + c(v.excluded) + ")"],
+      ["Reports sought for retrieval\n(n = " + H + ")",
+       "Reports not retrieved\n(n = " + c(v.notRetrieved) + ")"],
+      ["Reports assessed for eligibility\n(n = " + J + ")",
+       "Reports excluded:\n" + (reasons.length ? reasons.join("\n")
+         : "Reason 1 (n = )\nReason 2 (n = )")],
+      ["Studies included in review\n(n = " + c(v.studies) + ")\n" +
+       "Reports of included studies\n(n = " + c(v.reports) + ")", null]
+    ];
+    var y = header.h + GAP, lefts = [], tops = [], i;
+    for (i = 0; i < rows.length; i++) {
+      var a = s.box(L, y, W, rows[i][0], { corner: 2 });
+      var b = rows[i][1] ? s.box(R, y, W, rows[i][1], { corner: 2 }) : null;
+      var rowH = Math.max(a.h, b ? b.h : 0);
+      if (b) { a.h = rowH; b.h = rowH; s.arrow(a, b, { route: "straight" }); }
+      lefts.push(a);
+      tops.push([y, rowH]);
+      y += rowH + GAP;
+    }
+    for (i = 1; i < lefts.length; i++)
+      s.arrow(lefts[i - 1], lefts[i], { route: "straight" });
+    // Stage bars beside the rows each stage covers, behind everything.
+    function bar(text, i0, i1) {
+      var top = tops[i0][0], bottom = tops[i1][0] + tops[i1][1];
+      return { id: s.id(), kind: "box", text: text, fontSize: LAY_WIZ_FS,
+        x: 0, y: top, w: SW, h: bottom - top, fill: "#dbe7f7",
+        border: "none", bold: true, rotate: -90, corner: 2 };
+    }
+    s.items.unshift(bar("Identification", 0, 0), bar("Screening", 1, 3),
+                    bar("Included", 4, 4));
+    return s.items;
+  }
+  // CONSORT 2010: enrollment, allocation to two arms, follow-up, analysis.
+  function layWizConsort(v) {
+    var s = layWizSheet(), c = layWizCount;
+    var W = 660, CW = 250, armW = 300;
+    var cx = Math.round((W - CW) / 2 - 68);
+    var assessed = s.box(cx, 0, CW, "Assessed for eligibility (n = " +
+      c(v.assessed) + ")");
+    var exX = cx + CW + 40;
+    var excluded = s.box(exX, 34, W - exX,
+      "Excluded (n = " + c(v.excluded) + ")\n" +
+      "\u2022 Not meeting inclusion criteria (n = " + c(v.notEligible) + ")\n" +
+      "\u2022 Declined to participate (n = " + c(v.declined) + ")\n" +
+      "\u2022 Other reasons (n = " + c(v.otherReasons) + ")");
+    var randomized = s.box(cx, excluded.y + excluded.h + 26, CW,
+      "Randomized (n = " + c(v.randomized) + ")", { bold: true });
+    s.arrow(assessed, randomized, { route: "straight" });
+    s.arrow(assessed, excluded, { route: "elbow" });
+    function banner(text, y) {
+      return s.box(W / 2 - 85, y, 170, text,
+        { fill: "#dbe7f7", border: "none", bold: true, corner: 8, h: 26 });
+    }
+    var arms = [[0, v.armA || "Intervention", "A"],
+                [W - armW, v.armB || "Control", "B"]];
+    var y = randomized.y + randomized.h + 23, i;
+    var allocation = banner("Allocation", y);
+    y += allocation.h + 19;
+    var cols = [];
+    for (i = 0; i < arms.length; i++) {
+      var k = arms[i][2];
+      cols.push({ x: arms[i][0], k: k, alloc: s.box(arms[i][0], y, armW,
+        "Allocated to " + String(arms[i][1]).toLowerCase() + " (n = " +
+        c(v["allocated" + k]) + ")\n\u2022 Received allocated intervention (n = " +
+        c(v["received" + k]) + ")\n\u2022 Did not receive allocated intervention " +
+        "(give reasons) (n = " + c(v["notReceived" + k]) + ")") });
+    }
+    function level(key) {
+      var h = 0;
+      for (var j = 0; j < cols.length; j++) h = Math.max(h, cols[j][key].h);
+      for (j = 0; j < cols.length; j++) cols[j][key].h = h;
+      return h;
+    }
+    y += level("alloc") + 23;
+    var followup = banner("Follow-up", y);
+    y += followup.h + 19;
+    for (i = 0; i < cols.length; i++)
+      cols[i].lost = s.box(cols[i].x, y, armW,
+        "Lost to follow-up (give reasons) (n = " + c(v["lost" + cols[i].k]) +
+        ")\nDiscontinued intervention (give reasons) (n = " +
+        c(v["discontinued" + cols[i].k]) + ")");
+    y += level("lost") + 23;
+    var analysis = banner("Analysis", y);
+    y += analysis.h + 19;
+    for (i = 0; i < cols.length; i++)
+      cols[i].analysed = s.box(cols[i].x, y, armW,
+        "Analysed (n = " + c(v["analysed" + cols[i].k]) +
+        ")\n\u2022 Excluded from analysis (give reasons) (n = " +
+        c(v["excludedAnalysis" + cols[i].k]) + ")");
+    level("analysed");
+    for (i = 0; i < cols.length; i++) {
+      s.arrow(randomized, cols[i].alloc, { route: "elbow" });
+      s.arrow(cols[i].alloc, cols[i].lost, { route: "straight" });
+      s.arrow(cols[i].lost, cols[i].analysed, { route: "straight" });
+    }
+    // The banners sit over the lines that pass behind them; the stage bar
+    // sits behind everything.
+    s.items.push(s.items.splice(s.items.indexOf(allocation), 1)[0]);
+    s.items.push(s.items.splice(s.items.indexOf(followup), 1)[0]);
+    s.items.push(s.items.splice(s.items.indexOf(analysis), 1)[0]);
+    s.items.unshift({ id: s.id(), kind: "box", text: "Enrollment",
+      fontSize: LAY_WIZ_FS, x: -46, y: 0, w: 36,
+      h: randomized.y + randomized.h, fill: "#dbe7f7", border: "none",
+      bold: true, rotate: -90, corner: 2 });
+    return s.items;
+  }
+  // A signaling pathway: steps top to bottom, an inhibition where a step
+  // starts with -| or the inhibition sign, and a nucleus around the last.
+  function layWizPathway(v) {
+    var s = layWizSheet();
+    var steps = layWizLines(v.steps);
+    var W = 454, BW = 150, BH = 36, GAP = 34, i;
+    var blocks = [];
+    for (i = 0; i < steps.length; i++) {
+      var inhibit = /^(-\||\u22a3)/.test(steps[i]);
+      var text = steps[i].replace(/^(-\||\u22a3)\s*/, "");
+      var fill = i === 0 ? "#fdf6e3"
+        : i === steps.length - 1 && v.nucleus ? "#e9f4df" : "#eef4fc";
+      blocks.push({ inhibit: inhibit, b: s.box((W - BW) / 2, i * (BH + GAP),
+        BW, text, { h: BH, corner: BH / 2, fill: fill, borderColor: "#375ca0",
+                    bold: i === 0 }) });
+    }
+    if (v.nucleus && blocks.length) {
+      var last = blocks[blocks.length - 1].b;
+      var nucleus = { id: s.id(), kind: "box", text: "", fontSize: LAY_WIZ_FS,
+        x: last.x - 38, y: last.y - 19, w: last.w + 76, h: last.h + 49,
+        fill: "#f4f7fb", border: "thin", borderColor: "#9fb0c3", corner: 24 };
+      s.items.unshift(nucleus);
+      s.centered(nucleus.x + nucleus.w / 2, nucleus.y + nucleus.h - 14,
+        "Nucleus", { italic: true, fontSize: 10, color: "#5f6f80" });
+    }
+    for (i = 1; i < blocks.length; i++)
+      s.arrow(blocks[i - 1].b, blocks[i].b, { route: "straight",
+        heads: blocks[i].inhibit ? "inhibit" : "end",
+        color: blocks[i].inhibit ? "#902634" : "#22364d" });
+    return s.items;
+  }
+  // Three steps left to right across the page, with bold arrows: the shape
+  // of most graphical abstracts. The panels are boxes to drop pictures on.
+  function layWizAbstract(v) {
+    var s = layWizSheet(), p = layPage();
+    var inner = Math.max(300, (Number(p.w) || 1008) - (Number(p.margin) || 0) * 2);
+    var gap = 45, pw = Math.floor((inner - gap * 2) / 3);
+    var ph = Math.max(80, Math.min((Number(p.h) || 672) -
+      (Number(p.margin) || 0) * 2 - 60, Math.round(pw * 1.05)));
+    var title = String(v.title || "").trim(), top = title ? 44 : 0;
+    if (title) s.centered(inner / 2, 12, title, { bold: true, fontSize: 20 });
+    var titles = [v.one, v.two, v.three], blocks = [], i;
+    for (i = 0; i < 3; i++) {
+      var b = s.box(i * (pw + gap), top, pw, "", { h: ph, fill: "#f4f7fb",
+        borderColor: "#c9d4e0", corner: 9 });
+      s.box(b.x + 8, b.y + 8, pw - 16, String(titles[i] || "").trim(),
+        { fill: "none", border: "none", bold: true, fontSize: 14,
+          color: "#22364d" });
+      blocks.push(b);
+    }
+    for (i = 1; i < blocks.length; i++)
+      s.arrow(blocks[i - 1], blocks[i], { route: "straight", width: 4,
+        color: "#e3a12e" });
+    return s.items;
+  }
+
+  // A diagram from text: one connection per line, written the way people
+  // jot them down, laid out in layers so arrows run one way and cross as
+  // little as they can. An arrow that closes a loop runs around the
+  // outside (both ends pinned to the same side, the elbow's loop route).
+  //   A -> B          an arrow (also -->, the arrow sign)
+  //   A -| B          inhibits (also --|, the inhibition sign)
+  //   A -- B          a plain line;  A <-> B  both ways
+  //   A ..> B         dashed (also ..| and ..)
+  //   A -> B -> C     a chain;  A -> B: label  labels the last arrow
+  //   A               a node with no connections yet
+  // Lines starting with # or // are notes and are skipped. The bare links
+  // (.. -- and the dash) need a space on each side, so a name with an
+  // ellipsis, a range or a dash ("pH 7.4..7.6") stays whole.
+  var LAY_DIAG_LINKS = [
+    ["<->", { heads: "both" }],
+    ["..>", { heads: "end", dashed: true }],
+    ["..|", { heads: "inhibit", dashed: true }],
+    ["-->", { heads: "end" }],
+    ["--|", { heads: "inhibit" }],
+    ["->", { heads: "end" }],
+    ["\u2192", { heads: "end" }],
+    ["-|", { heads: "inhibit" }],
+    ["\u22a3", { heads: "inhibit" }],
+    ["..", { heads: "none", dashed: true }],
+    ["--", { heads: "none" }],
+    ["\u2014", { heads: "none" }]
+  ];
+  var LAY_DIAG_BARE = { "..": 1, "--": 1, "\u2014": 1 };
+  // [name, link, name, link, name ...] for one line.
+  function layDiagSplit(line) {
+    var parts = [], buf = "", i = 0;
+    while (i < line.length) {
+      var hit = null;
+      for (var t = 0; t < LAY_DIAG_LINKS.length; t++) {
+        var tok = LAY_DIAG_LINKS[t][0];
+        if (line.substr(i, tok.length) !== tok) continue;
+        if (LAY_DIAG_BARE[tok]) {
+          var pre = i > 0 ? line.charAt(i - 1) : "";
+          var post = line.charAt(i + tok.length);
+          if (!/\s/.test(pre) || !/\s/.test(post)) continue;
+        }
+        hit = tok;
+        break;
+      }
+      if (hit) { parts.push(buf); parts.push(hit); buf = ""; i += hit.length; }
+      else { buf += line.charAt(i); i++; }
+    }
+    parts.push(buf);
+    return parts;
+  }
+  function layDiagLink(tok) {
+    for (var t = 0; t < LAY_DIAG_LINKS.length; t++)
+      if (LAY_DIAG_LINKS[t][0] === tok) return LAY_DIAG_LINKS[t][1];
+    return { heads: "end" };
+  }
+  function layDiagParse(text) {
+    var nodes = [], byName = {}, edges = [];
+    function node(name) {
+      if (!byName.hasOwnProperty(name)) {
+        byName[name] = { name: name };
+        nodes.push(byName[name]);
+      }
+      return byName[name];
+    }
+    var raw = String(text == null ? "" : text).split(/\r?\n/), i, j;
+    for (i = 0; i < raw.length; i++) {
+      var line = raw[i].trim();
+      if (!line || line.charAt(0) === "#" || line.indexOf("//") === 0) continue;
+      var parts = layDiagSplit(line), label = "";
+      if (parts.length > 1) {
+        var last = parts.length - 1, colon = parts[last].indexOf(":");
+        if (colon >= 0) {
+          label = parts[last].slice(colon + 1).trim();
+          parts[last] = parts[last].slice(0, colon);
+        }
+      }
+      var here = [];
+      for (j = 0; j < parts.length; j += 2) {
+        var name = parts[j].replace(/\s+/g, " ").trim();
+        here.push(name ? node(name) : null);
+      }
+      for (j = 1; j < here.length; j++) {
+        var a = here[j - 1], b = here[j];
+        if (!a || !b || a === b) continue;
+        var style = layDiagLink(parts[j * 2 - 1]);
+        var txt = j === here.length - 1 ? label : "", dup = false;
+        for (var e = 0; e < edges.length; e++)
+          if (edges[e].from === a && edges[e].to === b &&
+              edges[e].heads === style.heads && edges[e].label === txt) dup = true;
+        if (!dup) edges.push({ from: a, to: b, heads: style.heads,
+          dashed: !!style.dashed, label: txt });
+      }
+    }
+    return { nodes: nodes, edges: edges };
+  }
+  // Layers by the longest path in (loops broken where a walk in written
+  // order closes them), nodes ordered by their neighbors' places, then
+  // placed near their neighbors without overlapping. Geometry comes in
+  // through callbacks: crossOf/mainOf give a node's size across and along
+  // the flow, laneOf the lane a long arrow keeps open through a layer.
+  function layDiagLayout(nodes, edges, o) {
+    var i, j, l, e, n;
+    for (i = 0; i < nodes.length; i++) {
+      nodes[i].out = []; nodes[i].before = []; nodes[i].after = [];
+      nodes[i].up = []; nodes[i].down = []; nodes[i].dummy = false;
+    }
+    for (i = 0; i < edges.length; i++) { edges[i].back = false; edges[i].from.out.push(edges[i]); }
+    var state = {};
+    function key(x) { return x.name; }
+    function visit(x) {
+      state[key(x)] = 1;
+      for (var k = 0; k < x.out.length; k++) {
+        var ed = x.out[k];
+        if (state[key(ed.to)] === 1) ed.back = true;
+        else if (!state.hasOwnProperty(key(ed.to))) visit(ed.to);
+      }
+      state[key(x)] = 2;
+    }
+    for (i = 0; i < nodes.length; i++) if (!state.hasOwnProperty(key(nodes[i]))) visit(nodes[i]);
+    for (i = 0; i < edges.length; i++) {
+      e = edges[i];
+      var a = e.back ? e.to : e.from, b = e.back ? e.from : e.to;
+      b.before.push(a); a.after.push(b);
+    }
+    function depth(x) {
+      if (x.layer == null) {
+        var d = 0;
+        for (var k = 0; k < x.before.length; k++) d = Math.max(d, depth(x.before[k]) + 1);
+        x.layer = d;
+      }
+      return x.layer;
+    }
+    for (i = 0; i < nodes.length; i++) nodes[i].layer = null;
+    for (i = 0; i < nodes.length; i++) depth(nodes[i]);
+    // A node nothing leads to sits just above the first thing it leads to.
+    for (i = 0; i < nodes.length; i++) {
+      n = nodes[i];
+      if (n.before.length || !n.after.length) continue;
+      var first = Infinity;
+      for (j = 0; j < n.after.length; j++) first = Math.min(first, n.after[j].layer);
+      n.layer = Math.max(0, first - 1);
+    }
+    var layers = [];
+    for (i = 0; i < nodes.length; i++) {
+      while (layers.length <= nodes[i].layer) layers.push([]);
+      layers[nodes[i].layer].push(nodes[i]);
+    }
+    // Long arrows pass through stand-ins in the layers between, which keep
+    // a lane open and pull their ends into line.
+    function link(p, q) { p.down.push(q); q.up.push(p); }
+    for (i = 0; i < edges.length; i++) {
+      e = edges[i];
+      if (e.back) continue;
+      var prev = e.from, l0 = e.from.layer, l1 = e.to.layer;
+      for (l = l0 + 1; l < l1; l++) {
+        var d = { dummy: true, from: e.from, to: e.to, t: (l - l0) / (l1 - l0),
+                  lane: o.laneOf(e), layer: l, up: [], down: [] };
+        layers[l].push(d);
+        link(prev, d);
+        prev = d;
+      }
+      link(prev, e.to);
+    }
+    function reindex(L) { for (var k = 0; k < L.length; k++) L[k].pos = k; }
+    for (l = 0; l < layers.length; l++) reindex(layers[l]);
+    function center(x, by) {
+      var list = x[by];
+      if (!list.length) return x.pos;
+      var sum = 0;
+      for (var k = 0; k < list.length; k++) sum += list[k].pos;
+      return sum / list.length;
+    }
+    for (var pass = 0; pass < 8; pass++) {
+      var by = pass % 2 ? "down" : "up";
+      for (var li = 0; li < layers.length; li++) {
+        l = pass % 2 ? layers.length - 1 - li : li;
+        var sc = {};
+        for (j = 0; j < layers[l].length; j++) sc[j] = center(layers[l][j], by);
+        (function (L, scores) {
+          var keyed = [];
+          for (var k = 0; k < L.length; k++) keyed.push({ n: L[k], s: scores[k], k: k });
+          keyed.sort(function (p, q) { return p.s - q.s || p.k - q.k; });
+          for (k = 0; k < keyed.length; k++) L[k] = keyed[k].n;
+        })(layers[l], sc);
+        reindex(layers[l]);
+      }
+    }
+    function size(x) { return x.dummy ? x.lane : o.crossOf(x); }
+    function space(p, q) {
+      return p.dummy && q.dummy ? 6 : p.dummy || q.dummy ? o.gap * 0.6 : o.gap;
+    }
+    for (l = 0; l < layers.length; l++) {
+      var L = layers[l], xs = [];
+      for (j = 0; j < L.length; j++)
+        xs.push(j ? xs[j - 1] + (size(L[j - 1]) + size(L[j])) / 2 + space(L[j - 1], L[j]) : 0);
+      var mid = L.length ? (xs[0] + xs[xs.length - 1]) / 2 : 0;
+      for (j = 0; j < L.length; j++) L[j].at = xs[j] - mid;
+    }
+    for (pass = 0; pass < 12; pass++) {
+      for (li = 0; li < layers.length; li++) {
+        L = layers[pass % 2 ? layers.length - 1 - li : li];
+        if (!L.length) continue;
+        var want = [];
+        for (j = 0; j < L.length; j++) {
+          n = L[j];
+          if (n.dummy) want.push(n.from.at + (n.to.at - n.from.at) * n.t);
+          else {
+            var list = n.up.concat(n.down), sum = 0;
+            for (var k = 0; k < list.length; k++) sum += list[k].at;
+            want.push(list.length ? sum / list.length : n.at);
+          }
+        }
+        xs = want.slice();
+        for (j = 1; j < L.length; j++)
+          xs[j] = Math.max(xs[j], xs[j - 1] + (size(L[j - 1]) + size(L[j])) / 2 +
+            space(L[j - 1], L[j]));
+        var shift = 0;
+        for (j = 0; j < L.length; j++) shift += want[j] - xs[j];
+        shift /= L.length;
+        for (j = 0; j < L.length; j++) L[j].at = xs[j] + shift;
+      }
+    }
+    var m = 0;
+    for (l = 0; l < layers.length; l++) {
+      var thick = 0;
+      for (j = 0; j < layers[l].length; j++)
+        if (!layers[l][j].dummy) thick = Math.max(thick, o.mainOf(layers[l][j]));
+      for (j = 0; j < layers[l].length; j++) layers[l][j].main = m + thick / 2;
+      m += thick + o.layerGap;
+    }
+    return layers;
+  }
+  var LAY_DIAG_ROW_FILLS = ["#fdf6e3", "#eef4fc", "#e9f4df", "#fdf0f0",
+                            "#f4f7fb", "#dbe7f7"];
+  function layWizDiagram(v) {
+    var s = layWizSheet(), g = layDiagParse(v.text);
+    var nodes = g.nodes, edges = g.edges, i;
+    if (!nodes.length) return [];
+    var across = v.direction !== "right", fs = LAY_WIZ_FS;
+    var oneLine = Math.round(fs * LAY_TEXT_LINE + LAY_BOX_PAD_Y * 2 + 2);
+    for (i = 0; i < nodes.length; i++) {
+      var n = nodes[i], tw = layWizTextW(n.name, fs);
+      if (v.shape === "circle") n.w = n.h = Math.max(44, Math.round(tw + 20));
+      else {
+        n.w = Math.max(60, Math.round(tw + 24));
+        n.h = Math.max(oneLine + 4, layBoxFitH(n.name, n.w, fs));
+      }
+    }
+    var widest = 0, labelled = false;
+    for (i = 0; i < edges.length; i++) if (edges[i].label) {
+      labelled = true;
+      widest = Math.max(widest, layArrowLabelW(edges[i].label, LAY_ARROW_LABEL_FS));
+    }
+    var layers = layDiagLayout(nodes, edges, {
+      gap: across ? 28 : 20,
+      layerGap: across ? (labelled ? 52 : 40) : Math.max(56, widest + 30),
+      crossOf: function (n) { return across ? n.w : n.h; },
+      mainOf: function (n) { return across ? n.h : n.w; },
+      laneOf: function (e) {
+        return e.label ? 2 * ((across ? layArrowLabelW(e.label, LAY_ARROW_LABEL_FS)
+          : LAY_ARROW_LABEL_FS * 1.2) + 6) : 8;
+      }
+    });
+    var fills = { soft: ["#eef4fc", "#375ca0"], white: ["#ffffff", "#22364d"] };
+    var lo = Infinity, hi = -Infinity;
+    for (i = 0; i < nodes.length; i++) {
+      n = nodes[i];
+      lo = Math.min(lo, n.at); hi = Math.max(hi, n.at);
+      var cx = across ? n.at : n.main, cy = across ? n.main : n.at;
+      var pair = v.fill === "rows"
+        ? [LAY_DIAG_ROW_FILLS[n.layer % LAY_DIAG_ROW_FILLS.length], "#22364d"]
+        : fills[v.fill] || fills.soft;
+      n.item = s.box(cx - n.w / 2, cy - n.h / 2, n.w, n.name,
+        { h: n.h, fill: pair[0], borderColor: pair[1],
+          corner: v.shape === "pill" || v.shape === "circle" ? Math.round(n.h / 2) : 6 });
+    }
+    var middle = (lo + hi) / 2;
+    for (i = 0; i < edges.length; i++) {
+      var e = edges[i];
+      var o = { route: "straight", heads: e.heads, dashed: e.dashed, label: e.label,
+                color: e.heads === "inhibit" && v.inhibitRed ? "#902634" : "#22364d" };
+      if (e.back) {
+        // Around the outside, on the side the two nodes lean toward.
+        var outside = (e.from.at + e.to.at) / 2 >= middle;
+        var side = across ? (outside ? "r" : "l") : (outside ? "b" : "t");
+        o.route = "elbow"; o.fromSide = side; o.toSide = side;
+      }
+      s.arrow(e.from.item, e.to.item, o);
+    }
+    return s.items;
+  }
+
+  // An experimental timeline from its days, phases and events: the axis's
+  // numbers become the ticks' sub-labels (the unit on every one where they
+  // fit, once where they crowd, every second or fifth step after that),
+  // an event names its tick (a run of times marks each and names the
+  // middle one), a phase is a band between two ticks. Labels and
+  // positions, as every timeline here: nothing is computed from them later.
+  var LAY_TL_PRESETS = [
+    { id: "pharmacology", title: "Behavioral pharmacology",
+      axis: { start: 0, end: 22, step: 2, unit: "Day", format: "prefix" },
+      phases: "Habituation | 0-3\nBaseline | 3-5\nDrug treatment | 5-19\nTesting | 19-22",
+      events: "Daily injections | 5-18\nOpen field | 19\nElevated plus maze | 20\nTissue | 22" },
+    { id: "viral", title: "Viral surgery and imaging",
+      axis: { start: 0, end: 8, step: 1, unit: "Week", format: "prefix" },
+      phases: "Expression | 0-4\nImaging | 4-7.5",
+      events: "AAV injection | 0\nWindow implant | 2\nImaging | 4-7\nPerfusion | 8" },
+    { id: "fear", title: "Fear conditioning",
+      axis: { start: 1, end: 6, step: 1, unit: "Day", format: "prefix" },
+      phases: "Conditioning | 0.6-1.4\nContext test | 1.6-2.4\nExtinction | 2.6-5.4\nRecall | 5.6-6.4",
+      events: "Tone + shock | 1\nContext | 2\nTone alone | 3-5\nTone | 6" },
+    { id: "self-admin", title: "Drug self-administration",
+      axis: { start: 0, end: 30, step: 5, unit: "Day", format: "prefix" },
+      phases: "Recovery | 0-7\nAcquisition (FR1) | 7-17\nExtinction | 17-27\nReinstatement | 27-30",
+      events: "Catheter surgery | 0\nDaily sessions | 7-27\nCue / drug prime | 28" },
+    { id: "clinical", title: "Clinical study",
+      axis: { start: -2, end: 24, step: 2, unit: "Week", format: "prefix" },
+      phases: "Screening | -2-0\nTreatment | 0-12\nFollow-up | 12-24",
+      events: "Randomization | 0\nAssessments | 0, 4, 8, 12\nFollow-up visit | 24" },
+    { id: "blank", title: "Blank axis",
+      axis: { start: 0, end: 10, step: 1, unit: "Day", format: "prefix" },
+      phases: "", events: "" }
+  ];
+  function layTlPreset(id) {
+    for (var i = 0; i < LAY_TL_PRESETS.length; i++)
+      if (LAY_TL_PRESETS[i].id === id) return LAY_TL_PRESETS[i];
+    return LAY_TL_PRESETS[0];
+  }
+  function layTlApplyPreset(values, id) {
+    var p = layTlPreset(id);
+    values.preset = p.id;
+    values.start = p.axis.start; values.end = p.axis.end; values.step = p.axis.step;
+    values.unit = p.axis.unit; values.format = p.axis.format;
+    values.phases = p.phases; values.events = p.events;
+  }
+  // "7", "1-5", "1, 8, 15", "0-28/7", "1-3, 7": every time an event happens.
+  function layTlParseTimes(text) {
+    var out = [], seen = {};
+    var parts = String(text == null ? "" : text).split(/[,;]+/);
+    function add(t) {
+      t = Math.round(t * 1e6) / 1e6;
+      if (!seen.hasOwnProperty(String(t))) { seen[String(t)] = 1; out.push(t); }
+    }
+    for (var i = 0; i < parts.length; i++) {
+      var m = parts[i].trim().match(
+        /^(-?\d+(?:\.\d+)?)(?:\s*(?:-|\u2013|to)\s*(-?\d+(?:\.\d+)?)(?:\s*\/\s*(\d+(?:\.\d+)?))?)?$/);
+      if (!m) continue;
+      var a = Number(m[1]);
+      if (m[2] === undefined) { add(a); continue; }
+      var b = Number(m[2]), step = Number(m[3] == null ? 1 : m[3]) || 1;
+      for (var t = Math.min(a, b); t <= Math.max(a, b) + 1e-9 && out.length < 1000; t += step) add(t);
+    }
+    out.sort(function (x, y) { return x - y; });
+    return out;
+  }
+  // "Name | 5-18" lines (a colon serves when there is no bar).
+  function layTlPairs(text) {
+    var out = [], lines = layWizLines(text);
+    for (var i = 0; i < lines.length; i++) {
+      var at = lines[i].indexOf("|");
+      if (at < 0) at = lines[i].lastIndexOf(":");
+      if (at < 0) continue;
+      var name = lines[i].slice(0, at).trim(), spec = lines[i].slice(at + 1).trim();
+      if (name && spec) out.push({ name: name, spec: spec });
+    }
+    return out;
+  }
+  function layWizTimeline(v) {
+    var s = layWizSheet(), p = layPage();
+    var start = Number(v.start), end = Number(v.end), step = Number(v.step);
+    if (!isFinite(start) || !isFinite(end) || !(end > start)) throw new Error("range");
+    if (!(step > 0)) step = (end - start) / 10;
+    var fs = LAY_WIZ_FS, pad = 14;
+    var W = Math.max(240, Math.min(700, (Number(p.w) || 1008) - (Number(p.margin) || 0) * 2));
+    var x0 = pad, x1 = W - pad, span = end - start, i, j;
+    function xOf(t) { return x0 + (t - start) / span * (x1 - x0); }
+    function r6(t) { return Math.round(t * 1e6) / 1e6; }
+    var ticks = [], n = 0;
+    for (var t = Math.ceil(start / step - 1e-9) * step; t <= end + 1e-9 && n < 400; t += step, n++)
+      ticks.push({ t: r6(t), label: "", sub: "", axis: true });
+    // The axis numbers, as they fit side by side at this width.
+    if (v.format !== "none" && ticks.length) {
+      var unit = v.format !== "number" && v.unit ? String(v.unit).trim() + " " : "";
+      var subFs = Math.max(7, fs - 1), gap = 6;
+      function number(t) { return String(Math.round(t * 1000) / 1000); }
+      function attempt(show, once) {
+        var first = true, out = [];
+        for (var k = 0; k < ticks.length; k++) {
+          if (!show(ticks[k], k)) { out.push(""); continue; }
+          out.push((once && !first ? "" : unit) + number(ticks[k].t));
+          first = false;
+        }
+        return out;
+      }
+      function clear(labels) {
+        var edge = -Infinity;
+        for (var k = 0; k < labels.length; k++) {
+          if (!labels[k]) continue;
+          var half = layWizTextW(labels[k], subFs) / 2;
+          if (xOf(ticks[k].t) - half < edge + gap) return false;
+          edge = xOf(ticks[k].t) + half;
+        }
+        return true;
+      }
+      function every() { return true; }
+      var tries = [attempt(every, false)];
+      if (unit) tries.push(attempt(every, true));
+      var mults = [2, 5, 10, 20, 50, 100, 200, 500];
+      for (i = 0; i < mults.length; i++) (function (m) {
+        var on = function (tk) {
+          return Math.abs(tk.t / (step * m) - Math.round(tk.t / (step * m))) < 1e-6;
+        };
+        var any = false;
+        for (var k = 0; k < ticks.length; k++) if (on(ticks[k])) any = true;
+        tries.push(attempt(any ? on : function (tk, k) { return k % m === 0; }, true));
+      })(mults[i]);
+      var picked = tries[tries.length - 1];
+      for (i = 0; i < tries.length; i++) if (clear(tries[i])) { picked = tries[i]; break; }
+      for (i = 0; i < ticks.length; i++) ticks[i].sub = picked[i];
+    }
+    function tickAt(time, make) {
+      for (var k = 0; k < ticks.length; k++)
+        if (Math.abs(ticks[k].t - time) < 1e-6) return ticks[k];
+      if (!make) return null;
+      var tk = { t: r6(time), label: "", sub: "", axis: false };
+      ticks.push(tk);
+      return tk;
+    }
+    var events = layTlPairs(v.events);
+    for (i = 0; i < events.length; i++) {
+      var times = layTlParseTimes(events[i].spec), inside = [];
+      for (j = 0; j < times.length; j++)
+        if (times[j] >= start - 1e-9 && times[j] <= end + 1e-9) inside.push(times[j]);
+      if (!inside.length) continue;
+      var mid = inside[Math.floor((inside.length - 1) / 2)];
+      for (j = 0; j < inside.length; j++) {
+        var tk = tickAt(inside[j], true);
+        if (inside[j] === mid)
+          tk.label = tk.label ? tk.label + ", " + events[i].name : events[i].name;
+      }
+    }
+    var phases = layTlPairs(v.phases), bands = [];
+    for (i = 0; i < phases.length; i++) {
+      var range = layTlParseTimes(phases[i].spec);
+      if (range.length < 2) continue;
+      var a = Math.max(start, range[0]), b = Math.min(end, range[range.length - 1]);
+      if (!(b > a)) continue;
+      bands.push({ ta: tickAt(a, true), tb: tickAt(b, true), label: phases[i].name,
+                   fill: LAY_TL_BAND_FILLS[i % LAY_TL_BAND_FILLS.length] });
+    }
+    ticks.sort(function (x, y) { return x.t - y.t; });
+    var item = { id: s.id(), kind: "timeline", x: 0, y: 0, w: W, h: 84,
+      fontSize: fs, color: "#22364d", width: 1.5, labels: "above",
+      ends: v.arrow ? "arrow" : "plain", ticks: [], bands: [] };
+    for (i = 0; i < ticks.length; i++)
+      item.ticks.push({ pos: Math.round((ticks[i].t - start) / span * 10000) / 10000,
+                        label: ticks[i].label, sub: ticks[i].sub });
+    for (i = 0; i < bands.length; i++)
+      item.bands.push({ a: ticks.indexOf(bands[i].ta), b: ticks.indexOf(bands[i].tb),
+                        label: bands[i].label, fill: bands[i].fill });
+    // Room above the line for the rows the event labels need.
+    var rows = layTimelineFit(layTimelineGeom(item)).rows;
+    if (rows > 1) item.h = 84 + (rows - 1) * Math.round(fs * 1.3) * 2;
+    s.items.push(item);
+    if (v.format === "number" && v.unit)
+      s.text(W + 6, Math.round(item.h / 2) - 9, String(v.unit).trim() + "s",
+        { italic: true, fontSize: fs, color: "#5f6f80" });
+    return s.items;
+  }
+
+  // The wizards on offer, each with the fields its form shows.
+  //   type: number | text | textarea | choice (options [[value, label]]) |
+  //         boolean; when(values) hides a field; resets clears nothing here.
+  var LAY_WIZARDS = [
+    { id: "timeline", title: "Experimental timeline",
+      detail: "Days, phases and events: a procedure timeline from a short table",
+      fields: [
+        { key: "preset", label: "Start from", type: "select", dflt: "pharmacology",
+          options: [["pharmacology", "Behavioral pharmacology"],
+                    ["viral", "Viral surgery and imaging"], ["fear", "Fear conditioning"],
+                    ["self-admin", "Drug self-administration"], ["clinical", "Clinical study"],
+                    ["blank", "Blank axis"]],
+          apply: layTlApplyPreset },
+        { key: "unit", label: "Unit (Day, Week, Session)", type: "text", dflt: "Day" },
+        { key: "start", label: "Start", type: "number", dflt: 0 },
+        { key: "end", label: "End", type: "number", dflt: 22 },
+        { key: "step", label: "Ticks every", type: "number", dflt: 2 },
+        { key: "format", label: "Tick labels", type: "choice",
+          options: [["prefix", "Day 7"], ["number", "7"], ["none", "None"]], dflt: "prefix" },
+        { key: "events", label: "Events, one per line: name | when (7, 1-5, or 1, 8, 15)",
+          type: "textarea", rows: 5,
+          dflt: "Daily injections | 5-18\nOpen field | 19\nElevated plus maze | 20\nTissue | 22" },
+        { key: "phases", label: "Phases, one per line: name | from-to", type: "textarea", rows: 4,
+          dflt: "Habituation | 0-3\nBaseline | 3-5\nDrug treatment | 5-19\nTesting | 19-22" },
+        { key: "arrow", label: "Arrow at the end", type: "boolean", dflt: true }
+      ],
+      build: layWizTimeline,
+      note: "A run of times (5-18) marks each one and names the middle. Afterward, drag a tick to move it, double-click the line to add one, and edit the labels and phases in the rail." },
+    { id: "prisma", title: "PRISMA 2020 flow diagram",
+      detail: "Records identified, screened and included, for a systematic review",
+      fields: [
+        { key: "databases", label: "Records from databases", type: "number", dflt: 1250 },
+        { key: "registers", label: "Records from registers", type: "number", dflt: 86 },
+        { key: "duplicates", label: "Duplicates removed", type: "number", dflt: 312 },
+        { key: "automation", label: "Marked ineligible by automation", type: "number", dflt: 0 },
+        { key: "removedOther", label: "Removed for other reasons", type: "number", dflt: 14 },
+        { key: "excluded", label: "Records excluded at screening", type: "number", dflt: 880 },
+        { key: "notRetrieved", label: "Reports not retrieved", type: "number", dflt: 6 },
+        { key: "reasons", label: "Reports excluded, one reason per line", type: "textarea",
+          dflt: "Wrong population (n = 41)\nWrong outcome (n = 27)\nNot primary research (n = 18)" },
+        { key: "studies", label: "Studies included", type: "number", dflt: 38 },
+        { key: "reports", label: "Reports of included studies", type: "number", dflt: 42 }
+      ],
+      build: layWizPrisma,
+      note: "Records screened, reports sought and reports assessed are worked out from these. Edit any box afterward." },
+    { id: "consort", title: "CONSORT flow diagram",
+      detail: "Enrollment, allocation, follow-up and analysis of a randomized trial",
+      fields: [
+        { key: "armA", label: "First arm", type: "text", dflt: "Intervention" },
+        { key: "armB", label: "Second arm", type: "text", dflt: "Control" },
+        { key: "assessed", label: "Assessed for eligibility", type: "number", dflt: 248 },
+        { key: "excluded", label: "Excluded", type: "number", dflt: 48 },
+        { key: "notEligible", label: "Not meeting criteria", type: "number", dflt: 31 },
+        { key: "declined", label: "Declined", type: "number", dflt: 12 },
+        { key: "otherReasons", label: "Other reasons", type: "number", dflt: 5 },
+        { key: "randomized", label: "Randomized", type: "number", dflt: 200 },
+        { key: "allocatedA", label: "Allocated, first arm", type: "number", dflt: 100 },
+        { key: "allocatedB", label: "Allocated, second arm", type: "number", dflt: 100 },
+        { key: "lostA", label: "Lost to follow-up, first", type: "number", dflt: 6 },
+        { key: "lostB", label: "Lost to follow-up, second", type: "number", dflt: 8 },
+        { key: "analysedA", label: "Analysed, first arm", type: "number", dflt: 94 },
+        { key: "analysedB", label: "Analysed, second arm", type: "number", dflt: 92 }
+      ],
+      build: layWizConsort,
+      note: "Counts you leave out stay as (n = ) to fill in on the figure." },
+    { id: "pathway", title: "Signaling pathway",
+      detail: "A chain of steps from a signal to a response",
+      fields: [
+        { key: "steps", label: "Steps, top to bottom (start a line with -| for inhibition)",
+          type: "textarea", rows: 7,
+          dflt: "BDNF\nTrkB\nPI3K\nAkt\n-| GSK-3\u03b2\nCREB\nGene expression" },
+        { key: "nucleus", label: "A nucleus around the last step", type: "boolean", dflt: true }
+      ],
+      build: layWizPathway,
+      note: "Each step is a box joined by arrows that follow when you move things." },
+    { id: "diagram", title: "Diagram from text",
+      detail: "Circuits, pathways and flowcharts: type the connections, get the layout",
+      fields: [
+        { key: "text", label: "One connection per line: A -> B, A -| B (inhibits), A -- B, A ..> B (dashed), A -> B: label",
+          type: "textarea", rows: 7,
+          dflt: "VTA -> NAc: DA\nVTA -> PFC: DA\nPFC -> NAc\nBLA -> NAc\nvHPC -> NAc\nNAc -| VP\nVP -| VTA" },
+        { key: "direction", label: "Direction", type: "choice",
+          options: [["down", "Top to bottom"], ["right", "Left to right"]], dflt: "down" },
+        { key: "shape", label: "Nodes", type: "choice",
+          options: [["rounded", "Boxes"], ["pill", "Pills"], ["circle", "Circles"]], dflt: "rounded" },
+        { key: "fill", label: "Colors", type: "choice",
+          options: [["soft", "Blue"], ["white", "White"], ["rows", "By row"]], dflt: "soft" },
+        { key: "inhibitRed", label: "Inhibition in red", type: "boolean", dflt: true }
+      ],
+      build: layWizDiagram,
+      note: "Arrows stay attached as you move the boxes, and an arrow that closes a loop runs around the outside. Lines starting with # are notes." },
+    { id: "abstract", title: "Graphical abstract",
+      detail: "Three steps, left to right, with bold arrows",
+      fields: [
+        { key: "title", label: "Title (optional)", type: "text", dflt: "" },
+        { key: "one", label: "First step", type: "text", dflt: "Chronic stress" },
+        { key: "two", label: "Second step", type: "text", dflt: "Microglial activation" },
+        { key: "three", label: "Third step", type: "text", dflt: "Synapse loss and anxiety-like behavior" }
+      ],
+      build: layWizAbstract,
+      note: "Drop an image on each panel, or draw in it with boxes and arrows." }
+  ];
+  function layWizById(id) {
+    for (var i = 0; i < LAY_WIZARDS.length; i++)
+      if (LAY_WIZARDS[i].id === id) return LAY_WIZARDS[i];
+    return null;
+  }
+  // Every field's default; blank = the numbers and texts emptied (the New
+  // layout cards, whose counts are for the user to fill in).
+  function layWizDefaults(id, blank) {
+    var w = layWizById(id), v = {}, f;
+    if (!w) return v;
+    for (var i = 0; i < w.fields.length; i++) {
+      f = w.fields[i];
+      v[f.key] = blank && (f.type === "number" || f.type === "textarea" ||
+        (f.type === "text" && f.key !== "armA" && f.key !== "armB"))
+        ? "" : f.dflt;
+    }
+    return v;
+  }
+  var LAY_WIZ = null;   // the open dialog's state
+  function layWizControl(field, value, onChange) {
+    var ctl, i;
+    if (field.type === "textarea") {
+      ctl = document.createElement("textarea");
+      ctl.rows = field.rows || 4;
+      ctl.value = value == null ? "" : String(value);
+      ctl.setAttribute("aria-label", field.label);
+      ctl.setAttribute("spellcheck", "false");
+      ctl.addEventListener("input", function () { onChange(ctl.value); });
+      return ctl;
+    }
+    if (field.type === "choice") {
+      ctl = mkEl("div", "ps-lunit-seg");
+      ctl.setAttribute("role", "group");
+      ctl.setAttribute("aria-label", field.label);
+      for (i = 0; i < field.options.length; i++) (function (opt) {
+        var b = mkEl("button", "", opt[1]);
+        b.type = "button";
+        b.setAttribute("data-wizard-choice", opt[0]);
+        b.setAttribute("aria-pressed", opt[0] === value ? "true" : "false");
+        b.addEventListener("click", function () {
+          var all = ctl.querySelectorAll("button");
+          for (var j = 0; j < all.length; j++)
+            all[j].setAttribute("aria-pressed", all[j] === b ? "true" : "false");
+          onChange(opt[0]);
+        });
+        ctl.appendChild(b);
+      })(field.options[i]);
+      return ctl;
+    }
+    if (field.type === "boolean") {
+      ctl = document.createElement("input");
+      ctl.type = "checkbox";
+      ctl.checked = !!value;
+      ctl.addEventListener("change", function () { onChange(ctl.checked); });
+      return ctl;
+    }
+    if (field.type === "select") {
+      ctl = document.createElement("select");
+      ctl.setAttribute("aria-label", field.label);
+      for (i = 0; i < field.options.length; i++) {
+        var op = document.createElement("option");
+        op.value = field.options[i][0];
+        op.textContent = field.options[i][1];
+        ctl.appendChild(op);
+      }
+      ctl.value = value == null ? "" : String(value);
+      ctl.addEventListener("change", function () { onChange(ctl.value); });
+      return ctl;
+    }
+    ctl = document.createElement("input");
+    ctl.type = field.type === "number" ? "number" : "text";
+    ctl.value = value == null ? "" : String(value);
+    ctl.setAttribute("aria-label", field.label);
+    ctl.addEventListener("input", function () {
+      onChange(field.type === "number"
+        ? (ctl.value === "" ? "" : Number(ctl.value)) : ctl.value);
+    });
+    return ctl;
+  }
+  function layWizRenderForm() {
+    var st = LAY_WIZ, form = el("ps-wizard-form"), note = el("ps-wizard-note");
+    if (!st || !form) return;
+    form.innerHTML = "";
+    var w = st.pick, i;
+    for (i = 0; i < w.fields.length; i++) (function (field) {
+      if (field.when && !field.when(st.values)) return;
+      var row = mkEl("div", "ps-wizard-field" +
+        (field.type === "textarea" ? " ps-wizard-field-wide" : ""));
+      if (field.type === "boolean") {
+        var lab = mkEl("label", "ps-wizard-check");
+        lab.appendChild(layWizControl(field, st.values[field.key], function (v) {
+          st.values[field.key] = v; layWizRedraw();
+        }));
+        lab.appendChild(document.createTextNode(" " + field.label));
+        row.appendChild(lab);
+      } else {
+        row.appendChild(mkEl("span", "ps-wizard-label", field.label));
+        row.appendChild(layWizControl(field, st.values[field.key], function (v) {
+          st.values[field.key] = v;
+          // A field that fills in the others (a preset) rebuilds the form.
+          if (field.apply) { field.apply(st.values, v); layWizRenderForm(); }
+          else if (field.type === "choice" && layWizConditional(w)) layWizRenderForm();
+          layWizRedraw();
+        }));
+      }
+      form.appendChild(row);
+    })(w.fields[i]);
+    if (note) note.textContent = w.note || "";
+  }
+  function layWizConditional(w) {
+    for (var i = 0; i < w.fields.length; i++) if (w.fields[i].when) return true;
+    return false;
+  }
+  function layWizBuild() {
+    var st = LAY_WIZ, v = {}, k;
+    for (k in st.values) if (st.values.hasOwnProperty(k)) v[k] = st.values[k];
+    return st.pick.build(v);
+  }
+  function layWizDraw() {
+    var st = LAY_WIZ, preview = el("ps-wizard-preview");
+    if (!st || !preview) return;
+    preview.innerHTML = "";
+    try {
+      st.built = layWizBuild();
+      if (st.built.length) preview.appendChild(layWizPreviewSvg(st.built));
+      else preview.appendChild(mkEl("p", "ps-wizard-empty",
+        "Nothing to draw yet. Fill in the form on the left."));
+    } catch (e) {
+      st.built = [];
+      preview.appendChild(mkEl("p", "ps-wizard-empty",
+        "This cannot be drawn with those values."));
+    }
+    var add = el("ps-wizard-add");
+    if (add) add.disabled = !st.built.length;
+  }
+  function layWizRedraw() {
+    var st = LAY_WIZ;
+    if (!st) return;
+    window.clearTimeout(st.timer);
+    st.timer = window.setTimeout(layWizDraw, 120);
+  }
+  function layWizPick(id) {
+    var st = LAY_WIZ, w = layWizById(id) || LAY_WIZARDS[0];
+    st.pick = w;
+    st.values = layWizDefaults(w.id, false);
+    var opts = el("ps-wizard-list").querySelectorAll("[data-wizard]");
+    for (var i = 0; i < opts.length; i++)
+      opts[i].setAttribute("aria-selected",
+        opts[i].getAttribute("data-wizard") === w.id ? "true" : "false");
+    var title = el("ps-wizard-pick-title");
+    if (title) title.textContent = w.title;
+    layWizRenderForm();
+    layWizDraw();
+  }
+  function showLayoutWizards(startId) {
+    var list = el("ps-wizard-list");
+    if (!list || !isLayoutTab(activeChart())) return;
+    LAY_WIZ = { pick: null, values: {}, built: [], timer: null };
+    list.innerHTML = "";
+    for (var i = 0; i < LAY_WIZARDS.length; i++) (function (w) {
+      var b = mkEl("button", "ps-wizard-option");
+      b.type = "button";
+      b.setAttribute("role", "option");
+      b.setAttribute("data-wizard", w.id);
+      b.setAttribute("aria-selected", "false");
+      b.appendChild(mkEl("strong", "", w.title));
+      b.appendChild(mkEl("span", "", w.detail));
+      b.addEventListener("click", function () { layWizPick(w.id); });
+      list.appendChild(b);
+    })(LAY_WIZARDS[i]);
+    layWizPick(startId && layWizById(startId) ? startId : LAY_WIZARDS[0].id);
+    openShellDialog("ps-wizard-dialog");
+  }
+  function hideLayoutWizards() {
+    if (LAY_WIZ) window.clearTimeout(LAY_WIZ.timer);
+    LAY_WIZ = null;
+    closeShellDialog("ps-wizard-dialog");
+  }
+  function layWizAdd() {
+    var st = LAY_WIZ;
+    if (!st) return;
+    var items, what = st.pick.title;
+    try { items = layWizBuild(); } catch (e) { items = []; }
+    hideLayoutWizards();
+    if (items.length) layInsertItems(items, what);
+  }
+  function wireLayoutWizards() {
+    if (!el("ps-wizard-dialog")) return;
+    el("ps-wizard-close").addEventListener("click", hideLayoutWizards);
+    el("ps-wizard-cancel").addEventListener("click", hideLayoutWizards);
+    el("ps-wizard-add").addEventListener("click", layWizAdd);
   }
 
   // ---- a shared color popover for the figure parts (slice three, Torry:
@@ -33725,6 +35148,7 @@
     el("ps-layout-gallery-cancel").addEventListener("click", hideLayoutGallery);
     el("ps-layout-gallery-create").addEventListener("click",
       createLayoutFromTemplate);
+    wireLayoutWizards();
     var orientationButtons = document.querySelectorAll(
       "[data-layout-orientation]");
     for (var oi = 0; oi < orientationButtons.length; oi++)
@@ -33971,7 +35395,9 @@
       { label: "Image\u2026", command: "insert-image", layoutOnly: true },
       { label: "Box", command: "insert-box", layoutOnly: true },
       { label: "Arrow", command: "insert-arrow", layoutOnly: true },
-      { label: "Timeline", command: "insert-timeline", layoutOnly: true }
+      { label: "Timeline", command: "insert-timeline", layoutOnly: true },
+      { label: "Diagram wizards\u2026", command: "insert-wizard", layoutOnly: true },
+      { label: "Diagram from text\u2026", command: "insert-diagram", layoutOnly: true }
     ],
     // Punch list 3 and 4. Which graph?, Check graph, Glossary and Label parts
     // were reachable only through one unlabelled 29px "?" inside the engine
@@ -34796,6 +36222,8 @@
     else if (command === "insert-box") layAddBox();
     else if (command === "insert-arrow") layAddArrow();
     else if (command === "insert-timeline") layAddTimeline();
+    else if (command === "insert-wizard") showLayoutWizards();
+    else if (command === "insert-diagram") showLayoutWizards("diagram");
     else if (command === "command-palette") showCommandPalette();
     else if (command === "layout-add-chart") el("ps-laddchart").click();
     else if (command === "layout-add-text") el("ps-laddtext").click();

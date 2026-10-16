@@ -194,6 +194,15 @@ await auditShellDialog('Keyboard shortcuts dialog', 'ps-shortcuts-dialog',
     () => page.evaluate(() => window.PS_SHELL.runCommand('shortcuts')));
 await auditShellDialog('Diagnostics dialog', 'ps-diagnostics',
     () => page.evaluate(() => window.PS_SHELL.runCommand('diagnostics')));
+// The diagram wizards (Oct 2026) open on a layout: the first one, or a
+// new one when the project has none yet.
+await auditShellDialog('Diagram wizards dialog', 'ps-wizard-dialog',
+    () => page.evaluate(() => {
+        const lay = window.PS_SHELL.charts().find(c => c.type === 'layout');
+        if (lay) window.PS_SHELL.switchChart(lay.id); else window.PS_SHELL.addLayout();
+        window.PS_SHELL.setWorkspace('layout');
+        window.PS_SHELL.runCommand('insert-wizard');
+    }));
 
 await page.evaluate(() => {
     window.PS_SHELL.setWorkspace('layout');

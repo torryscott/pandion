@@ -8,6 +8,22 @@ punch lists are maintainer-local and not published with this repo.
 
 ## Status
 
+- Diagram wizards (Oct 16, 2026): the pieces of the Pandion Illustrations
+  app worth keeping, ported into Layouts without its art library. Add part
+  gains Diagram wizards (an experimental timeline from its days, phases and
+  events with five presets; PRISMA 2020 and CONSORT from their counts; a
+  signaling pathway from a list of steps; a graphical abstract; a diagram
+  from text, `A -> B: label`, `A -| B`, laid out in layers with loops
+  around the outside) and Diagram from text, both also on the Insert menu.
+  Every wizard inserts ordinary boxes, arrows, text and timelines in one
+  group, one undo step. For them, arrows gain an Inhibit head, a dashed
+  line, a label, pinned sides (two ends pinned to one side run around the
+  outside) and port spreading (several arrows into one side of a box fan
+  out along it), and a timeline's labels fit themselves (raised rows on
+  stems, thinned sub-labels). The gallery's PRISMA card draws the wizard's
+  diagram with blank counts. Verified by `layout-diagrams-check` (7 cases,
+  control red against the tree before it).
+
 - Figure parts (Sep 29, 2026): Layouts gains two item kinds, Box (the text
   item with fill, border and corners) and Arrow (two ends, each free or
   attached to a box; attached ends follow their box and leave from the side

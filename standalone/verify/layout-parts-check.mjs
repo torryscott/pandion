@@ -313,20 +313,24 @@ const prisma = await page.evaluate(() => {
         c.items.some(b => b.id === i.from.id) && c.items.some(b => b.id === i.to.id));
     return { page: c.page.preset, w: c.page.w, h: c.page.h, kinds, attached,
              sideRot: node ? node.style.transform : null,
-             sideW: node ? parseFloat(node.style.width) : null };
+             sideW: node ? parseFloat(node.style.width) : null, sideH: side.h };
 });
 ok(prisma.page === 'letterp' && prisma.w === 816 && prisma.h === 1056,
    'it opens on a Letter portrait page');
-ok(prisma.kinds.box === 12 && prisma.kinds.arrow === 8 && prisma.kinds.text === 1 && prisma.attached,
-   'twelve boxes, eight arrows all attached at both ends, and a title');
-ok(prisma.sideRot === 'rotate(-90deg)' && prisma.sideW > 200,
+// Oct 2026: the card draws the wizard's diagram (the header box, nine row
+// boxes, three stage bars) with every count blank; no separate title.
+ok(prisma.kinds.box === 13 && prisma.kinds.arrow === 8 && !prisma.kinds.text && prisma.attached,
+   'thirteen boxes (header, nine rows, three stage bars) and eight arrows all attached at both ends');
+// The text lays out at the bar's inner height (the bar less its padding
+// and border), whatever rows the bar spans.
+ok(prisma.sideRot === 'rotate(-90deg)' && prisma.sideW >= prisma.sideH - 12 && prisma.sideW < prisma.sideH,
    'the side labels run along their bar (rotated text laid out at the bar height)');
 svg = (await page.evaluate(() => window.PS_SHELL.exportSource('white'))).svg;
-ok((svg.match(/<rect[^>]*rx=/g) || []).length === 12 &&
+ok((svg.match(/<rect[^>]*rx=/g) || []).length === 13 &&
    (svg.match(/<polygon/g) || []).length === 8 &&
    /<text[^>]*transform="rotate\(-90 /.test(svg) &&
    svg.indexOf('Records identified from:') !== -1,
-   'the export carries twelve rects, eight arrow heads and the rotated side labels');
+   'the export carries thirteen rects, eight arrow heads and the rotated side labels');
 
 console.log('case 11: the .pand round trip keeps the parts and their attachments');
 const text = await page.evaluate(() => window.PS_SHELL.projectText());
@@ -338,7 +342,7 @@ const back = await page.evaluate(() => {
     return { boxes: p.items.filter(i => i.kind === 'box').length,
              arrows: p.items.filter(i => i.kind === 'arrow' && i.from && i.to).length };
 });
-ok(back.boxes === 12 && back.arrows === 8, 'twelve boxes and eight attached arrows come back');
+ok(back.boxes === 13 && back.arrows === 8, 'thirteen boxes and eight attached arrows come back');
 
 console.log('case 12: keyboard - F2 edits a box, Cmd/Ctrl+B bolds it, labels name the parts');
 await page.evaluate(() => {

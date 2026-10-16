@@ -3889,6 +3889,47 @@
     display: flex; flex-direction: column; gap: 9px; color: var(--ps-ink-4);
     font-size: 10.5px; line-height: 1.4;
   }
+  /* Diagram wizards: the list of wizards, the form and the live preview. */
+  .ps-wizard-grid {
+    display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 18px;
+    align-items: start;
+  }
+  .ps-wizard-list { display: flex; flex-direction: column; gap: 6px; }
+  .ps-wizard-option {
+    display: flex; flex-direction: column; gap: 3px; text-align: left;
+    padding: 9px 11px; color: var(--ps-ink-2); background: var(--ps-s0);
+    border: 1px solid var(--ps-l3); border-radius: var(--ps-r-md);
+    cursor: pointer; font: inherit;
+  }
+  .ps-wizard-option strong { font-size: 12px; }
+  .ps-wizard-option span { font-size: 10.5px; color: var(--ps-ink-4); line-height: 1.35; }
+  .ps-wizard-option[aria-selected="true"] {
+    border-color: var(--ps-accent); background: var(--ps-tint-2);
+    color: var(--ps-accent-ink);
+  }
+  .ps-wizard-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .ps-wizard-pick-title { font-size: 13px; color: var(--ps-ink-2); }
+  .ps-wizard-form {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px;
+  }
+  .ps-wizard-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .ps-wizard-field-wide { grid-column: 1 / -1; }
+  .ps-wizard-label { font-size: 10.5px; color: var(--ps-muted); }
+  .ps-wizard-field input[type="text"], .ps-wizard-field input[type="number"],
+  .ps-wizard-field textarea {
+    min-width: 0; padding: 5px 7px; color: var(--ps-ink-2); background: var(--ps-s0);
+    border: 1px solid var(--ps-l3); border-radius: var(--ps-r-md); font: inherit;
+    font-size: 12px;
+  }
+  .ps-wizard-field textarea { resize: vertical; line-height: 1.35; }
+  .ps-wizard-check { display: flex; align-items: center; gap: 7px; font-size: 11.5px; }
+  .ps-wizard-note { margin: 0; font-size: 10.5px; color: var(--ps-ink-4); line-height: 1.4; }
+  .ps-wizard-preview {
+    min-height: 160px; max-height: min(380px, 42vh); overflow: auto; padding: 8px;
+    background: #fff; border: 1px solid var(--ps-l2b); border-radius: var(--ps-r-md);
+  }
+  .ps-wizard-preview svg { display: block; }
+  .ps-wizard-empty { margin: 40px 0; text-align: center; color: var(--ps-ink-4); font-size: 12px; }
   .ps-layout-template-options label {
     display: flex; align-items: center; gap: 7px; font-weight: 650;
   }
@@ -5453,8 +5494,22 @@
               <button type="button" data-larrow-heads="none" aria-pressed="false">None</button>
               <button type="button" data-larrow-heads="end" aria-pressed="false">End</button>
               <button type="button" data-larrow-heads="both" aria-pressed="false">Both</button>
+              <button type="button" data-larrow-heads="inhibit" aria-pressed="false"
+                      data-tip="A flat bar at the end, for inhibition">Inhibit</button>
             </div>
           </div>
+          <div class="ps-inspector-field ps-ltx-row">
+            <span class="ps-layout-field-label" id="ps-larrow-dash-label">Line</span>
+            <div class="ps-lunit-seg" role="group" aria-labelledby="ps-larrow-dash-label">
+              <button type="button" data-larrow-dash="solid" aria-pressed="false">Solid</button>
+              <button type="button" data-larrow-dash="dashed" aria-pressed="false">Dashed</button>
+            </div>
+          </div>
+          <label class="ps-inspector-field">
+            Label
+            <input id="ps-larrow-label" type="text" placeholder="None"
+                   aria-label="Arrow label" spellcheck="false">
+          </label>
           <div class="ps-inspector-field ps-ltx-row">
             <span class="ps-layout-field-label" id="ps-larrow-width-label">Width</span>
             <input id="ps-larrow-width" type="range" min="0.5" max="6" step="0.5"
@@ -5476,6 +5531,26 @@
           <label class="ps-inspector-field">
             To
             <select id="ps-larrow-to"></select>
+          </label>
+          <label class="ps-inspector-field">
+            Leaves from
+            <select id="ps-larrow-fromside" data-larrow-side="from">
+              <option value="">The side facing the other end</option>
+              <option value="l">Left side</option>
+              <option value="r">Right side</option>
+              <option value="t">Top</option>
+              <option value="b">Bottom</option>
+            </select>
+          </label>
+          <label class="ps-inspector-field">
+            Arrives at
+            <select id="ps-larrow-toside" data-larrow-side="to">
+              <option value="">The side facing the other end</option>
+              <option value="l">Left side</option>
+              <option value="r">Right side</option>
+              <option value="t">Top</option>
+              <option value="b">Bottom</option>
+            </select>
           </label>
           <div class="ps-loader-hint">
             Drag an arrow's end onto a box to attach it. An attached end follows its box.
@@ -6020,6 +6095,38 @@
       <button type="button" class="ps-btn" id="ps-layout-gallery-cancel">Cancel</button>
       <button type="button" class="ps-btn ps-primary"
               id="ps-layout-gallery-create">Create layout</button>
+    </div>
+  </div>
+</div>
+<!-- Diagram wizards (Oct 2026): a whole diagram from a few answers, added
+     to the open layout as ordinary boxes, arrows and text in one group. -->
+<div id="ps-wizard-dialog" class="ps-dialog-overlay" role="dialog"
+     aria-modal="true" aria-labelledby="ps-wizard-title">
+  <div class="ps-dialog-card" style="width:min(940px,calc(100vw - 30px));">
+    <div class="ps-dialog-head">
+      <div>
+        <h2 id="ps-wizard-title">Diagram wizards</h2>
+        <p>Build a whole diagram from a few answers. Everything it makes is
+          ordinary boxes, arrows and text, grouped, and stays editable.</p>
+      </div>
+      <button type="button" class="ps-btn ps-dialog-close"
+              id="ps-wizard-close">Close</button>
+    </div>
+    <div class="ps-dialog-body ps-wizard-grid">
+      <div id="ps-wizard-list" class="ps-wizard-list" role="listbox"
+           aria-label="Wizards"></div>
+      <div class="ps-wizard-side">
+        <strong id="ps-wizard-pick-title" class="ps-wizard-pick-title"></strong>
+        <div id="ps-wizard-form" class="ps-wizard-form"></div>
+        <p id="ps-wizard-note" class="ps-wizard-note"></p>
+        <div id="ps-wizard-preview" class="ps-wizard-preview"
+             aria-live="polite"></div>
+      </div>
+    </div>
+    <div class="ps-dialog-actions">
+      <button type="button" class="ps-btn" id="ps-wizard-cancel">Cancel</button>
+      <button type="button" class="ps-btn ps-primary"
+              id="ps-wizard-add">Add to layout</button>
     </div>
   </div>
 </div>

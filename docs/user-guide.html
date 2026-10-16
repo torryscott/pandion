@@ -339,8 +339,15 @@ Drag either end of an arrow onto a box to attach it: an attached end follows
 the box wherever it moves, and the arrow leaves from whichever side faces the
 other end. With a box selected, <b>Add part &gt; Arrow</b> starts an arrow
 attached to it. The <b>Arrow</b> section sets the route (straight or elbow),
-the heads, the width and color, and the <b>From</b> and <b>To</b> boxes by
-name. Every color row (box fill, box border, arrow, timeline) ends in a
+the heads (none, an arrowhead at the end or both ends, or the flat
+<b>Inhibit</b> bar of a pathway diagram), a solid or dashed line, a
+<b>Label</b> that rides the arrow's longest segment, the width and color,
+and the <b>From</b> and <b>To</b> boxes by name. <b>Leaves from</b> and
+<b>Arrives at</b> pin an attached end to one side of its box; an arrow
+whose two ends are pinned to the same side runs out past that side and
+back, the way a feedback loop is drawn. Several arrows arriving at one side
+of a box spread along it instead of meeting at its centre. Every color row
+(box fill, box border, arrow, timeline) ends in a
 dashed chip that opens a color picker for any color the swatches do not
 offer. Deleting a box frees the arrows that were attached to it, and one
 <b>Undo</b> takes back any of this. <b>Add part &gt; Templates...</b> opens
@@ -360,14 +367,45 @@ with its own label, for a dosing period or a treatment phase. Click a band
 on the page, or its color chip in the rail, to open a color picker on it;
 the <b>Line</b>, <b>Ticks</b>, and <b>Length</b> controls set the line's
 width and the width and length of every tick, and a tick's own row can give
-it a width of its own. A timeline holds labels and positions and nothing
-more; it never computes from dates.
+it a width of its own. Labels that would overlap take care of themselves:
+a tick label that would run into its neighbour moves up a row on a short
+stem, and sub-labels that crowd show every second, fifth or tenth one.
+A timeline holds labels and positions and nothing more; it never computes
+from dates.
 Three more templates sit under <b>Diagrams</b> in the New layout gallery:
 <b>Timeline over a chart</b> (a procedure timeline as wide as the chart
 beneath it, so its ticks can be lined up with the chart's occasions),
 <b>Study design</b> (groups down the side, phases across the top, a box per
 cell with arrows between phases), and <b>Trial sequence</b> (screens in a
 cascade over a timeline of their durations).</p>
+<p><b>Diagram wizards.</b> <b>Add part &gt; Diagram wizards...</b> (also
+on the Insert menu) builds a whole diagram from a few answers and adds it
+to the open layout as ordinary boxes, arrows and text in one group, so
+everything above applies to it afterward: move a box and its arrows
+follow, edit any text, ungroup to rearrange. A preview redraws as you
+type. The six wizards: an <b>Experimental timeline</b> from its unit,
+start, end and tick spacing, plus events (<code>Open field | 19</code>,
+a run <code>Daily injections | 5-18</code>, or a list
+<code>Assessments | 0, 4, 8, 12</code>) and phases
+(<code>Treatment | 5-19</code>), with presets for behavioral pharmacology,
+viral surgery and imaging, fear conditioning, self-administration and a
+clinical study; a <b>PRISMA 2020 flow diagram</b> from the counts of a
+systematic review, which works out the records screened, reports sought
+and reports assessed from the numbers you give (leave a count blank and
+its box says <code>(n = )</code>); a <b>CONSORT flow diagram</b> from the
+counts of a randomized trial with two arms; a <b>Signaling pathway</b>
+from a list of steps, where a line starting with <code>-|</code> is
+inhibited by the step before it; a <b>Graphical abstract</b> of three
+panels and two bold arrows; and <b>Diagram from text</b> (also
+<b>Add part &gt; Diagram from text...</b>), which lays out a circuit,
+pathway or flowchart from one connection per line: <code>VTA -&gt; NAc:
+DA</code> draws an arrow with a label, <code>NAc -| VP</code> an
+inhibition, <code>A -- B</code> a plain line, <code>A &lt;-&gt; B</code>
+both ways, <code>A ..&gt; B</code> a dashed arrow, and <code>A -&gt; B
+-&gt; C</code> a chain. Boxes go in layers so arrows run one way, an arrow
+that closes a loop runs around the outside, and several arrows into one
+box spread along its side. The PRISMA card in the New layout gallery is
+the same diagram with every count left blank.</p>
 <h3 id="app-saving">Saving and opening</h3>
 <p><b>Save</b> writes a <code>.pand</code> project: the data, every chart and
 its styling, layouts, and the Notebook, all in one file. The app also keeps a
