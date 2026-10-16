@@ -19,6 +19,14 @@ punch lists are maintainer-local and not published with this repo.
   `export-formats-check` (the TIFF's tags, the two-page PDF, both
   clipboard copies), each red on the tree before it.
 
+- Magnified views (Oct 16, 2026): Magnify a region on a picture adds a red
+  frame on it, an inset copy cropped to the frame's region beside it, and
+  two headless lines between them; every render and export re-reads the
+  frame into the inset's crop and height and redraws the lines, the inset's
+  width sets the magnification, the pieces delete together, copies link
+  among themselves, undo removes the whole view. Verified by
+  `layout-lens-check` (3 cases, control red against the tree before it).
+
 - Crop, mask and adjustments on images (Oct 16, 2026): a crop cut from
   each side keeps the picture in place and shrinks the box to what stays
   (the canvas window and the export clipPath agree, the scale bar measures

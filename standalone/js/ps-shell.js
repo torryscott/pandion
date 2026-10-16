@@ -6148,6 +6148,7 @@
   // around them (copy a selection as an image); every item otherwise.
   function layoutExportSource(mode, only) {
     var ns = "http://www.w3.org/2000/svg";
+    layLensSyncIn(layItems());
     var doc = document.implementation.createDocument(ns, "svg", null);
     var root = doc.documentElement, layer = root;
     root.setAttribute("xmlns", ns);
@@ -23025,11 +23026,17 @@
       kind = "Live chart panel";
       var chart = chartById(item.chartId);
       name = chart ? ", " + (chart.name || "Untitled chart") : ", missing chart";
+    } else if (item.kind === "image" && layLensIsInset(item)) {
+      kind = "Magnified view";
     } else if (item.kind === "image") {
       kind = item.srcChart ? "Notebook snapshot" : "Image item";
       var imgBar = layScaleBarGeom(item);
       if (layImageFrame(item).width) name += ", framed";
       if (imgBar) name += ", scale bar " + imgBar.text;
+    } else if (item.kind === "arrow" && item.lensLine) {
+      kind = "Magnifier line";
+    } else if (item.kind === "box" && layLensOf(item)) {
+      kind = "Magnifier frame";
     } else if (item.kind === "arrow") {
       kind = "Arrow";
       name = layArrowEndsText(item);
@@ -25184,8 +25191,9 @@
     else if (it.kind === "chart") {
       var ch = chartById(it.chartId);
       t = ch ? (ch.name || "Untitled chart") : "Chart panel";
-    } else if (it.kind === "image") t = it.srcChart ? "Notebook snapshot" : "Image";
+    } else if (it.kind === "image") t = layLensIsInset(it) ? "Magnified view" : it.srcChart ? "Notebook snapshot" : "Image";
     else if (it.kind === "timeline") t = "Timeline";
+    else if (it.kind === "box" && layLensOf(it)) t = "Magnifier frame";
     else if (it.kind === "arrow") {
       var al = layArrowStyle(it).label;
       t = al ? "Arrow " + al : "Arrow";
@@ -25279,6 +25287,9 @@
       if (it.to) it.to = idMap[it.to.id]
         ? layArrowRef(idMap[it.to.id], it.to.side) : null;
     }
+    // Magnified views remap the same way, wherever copies are made
+    // (duplicate, paste, a wizard's insert).
+    layLensRemap(ids, idMap);
   }
   // The topmost item under a point that an arrow's end could attach to.
   function layBoxAt(px, py, except) {
@@ -28136,6 +28147,7 @@
     if (!isLayoutTab(activeChart())) return;
     if (LAY_NODE_POOL.docId !== activeChart().id) layPoolReset(activeChart().id);
     layNormalizeLayout(activeChart());
+    layLensSync();
     laySelectedIds();
     var canvas = el("ps-lcanvas"), stage = el("ps-lstage");
     var p = layPage(), v = layView(), z = layZoom();
@@ -28709,6 +28721,192 @@
     var it = layItemById(id), baked = it && layImageBaked(it);
     if (pic && baked) { pic.src = baked.src; pic.style.filter = ""; }
   }
+  // ---- magnified views (Oct 2026, from the Illustrations app). A FRAME
+  // (a plain box with no fill and a red border, carrying `lens`) sits on a
+  // picture; an INSET, a copy of that picture cropped to the frame's
+  // region, sits beside it; two LINES (arrows with no heads, carrying
+  // `lensLine`) join the frame's corners to the inset's. Every render and
+  // every export re-reads the frame's place on the picture into the
+  // inset's crop and redraws the lines, so moving or resizing the frame
+  // moves the view, and resizing the inset changes how much larger it is.
+  var LAY_LENS_COLOR = "#d43d33";
+  function layLensOf(item) {
+    return item && item.kind === "box" && item.lens && item.lens.source && item.lens.inset
+      ? item.lens : null;
+  }
+  function layLensFrameFor(id) {
+    var items = layItems();
+    for (var i = 0; i < items.length; i++) {
+      var ln = layLensOf(items[i]);
+      if (ln && (ln.inset === id || ln.source === id)) return items[i];
+    }
+    return null;
+  }
+  function layLensIsInset(item) {
+    if (!item || item.kind !== "image") return false;
+    var items = layItems();
+    for (var i = 0; i < items.length; i++) {
+      var ln = layLensOf(items[i]);
+      if (ln && ln.inset === item.id) return true;
+    }
+    return false;
+  }
+  // The whole picture's rect on the page: the painted box, widened by a
+  // crop's cut fractions.
+  function layLensArt(src) {
+    var r = layItemRect(src), box = layImageBox(src), c = layImageCrop(src);
+    var x = r.x + box.x, y = r.y + box.y, w = box.w, h = box.h;
+    if (c) {
+      var W = w / (1 - c.l - c.r), H = h / (1 - c.t - c.b);
+      return { x: x - c.l * W, y: y - c.t * H, w: W, h: H };
+    }
+    return { x: x, y: y, w: w, h: h };
+  }
+  // Frames whose picture or inset is gone become plain boxes; lines whose
+  // frame is gone, or no longer a frame, are dropped.
+  function layLensPrune(items) {
+    var i, frames = {};
+    for (i = 0; i < items.length; i++) {
+      var it = items[i], ln = layLensOf(it);
+      if (!ln) continue;
+      var okSrc = false, okInset = false;
+      for (var k = 0; k < items.length; k++) {
+        if (items[k].id === ln.source && items[k].kind === "image") okSrc = true;
+        if (items[k].id === ln.inset && items[k].kind === "image") okInset = true;
+      }
+      if (okSrc && okInset) frames[it.id] = ln;
+      else delete it.lens;
+    }
+    for (i = items.length - 1; i >= 0; i--)
+      if (items[i].kind === "arrow" && items[i].lensLine && !frames[items[i].lensLine])
+        items.splice(i, 1);
+  }
+  function layLensSyncIn(items) {
+    layLensPrune(items);
+    for (var i = 0; i < items.length; i++) {
+      var frame = items[i], ln = layLensOf(frame);
+      if (!ln) continue;
+      var src = null, inset = null, lines = [], k;
+      for (k = 0; k < items.length; k++) {
+        if (items[k].id === ln.source) src = items[k];
+        if (items[k].id === ln.inset) inset = items[k];
+        if (items[k].kind === "arrow" && items[k].lensLine === frame.id) lines.push(items[k]);
+      }
+      if (!src || !inset) continue;
+      var art = layLensArt(src), fr = layItemRect(frame);
+      var u0 = layClamp((fr.x - art.x) / art.w, 0, 1), u1 = layClamp((fr.right - art.x) / art.w, 0, 1);
+      var v0 = layClamp((fr.y - art.y) / art.h, 0, 1), v1 = layClamp((fr.bottom - art.y) / art.h, 0, 1);
+      if (u1 - u0 > 0.002 && v1 - v0 > 0.002) {
+        var r5 = function (v) { return Math.round(v * 100000) / 100000; };
+        inset.crop = { l: r5(u0), t: r5(v0), r: r5(1 - u1), b: r5(1 - v1) };
+        var iw = Math.max(24, Number(inset.w) || 240);
+        inset.h = Math.round(iw * ((v1 - v0) * art.h) / ((u1 - u0) * art.w) * 100) / 100;
+        inset.flipX = src.flipX; inset.flipY = src.flipY;
+        if (!inset.flipX) delete inset.flipX;
+        if (!inset.flipY) delete inset.flipY;
+      }
+      // The lines: the frame's two corners on the side facing the inset,
+      // to the inset's matching corners.
+      var ir = layItemRect(inset), ends;
+      if (ir.x >= fr.right) ends = [[fr.right, fr.y, ir.x, ir.y], [fr.right, fr.bottom, ir.x, ir.bottom]];
+      else if (ir.right <= fr.x) ends = [[fr.x, fr.y, ir.right, ir.y], [fr.x, fr.bottom, ir.right, ir.bottom]];
+      else if (ir.y >= fr.bottom) ends = [[fr.x, fr.bottom, ir.x, ir.y], [fr.right, fr.bottom, ir.right, ir.y]];
+      else ends = [[fr.x, fr.y, ir.x, ir.bottom], [fr.right, fr.y, ir.right, ir.bottom]];
+      for (k = 0; k < lines.length && k < 2; k++) {
+        var e = ends[k], a = lines[k];
+        a.from = null; a.to = null; a.x = 0; a.y = 0;
+        a.ax = e[0]; a.ay = e[1]; a.bx = e[2]; a.by = e[3];
+        layArrowSync(a);
+      }
+    }
+  }
+  function layLensSync() {
+    var doc = activeChart();
+    if (!doc || !isLayoutTab(doc) || !Array.isArray(doc.items)) return;
+    layLensSyncIn(doc.items);
+  }
+  // Copies of a view link among themselves; a frame copied without its
+  // picture or inset becomes a plain box, a line copied without its frame
+  // a plain line.
+  function layLensRemap(ids, idMap) {
+    for (var i = 0; i < ids.length; i++) {
+      var it = layItemById(ids[i]);
+      if (!it) continue;
+      if (it.kind === "box" && it.lens) {
+        if (idMap[it.lens.source] && idMap[it.lens.inset])
+          it.lens = { source: idMap[it.lens.source], inset: idMap[it.lens.inset] };
+        else delete it.lens;
+      }
+      if (it.kind === "arrow" && it.lensLine) {
+        if (idMap[it.lensLine]) it.lensLine = idMap[it.lensLine]; else delete it.lensLine;
+      }
+    }
+  }
+  function layMagnify(imageId) {
+    var src = layItemById(imageId);
+    if (!src || src.kind !== "image" || !isLayoutTab(activeChart())) return null;
+    if (layLensIsInset(src)) { showToast("This picture is itself a magnified view."); return null; }
+    var items = layItems(), page = layPage(), r = layItemRect(src);
+    var side = Math.max(24, Math.round(0.3 * Math.min(r.w, r.h)));
+    var base = Number(layNewItemId().slice(1));
+    var frameId = "i" + base, insetId = "i" + (base + 1), l1 = "i" + (base + 2), l2 = "i" + (base + 3);
+    var frame = { id: frameId, kind: "box", text: "", fill: "none", border: "thick",
+                  borderColor: LAY_LENS_COLOR, corner: 0,
+                  x: Math.round(r.x + (r.w - side) / 2), y: Math.round(r.y + (r.h - side) / 2),
+                  w: side, h: side, lens: { source: src.id, inset: insetId } };
+    var inset = JSON.parse(JSON.stringify(src));
+    inset.id = insetId;
+    delete inset.group; delete inset.name; delete inset.lens; delete inset.turn;
+    delete inset.sbShow; delete inset.hidden; delete inset.locked;
+    inset.frame = "thick"; inset.frameColor = LAY_LENS_COLOR;
+    var iw = Math.round(layClamp(2.5 * side, 1.5 * side, Math.max(1.5 * side, page.w * 0.4)));
+    inset.w = iw; inset.h = iw;
+    var gap = 24;
+    if (r.right + gap + iw <= page.w) { inset.x = r.right + gap; inset.y = r.y; }
+    else if (r.x - gap - iw >= 0) { inset.x = r.x - gap - iw; inset.y = r.y; }
+    else if (r.bottom + gap + iw <= page.h) { inset.x = r.x; inset.y = r.bottom + gap; }
+    else if (r.y - gap - iw >= 0) { inset.x = r.x; inset.y = r.y - gap - iw; }
+    else { var spot = layPlaceRect(items, page, iw, iw); inset.x = spot.x; inset.y = spot.y; }
+    function line(id) {
+      return { id: id, kind: "arrow", route: "straight", heads: "none", width: 0.75,
+               color: LAY_LENS_COLOR, from: null, to: null, x: 0, y: 0,
+               ax: 0, ay: 0, bx: 1, by: 1, lensLine: frameId };
+    }
+    laySnapshot("magnify");
+    var at = items.indexOf(src);
+    items.splice(at + 1, 0, frame);
+    items.push(line(l1)); items.push(line(l2)); items.push(inset);
+    layLensSyncIn(items);
+    layClampAllItems();
+    laySetSelection([frameId]);
+    persist(); renderLayout();
+    layAnnounce("Added a magnified view: a frame on the picture, a larger copy of what is inside it, " +
+      "and two lines between them. Move or resize the frame to choose the region.");
+    return frameId;
+  }
+  function layMagnifySelected() {
+    var ids = laySelectedIds(), pick = null;
+    for (var i = 0; i < ids.length; i++) {
+      var it = layItemById(ids[i]);
+      if (it && it.kind === "image") pick = it;
+    }
+    if (!pick) { showToast("Select a picture to magnify a region of it."); return null; }
+    return layMagnify(pick.id);
+  }
+  function layRemoveMagnifier(id) {
+    var it = layItemById(id), frame = layLensOf(it) ? it : layLensFrameFor(id);
+    if (!frame) return;
+    var ln = layLensOf(frame), items = layItems(), drop = [frame.id, ln.inset];
+    for (var i = 0; i < items.length; i++)
+      if (items[i].kind === "arrow" && items[i].lensLine === frame.id) drop.push(items[i].id);
+    laySnapshot("remove magnified view");
+    for (i = items.length - 1; i >= 0; i--)
+      if (drop.indexOf(items[i].id) !== -1) items.splice(i, 1);
+    layDropOrphanGroups();
+    laySetSelection([ln.source]);
+    persist(); renderLayout();
+    layAnnounce("Removed the magnified view.");
+  }
   function layImageFrame(item) {
     var f = item.frame === "thin" || item.frame === "thick" ? item.frame : "none";
     return { kind: f, width: f === "none" ? 0 : f === "thick" ? 2 : 1,
@@ -28895,7 +29093,10 @@
         !maskMixed && segs[i].getAttribute("data-limg-cropshape") === mask ? "true" : "false");
     var crop = layImageCrop(item) || { l: 0, t: 0, r: 0, b: 0 };
     var cropIn = document.querySelectorAll("[data-limg-crop]");
+    var insetLocked = layLensIsInset(item);
     for (i = 0; i < cropIn.length; i++) {
+      cropIn[i].disabled = insetLocked;
+      setTip(cropIn[i], insetLocked ? "Set by the magnifier frame on the picture." : "");
       if (document.activeElement === cropIn[i]) continue;
       var side = cropIn[i].getAttribute("data-limg-crop");
       var same = agree(function (t) { var cc = layImageCrop(t) || { l: 0, t: 0, r: 0, b: 0 }; return cc[side]; });
@@ -29321,6 +29522,16 @@
       if (ids.indexOf(items[i].id) !== -1) { items.splice(i, 1); removed++; }
     layDropOrphanGroups();
     layArrowsDetachFrom(ids);
+    // A view loses its frame, its picture or its inset: the rest follows
+    // (the lines always; a frame whose picture or inset went becomes a
+    // plain box).
+    for (var li = items.length - 1; li >= 0; li--) {
+      var lfr = layLensOf(items[li]);
+      if (lfr && (ids.indexOf(lfr.source) !== -1 || ids.indexOf(lfr.inset) !== -1)) {
+        items.splice(li, 1); removed++;
+      }
+    }
+    layLensPrune(items);
     laySetSelection([]);
     persist(); renderLayout();
     if (returnFocus) layFocusViewport();
@@ -29657,6 +29868,12 @@
     var info = layItemSourceInfo(item);
     var src = info && info.chartId ? chartById(info.chartId) : null;
     var head = [];
+    if (item && (layLensOf(item) || layLensFrameFor(item.id)))
+      head.push({ label: "Remove the magnified view", key: "lay-unmagnify",
+        action: function () { layRemoveMagnifier(id); } });
+    else if (item && item.kind === "image")
+      head.push({ label: "Magnify a region", key: "lay-magnify",
+        action: function () { layMagnify(id); } });
     if (item && item.kind === "chart" &&
         PROJECT.charts.filter(function (c) { return !isLayoutTab(c); }).length > 1)
       head.push({ label: "Show a different chart here",
@@ -37986,7 +38203,8 @@
       { label: "Timeline", command: "insert-timeline", layoutOnly: true },
       { label: "Diagram wizards\u2026", command: "insert-wizard", layoutOnly: true },
       { label: "Diagram from text\u2026", command: "insert-diagram", layoutOnly: true },
-      { label: "Legend from the figure", command: "insert-legend", layoutOnly: true }
+      { label: "Legend from the figure", command: "insert-legend", layoutOnly: true },
+      { label: "Magnified view", command: "insert-magnify", layoutOnly: true }
     ],
     // Punch list 3 and 4. Which graph?, Check graph, Glossary and Label parts
     // were reachable only through one unlabelled 29px "?" inside the engine
@@ -38834,6 +39052,7 @@
     else if (command === "insert-arrow") layAddArrow();
     else if (command === "insert-shape") layAddShape("ellipse");
     else if (command === "insert-legend") layLegendFromFigure();
+    else if (command === "insert-magnify") layMagnifySelected();
     else if (command === "layout-reletter") layReletterPanels();
     else if (command === "layout-replace") showLayoutReplace();
     else if (command === "insert-timeline") layAddTimeline();
@@ -40724,6 +40943,8 @@
     exportLayoutsPdf: exportAllLayoutsPdf,
     copyActiveAsSvg: copyActiveAsSvg,
     copySelectionAsImage: layCopySelectionAsImage,
+    layMagnify: layMagnify,
+    layRemoveMagnifier: layRemoveMagnifier,
     render: render
   };
 
