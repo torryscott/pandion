@@ -140,8 +140,9 @@ await page.click('#ps-laddpart');
 await wait(200);
 const menu = await page.evaluate(() => Array.from(document.querySelectorAll('#ps-contextmenu button[data-context-action]'))
     .map(b => b.getAttribute('data-context-action')));
-ok(menu.join(',') === 'part-box,part-arrow,part-timeline,part-wizards,part-diagram,part-templates',
-   'Box, Arrow, Timeline, Diagram wizards, Diagram from text, Templates (' + menu.join(',') + ')');
+// Shape joined the menu with the shapes slice (layout-shapes-check pins it).
+ok(menu.join(',') === 'part-box,part-arrow,part-shape,part-timeline,part-wizards,part-diagram,part-templates',
+   'Box, Arrow, Shape, Timeline, Diagram wizards, Diagram from text, Templates (' + menu.join(',') + ')');
 await page.click('#ps-contextmenu button[data-context-action="part-wizards"]');
 await wait(400);
 const dlg = await page.evaluate(() => {

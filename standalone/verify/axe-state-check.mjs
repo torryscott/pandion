@@ -246,6 +246,28 @@ contract(await page.evaluate(() =>
     document.getElementById('ps-limg-barfields').style.display === ''),
     'the Image rail shows with its scale bar fields unfolded');
 await audit('Image rail');
+// The Box rail with its shape row, on a shape, and the Arrow rail on a
+// curved arrow with a free end (its Bend row shown).
+await page.evaluate(() => {
+    const c = window.PS_SHELL.chart();
+    c.items.push({ id: 'axeshape', kind: 'box', shape: 'hexagon', text: 'Step',
+                   x: 240, y: 20, w: 150, h: 90, fill: '#ffffff', border: 'thin', corner: 4 });
+    c.items.push({ id: 'axecurve', kind: 'arrow', from: { id: 'axeshape' }, to: null,
+                   route: 'curved', heads: 'end', width: 1.5, color: '#22364d',
+                   x: 0, y: 0, bx: 120, by: 160 });
+    window.PS_SHELL.selectLayoutItems(['axeshape']);
+});
+await page.waitForTimeout(250);
+contract(await page.evaluate(() =>
+    document.querySelectorAll('#ps-lbox-shapes button[data-lbox-shape]').length === 19),
+    'the Box rail lists the nineteen shapes');
+await audit('Shape rail');
+await page.evaluate(() => window.PS_SHELL.selectLayoutItems(['axecurve']));
+await page.waitForTimeout(250);
+contract(await page.evaluate(() =>
+    document.getElementById('ps-larrow-bend-row').style.display === ''),
+    'the Arrow rail shows Bend for a curved arrow with a free end');
+await audit('Curved arrow rail');
 
 console.log('case 5: row-filter popover and shared lower chart editor');
 await page.evaluate(() => window.PS_SHELL.setWorkspace('data'));

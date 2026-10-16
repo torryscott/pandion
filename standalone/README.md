@@ -19,6 +19,17 @@ punch lists are maintainer-local and not published with this repo.
   `export-formats-check` (the TIFF's tags, the two-page PDF, both
   clipboard copies), each red on the tree before it.
 
+- Shapes, attach anywhere, curved arrows (Oct 16, 2026): a box can wear
+  one of nineteen outlines (Add part > Shape, or the Box rail's Shape row;
+  a shape is a box, so fill, border, text, arrows, wizards and the file
+  work unchanged; text keeps inside the outline; brace and bracket are
+  lines that always draw). An arrow's end attaches to any item (chart
+  panel, image, text, timeline, shape) by drag or by the From and To
+  lists. Route > Curved draws a cubic that leaves attached ends square to
+  their sides (same-side ends loop around the outside) and bows a free end
+  by the Bend. Verified by `layout-shapes-check` (6 cases, control red
+  against the tree before it).
+
 - Image scale bars and frames (Oct 16, 2026): an image item's rail gains
   a Frame (none, thin, thick, any color, drawn around the painted picture)
   and, for a raster, a Scale bar from a size per pixel (nm, um, mm), a bar

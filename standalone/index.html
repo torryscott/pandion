@@ -1204,7 +1204,24 @@
     font-family: sans-serif; line-height: 1.25; text-align: center;
     white-space: pre-wrap; overflow-wrap: anywhere;
   }
-  .ps-lbox > span { display: block; max-width: 100%; }
+  .ps-lbox > span { display: block; max-width: 100%; position: relative; }
+  /* A shaped box: the outline is an svg under the text (Oct 2026). */
+  .ps-lbox { position: relative; }
+  .ps-lbox > svg.ps-lshape {
+    position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+    display: block; pointer-events: none; overflow: visible;
+  }
+  .ps-lbox-shapes { display: flex; flex-wrap: wrap; gap: 3px; }
+  .ps-lbox-shapes button {
+    width: 30px; height: 26px; padding: 2px; cursor: pointer;
+    color: var(--ps-ink-3); background: var(--ps-s0);
+    border: 1px solid var(--ps-l3); border-radius: var(--ps-r-sm);
+  }
+  .ps-lbox-shapes button[aria-pressed="true"] {
+    color: var(--ps-accent-ink); border-color: var(--ps-accent);
+    background: var(--ps-tint-2);
+  }
+  .ps-lbox-shapes svg { display: block; width: 100%; height: 100%; }
   .ps-litem[data-kind="arrow"] { pointer-events: none; }
   .ps-litem[data-kind="arrow"] > svg {
     display: block; overflow: visible; width: 100%; height: 100%;
@@ -5465,6 +5482,11 @@
         <div class="ps-inspector-section" id="ps-layout-box-section"
              style="display:none;">
           <span class="ps-inspector-section-title">Box</span>
+          <div class="ps-inspector-field">
+            <span class="ps-layout-field-label" id="ps-lbox-shape-label">Shape</span>
+            <div id="ps-lbox-shapes" class="ps-lbox-shapes" role="group"
+                 aria-labelledby="ps-lbox-shape-label"></div>
+          </div>
           <div class="ps-inspector-field ps-ltx-row">
             <span class="ps-layout-field-label">Fill</span>
             <div id="ps-lbox-fills" class="ps-ltx-swatches"></div>
@@ -5483,7 +5505,7 @@
                     aria-pressed="false" aria-label="Choose the border color"
                     data-tip="Border color"></button>
           </div>
-          <div class="ps-inspector-field ps-ltx-row">
+          <div class="ps-inspector-field ps-ltx-row" id="ps-lbox-corner-row">
             <span class="ps-layout-field-label" id="ps-lbox-corner-label">Corner</span>
             <input id="ps-lbox-corner" type="range" min="0" max="24" step="1"
                    aria-labelledby="ps-lbox-corner-label">
@@ -5499,7 +5521,16 @@
             <div class="ps-lunit-seg" role="group" aria-labelledby="ps-larrow-route-label">
               <button type="button" data-larrow-route="straight" aria-pressed="false">Straight</button>
               <button type="button" data-larrow-route="elbow" aria-pressed="false">Elbow</button>
+              <button type="button" data-larrow-route="curved" aria-pressed="false">Curved</button>
             </div>
+          </div>
+          <div class="ps-inspector-field ps-ltx-row" id="ps-larrow-bend-row"
+               style="display:none;">
+            <span class="ps-layout-field-label" id="ps-larrow-bend-label">Bend</span>
+            <input id="ps-larrow-bend" type="range" min="-1" max="1" step="0.05"
+                   aria-labelledby="ps-larrow-bend-label">
+            <input id="ps-larrow-bend-num" type="number" min="-1" max="1"
+                   step="0.05" aria-label="Bend of the curve, from minus one to one">
           </div>
           <div class="ps-inspector-field ps-ltx-row">
             <span class="ps-layout-field-label" id="ps-larrow-heads-label">Heads</span>
@@ -5566,7 +5597,7 @@
             </select>
           </label>
           <div class="ps-loader-hint">
-            Drag an arrow's end onto a box to attach it. An attached end follows its box.
+            Drag an arrow's end onto any item to attach it. An attached end follows its item.
           </div>
         </div>
         <!-- Image items (Oct 2026, from the Illustrations app): a frame

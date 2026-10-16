@@ -6051,26 +6051,30 @@
     var g = doc.createElementNS(ns, "g");
     var x = Number(item.x) || 0, y = Number(item.y) || 0;
     var w = Math.max(1, Number(item.w) || 150), h = Math.max(1, Number(item.h) || 44);
-    var bw = st.borderW;
-    var r = doc.createElementNS(ns, "rect");
-    // The canvas border is INSIDE the box (border-box); a stroke sits
-    // centred on the edge, so the rect is inset by half the stroke.
-    r.setAttribute("x", layNum2(x + bw / 2)); r.setAttribute("y", layNum2(y + bw / 2));
-    r.setAttribute("width", layNum2(Math.max(0.5, w - bw)));
-    r.setAttribute("height", layNum2(Math.max(0.5, h - bw)));
-    if (st.corner) r.setAttribute("rx", layNum2(Math.max(0, st.corner - bw / 2)));
-    r.setAttribute("fill", st.fill === "none" ? "none" : st.fill);
-    if (bw) {
-      r.setAttribute("stroke", st.borderColor);
-      r.setAttribute("stroke-width", String(bw));
-    }
-    g.appendChild(r);
+    var bw = st.borderW, shape = layBoxShape(item);
+    if (shape === "rect") {
+      var r = doc.createElementNS(ns, "rect");
+      // The canvas border is INSIDE the box (border-box); a stroke sits
+      // centred on the edge, so the rect is inset by half the stroke.
+      r.setAttribute("x", layNum2(x + bw / 2)); r.setAttribute("y", layNum2(y + bw / 2));
+      r.setAttribute("width", layNum2(Math.max(0.5, w - bw)));
+      r.setAttribute("height", layNum2(Math.max(0.5, h - bw)));
+      if (st.corner) r.setAttribute("rx", layNum2(Math.max(0, st.corner - bw / 2)));
+      r.setAttribute("fill", st.fill === "none" ? "none" : st.fill);
+      if (bw) {
+        r.setAttribute("stroke", st.borderColor);
+        r.setAttribute("stroke-width", String(bw));
+      }
+      g.appendChild(r);
+    } else layShapeInto(g, shape, st, x, y, w, h);
+    var text = layBoxTextValue(item);
+    if (!text) return g;
     var fs = st.fs, rot = layTextRotate(item);
     var font = (item.italic ? "italic " : "") + (item.bold ? "700" : "400") +
       " " + fs + "px sans-serif";
-    var inner = (layBoxTextRotated(item) ? h : w) - LAY_BOX_PAD_X * 2 - bw * 2;
-    var lines = wrapCaptionLines(String(item.text || "Box"),
-      Math.max(8, inner), fs, font);
+    var inset = shape === "rect" ? LAY_BOX_PAD_X : layShapeInset(shape, w);
+    var inner = (layBoxTextRotated(item) ? h : w) - inset * 2 - bw * 2;
+    var lines = wrapCaptionLines(text, Math.max(8, inner), fs, font);
     var t = doc.createElementNS(ns, "text");
     var cx = x + w / 2, cy = y + h / 2, lineH = fs * LAY_TEXT_LINE;
     var top = cy - lines.length * lineH / 2;
@@ -19921,6 +19925,7 @@
       showContextMenu(r.left, r.bottom + 4, [
         { label: "Box", key: "part-box", action: function () { layAddBox(); } },
         { label: "Arrow", key: "part-arrow", action: function () { layAddArrow(); } },
+        { label: "Shape", key: "part-shape", action: function () { layAddShape("ellipse"); } },
         { label: "Timeline", key: "part-timeline", action: function () { layAddTimeline(); } },
         "separator",
         { label: "Diagram wizards\u2026", key: "part-wizards",
@@ -22940,7 +22945,10 @@
       var tlNames = layTimelineLabelsText(item);
       name = tlNames ? ', "' + tlNames + '"' : ", no named ticks";
     } else {
-      kind = item.kind === "box" ? "Box" : "Text item";
+      kind = item.kind === "box"
+        ? (layBoxShape(item) === "rect" ? "Box"
+           : LAY_SHAPE_LABEL[layBoxShape(item)] + " shape")
+        : "Text item";
       var copy = String(item.text || "Text").replace(/\s+/g, " ").trim();
       if (copy.length > 60) copy = copy.slice(0, 57) + "\u2026";
       name = ', "' + copy + '"';
@@ -23580,6 +23588,218 @@
   function layHexOr(v, dflt) {
     return /^#[0-9a-fA-F]{3,8}$/.test(String(v || "")) ? v : dflt;
   }
+  // ---- shapes (Oct 2026, from the Illustrations app): a box may wear one
+  // of nineteen outlines. The shape is a FIELD on the box item (rect is the
+  // plain box), so fill, border, text, arrows, the wizards, copies and the
+  // file all work unchanged; only the outline and the text's inset differ.
+  var LAY_SHAPES = [["rect", "Rectangle"], ["ellipse", "Ellipse"],
+    ["pill", "Rounded box"], ["diamond", "Diamond"], ["triangle", "Triangle"],
+    ["hexagon", "Hexagon"], ["octagon", "Octagon"], ["star", "Star"],
+    ["parallelogram", "Parallelogram"], ["trapezoid", "Trapezoid"],
+    ["chevron", "Chevron"], ["block-arrow", "Block arrow"], ["cross", "Plus"],
+    ["callout", "Callout"], ["cylinder", "Cylinder"], ["cloud", "Cloud"],
+    ["cell", "Cell"], ["brace", "Brace"], ["bracket", "Bracket"]];
+  var LAY_SHAPE_LABEL = {};
+  for (var lsI = 0; lsI < LAY_SHAPES.length; lsI++)
+    LAY_SHAPE_LABEL[LAY_SHAPES[lsI][0]] = LAY_SHAPES[lsI][1];
+  // Drawn as a line with no fill, never filled.
+  var LAY_LINE_SHAPES = { brace: 1, bracket: 1 };
+  // The size a shape is born at from the menu; every other shape 150 x 90.
+  var LAY_SHAPE_SIZES = { pill: [150, 58], star: [120, 114], triangle: [136, 114],
+    brace: [24, 120], bracket: [20, 120], cross: [100, 100], cylinder: [106, 136],
+    "block-arrow": [166, 90], callout: [150, 92] };
+  function layBoxShape(item) {
+    return item && item.kind === "box" && LAY_SHAPE_LABEL[item.shape] &&
+      item.shape !== "rect" ? item.shape : "rect";
+  }
+  // How far the text keeps from the sides, so it stays inside the outline
+  // (a diamond's corners, a star's points); horizontal only, as the box's
+  // own padding is.
+  function layShapeInset(kind, w) {
+    switch (kind) {
+      case "ellipse": return 0.15 * w + 4;
+      case "diamond": return 0.24 * w;
+      case "triangle": return 0.22 * w;
+      case "hexagon": return 0.14 * w;
+      case "octagon": return 0.1 * w;
+      case "cloud": return 0.2 * w;
+      case "cell": return 0.16 * w;
+      case "star": return 0.3 * w;
+      case "chevron": return 0.24 * w;
+      case "block-arrow": return 0.08 * w;
+      case "parallelogram": return 0.2 * w;
+      case "trapezoid": return 0.18 * w;
+      case "cylinder": return 8;
+      default: return LAY_BOX_PAD_X;
+    }
+  }
+  // Catmull-Rom through the points as cubic curves (tension 0.5), closed.
+  function layShapeSmooth(pts) {
+    var n = pts.length, d = "M" + layNum2(pts[0].x) + " " + layNum2(pts[0].y);
+    for (var i = 0; i < n; i++) {
+      var p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n],
+          p3 = pts[(i + 2) % n];
+      d += " C" + layNum2(p1.x + (p2.x - p0.x) / 6) + " " + layNum2(p1.y + (p2.y - p0.y) / 6) +
+        " " + layNum2(p2.x - (p3.x - p1.x) / 6) + " " + layNum2(p2.y - (p3.y - p1.y) / 6) +
+        " " + layNum2(p2.x) + " " + layNum2(p2.y);
+    }
+    return d + " Z";
+  }
+  // The outline(s) of a shape in the box x y w h: [[d, filled], ...].
+  function layShapePaths(kind, x, y, w, h) {
+    var cx = x + w / 2, cy = y + h / 2, r = Math.min(w, h) / 2, i, pts = [], d;
+    function P(px, py) { return layNum2(px) + " " + layNum2(py); }
+    function poly(list) {
+      var out = "M" + P(list[0][0], list[0][1]);
+      for (var k = 1; k < list.length; k++) out += " L" + P(list[k][0], list[k][1]);
+      return out + " Z";
+    }
+    switch (kind) {
+      case "ellipse":
+        return [["M" + P(x, cy) + " A" + P(w / 2, h / 2) + " 0 1 0 " + P(x + w, cy) +
+          " A" + P(w / 2, h / 2) + " 0 1 0 " + P(x, cy) + " Z", true]];
+      case "pill":
+        return [["M" + P(x + r, y) + " H" + layNum2(x + w - r) +
+          " A" + P(r, r) + " 0 0 1 " + P(x + w, y + r) + " V" + layNum2(y + h - r) +
+          " A" + P(r, r) + " 0 0 1 " + P(x + w - r, y + h) + " H" + layNum2(x + r) +
+          " A" + P(r, r) + " 0 0 1 " + P(x, y + h - r) + " V" + layNum2(y + r) +
+          " A" + P(r, r) + " 0 0 1 " + P(x + r, y) + " Z", true]];
+      case "diamond":
+        return [[poly([[cx, y], [x + w, cy], [cx, y + h], [x, cy]]), true]];
+      case "triangle":
+        return [[poly([[cx, y], [x + w, y + h], [x, y + h]]), true]];
+      case "hexagon":
+        return [[poly([[x + 0.25 * w, y], [x + 0.75 * w, y], [x + w, cy],
+          [x + 0.75 * w, y + h], [x + 0.25 * w, y + h], [x, cy]]), true]];
+      case "octagon":
+        var c = 0.29 * Math.min(w, h);
+        return [[poly([[x + c, y], [x + w - c, y], [x + w, y + c], [x + w, y + h - c],
+          [x + w - c, y + h], [x + c, y + h], [x, y + h - c], [x, y + c]]), true]];
+      case "star":
+        for (i = 0; i < 10; i++) {
+          var a = -Math.PI / 2 + i * Math.PI / 5, f = i % 2 ? 0.42 : 1;
+          pts.push([cx + Math.cos(a) * w / 2 * f, cy + 0.04 * h + Math.sin(a) * h / 2 * f]);
+        }
+        return [[poly(pts), true]];
+      case "parallelogram":
+        return [[poly([[x + 0.2 * w, y], [x + w, y], [x + 0.8 * w, y + h], [x, y + h]]), true]];
+      case "trapezoid":
+        return [[poly([[x + 0.18 * w, y], [x + 0.82 * w, y], [x + w, y + h], [x, y + h]]), true]];
+      case "chevron":
+        return [[poly([[x, y], [x + 0.75 * w, y], [x + w, cy], [x + 0.75 * w, y + h],
+          [x, y + h], [x + 0.25 * w, cy]]), true]];
+      case "block-arrow":
+        return [[poly([[x, y + 0.27 * h], [x + 0.62 * w, y + 0.27 * h], [x + 0.62 * w, y],
+          [x + w, cy], [x + 0.62 * w, y + h], [x + 0.62 * w, y + 0.73 * h],
+          [x, y + 0.73 * h]]), true]];
+      case "cross":
+        var t = 0.17 * Math.min(w, h);
+        return [[poly([[cx - t, y], [cx + t, y], [cx + t, cy - t], [x + w, cy - t],
+          [x + w, cy + t], [cx + t, cy + t], [cx + t, y + h], [cx - t, y + h],
+          [cx - t, cy + t], [x, cy + t], [x, cy - t], [cx - t, cy - t]]), true]];
+      case "callout":
+        var bh = 0.78 * h, k = Math.min(8, bh / 3, w / 4);
+        return [["M" + P(x + k, y) + " H" + layNum2(x + w - k) +
+          " Q" + P(x + w, y) + " " + P(x + w, y + k) + " V" + layNum2(y + bh - k) +
+          " Q" + P(x + w, y + bh) + " " + P(x + w - k, y + bh) + " H" + layNum2(x + 0.36 * w) +
+          " L" + P(x + 0.16 * w, y + h) + " L" + P(x + 0.22 * w, y + bh) + " H" + layNum2(x + k) +
+          " Q" + P(x, y + bh) + " " + P(x, y + bh - k) + " V" + layNum2(y + k) +
+          " Q" + P(x, y) + " " + P(x + k, y) + " Z", true]];
+      case "cylinder":
+        var ry = Math.min(0.14 * h, 0.25 * w), rx = w / 2;
+        return [["M" + P(x, y + ry) + " A" + P(rx, ry) + " 0 0 1 " + P(x + w, y + ry) +
+          " V" + layNum2(y + h - ry) + " A" + P(rx, ry) + " 0 0 1 " + P(x, y + h - ry) + " Z", true],
+          ["M" + P(x, y + ry) + " A" + P(rx, ry) + " 0 0 0 " + P(x + w, y + ry), false]];
+      case "cloud":
+        for (i = 0; i < 9; i++) {
+          var ca = i * Math.PI * 2 / 9;
+          pts.push({ x: cx + 0.38 * w * Math.cos(ca), y: cy + 0.34 * h * Math.sin(ca) });
+        }
+        d = "M" + P(pts[0].x, pts[0].y);
+        for (i = 0; i < 9; i++) {
+          var q = pts[(i + 1) % 9], pcur = pts[i];
+          var chord = Math.sqrt((q.x - pcur.x) * (q.x - pcur.x) + (q.y - pcur.y) * (q.y - pcur.y));
+          d += " A" + P(0.62 * chord, 0.62 * chord) + " 0 0 1 " + P(q.x, q.y);
+        }
+        return [[d + " Z", true]];
+      case "cell":
+        for (i = 0; i < 18; i++) {
+          var ea = i * Math.PI * 2 / 18;
+          var kf = 1 + 0.035 * Math.sin(2 * ea + 0.6) + 0.022 * Math.sin(3 * ea + 1.7);
+          pts.push({ x: cx + Math.cos(ea) * w * kf / 2.07, y: cy + Math.sin(ea) * h * kf / 2.07 });
+        }
+        return [[layShapeSmooth(pts), true]];
+      case "brace":
+        var m = x + 0.5 * w;
+        return [["M" + P(x + w, y) + " Q" + P(m, y) + " " + P(m, y + 0.1 * h) +
+          " L" + P(m, y + 0.4 * h) + " Q" + P(m, cy) + " " + P(x, cy) +
+          " Q" + P(m, cy) + " " + P(m, y + 0.6 * h) + " L" + P(m, y + 0.9 * h) +
+          " Q" + P(m, y + h) + " " + P(x + w, y + h), false]];
+      case "bracket":
+        return [["M" + P(x + w, y) + " H" + layNum2(x) + " V" + layNum2(y + h) +
+          " H" + layNum2(x + w), false]];
+      default:
+        return [[poly([[x, y], [x + w, y], [x + w, y + h], [x, y + h]]), true]];
+    }
+  }
+  // The outline nodes into parent (an svg on the canvas, a g in the
+  // export). The stroke is centred on the path, so the paths are drawn
+  // half a stroke inside the box, as the plain box's rect is. A line
+  // shape always strokes: with its border off it would vanish.
+  function layShapeInto(parent, kind, st, x, y, w, h) {
+    var ns = "http://www.w3.org/2000/svg", doc = parent.ownerDocument;
+    var line = LAY_LINE_SHAPES[kind];
+    var bw = line ? Math.max(1, st.borderW) : st.borderW;
+    var pieces = layShapePaths(kind, x + bw / 2, y + bw / 2,
+      Math.max(1, w - bw), Math.max(1, h - bw));
+    for (var i = 0; i < pieces.length; i++) {
+      var path = doc.createElementNS(ns, "path");
+      path.setAttribute("class", "ps-lshape-path");
+      path.setAttribute("d", pieces[i][0]);
+      path.setAttribute("fill", pieces[i][1] && !line && st.fill !== "none" ? st.fill : "none");
+      if (bw) {
+        path.setAttribute("stroke", st.borderColor);
+        path.setAttribute("stroke-width", String(bw));
+        path.setAttribute("stroke-linejoin", "round");
+        if (line) path.setAttribute("stroke-linecap", "round");
+      }
+      parent.appendChild(path);
+    }
+  }
+  function layShapeSvg(item, st, w, h) {
+    var ns = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "ps-lshape");
+    svg.setAttribute("viewBox", "0 0 " + layNum2(w) + " " + layNum2(h));
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("aria-hidden", "true");
+    layShapeInto(svg, layBoxShape(item), st, 0, 0, w, h);
+    return svg;
+  }
+  // The rail's shape icons: each outline drawn small, in the current color.
+  function layShapeIconSvg(kind) {
+    var ns = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 28 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    var pieces = layShapePaths(kind, 3, 3, 22, 18), line = LAY_LINE_SHAPES[kind];
+    for (var i = 0; i < pieces.length; i++) {
+      var path = document.createElementNS(ns, "path");
+      path.setAttribute("d", pieces[i][0]);
+      path.setAttribute("fill", pieces[i][1] && !line ? "currentColor" : "none");
+      if (pieces[i][1] && !line) path.setAttribute("fill-opacity", "0.18");
+      path.setAttribute("stroke", "currentColor");
+      path.setAttribute("stroke-width", "1.2");
+      path.setAttribute("stroke-linejoin", "round");
+      svg.appendChild(path);
+    }
+    return svg;
+  }
+  function layBoxTextValue(item) {
+    return layBoxShape(item) === "rect" ? String(item.text || "Box")
+                                        : String(item.text || "");
+  }
   function layBoxFill(item) {
     var f = String(item.fill || "");
     if (f === "none" || f === "transparent") return "none";
@@ -23605,17 +23825,29 @@
     return Math.abs(layTextRotate(item)) >= 45;
   }
   function layBoxNode(item) {
-    var st = layBoxStyle(item);
+    var st = layBoxStyle(item), shape = layBoxShape(item);
     var box = mkEl("div", "ps-lbox");
-    box.style.background = st.fill === "none" ? "transparent" : st.fill;
-    box.style.border = st.borderW
-      ? st.borderW + "px solid " + st.borderColor : "0";
-    box.style.borderRadius = st.corner + "px";
+    if (shape === "rect") {
+      box.style.background = st.fill === "none" ? "transparent" : st.fill;
+      box.style.border = st.borderW
+        ? st.borderW + "px solid " + st.borderColor : "0";
+      box.style.borderRadius = st.corner + "px";
+    } else {
+      // The outline is an svg under the text; the div stays the hit area
+      // and the text's frame, padded to the shape's inset.
+      var bw = Number(item.w) || 150, bh = Number(item.h) || 44;
+      box.style.background = "transparent";
+      box.style.border = "0";
+      box.style.borderRadius = "0";
+      box.style.padding = LAY_BOX_PAD_Y + "px " +
+        layNum2(layShapeInset(shape, bw)) + "px";
+      box.appendChild(layShapeSvg(item, st, bw, bh));
+    }
     box.style.fontSize = st.fs + "px";
     box.style.fontWeight = item.bold ? "700" : "400";
     box.style.fontStyle = item.italic ? "italic" : "normal";
     box.style.color = layTextColor(item);
-    var span = mkEl("span", "", exportSafeText(item.text || "Box"));
+    var span = mkEl("span", "", exportSafeText(layBoxTextValue(item)));
     var rot = layTextRotate(item);
     if (rot) {
       // Rotation stays on the inner text, as for text items. A side
@@ -23674,7 +23906,9 @@
   function layArrowStyle(item) {
     return { width: layClamp(item.width == null ? 1.5 : item.width, 0.5, 6),
              color: layHexOr(item.color, "#22364d"),
-             route: item.route === "straight" ? "straight" : "elbow",
+             route: item.route === "straight" ? "straight"
+                  : item.route === "curved" ? "curved" : "elbow",
+             bend: layClamp(item.bend == null ? 0.25 : Number(item.bend) || 0, -1, 1),
              heads: item.heads === "none" || item.heads === "both" ||
                     item.heads === "inhibit" ? item.heads : "end",
              dashed: !!item.dashed,
@@ -23711,12 +23945,15 @@
     return dy >= 0 ? { x: cx, y: rect.y + rect.h, side: "b" }
                    : { x: cx, y: rect.y, side: "t" };
   }
+  // Any item but an arrow can hold an end (Oct 2026; boxes only before):
+  // a chart panel, an image, a text item, a timeline or a shape. A text
+  // item's box is its measured rect.
   function layArrowAnchorBox(ref) {
     if (!ref || !ref.id) return null;
     var it = layItemById(ref.id);
-    if (!it || it.kind !== "box") return null;
-    return { x: Number(it.x) || 0, y: Number(it.y) || 0,
-             w: Number(it.w) || 150, h: Number(it.h) || 44 };
+    if (!it || it.kind === "arrow") return null;
+    var r = layItemRect(it);
+    return { x: r.x, y: r.y, w: Math.max(1, r.w), h: Math.max(1, r.h) };
   }
   // Several arrows on one side of a box spread along it, in the order of
   // where their other ends are, so they never pile onto the side's centre
@@ -23781,9 +24018,36 @@
   // The polyline between two ends. An attached end must LEAVE its box
   // through the side it sits on, so a horizontal side gets a horizontal
   // first or last segment; a free end takes whatever the other end needs.
-  function layArrowPoints(A, B, route) {
+  // The outward normal of a side, for a curve leaving square to it.
+  function layArrowDir(side) {
+    return side === "r" ? { x: 1, y: 0 } : side === "l" ? { x: -1, y: 0 }
+         : side === "b" ? { x: 0, y: 1 } : side === "t" ? { x: 0, y: -1 } : null;
+  }
+  var LAY_ARROW_CURVE_N = 36;
+  function layArrowPoints(A, B, route, bend) {
     if (route === "straight")
       return [{ x: A.x, y: A.y }, { x: B.x, y: B.y }];
+    // A curve: one cubic whose attached ends leave square to their sides
+    // and whose free ends bow by the bend; sampled into a polyline so the
+    // heads, the trim, the label and the hit path need nothing new.
+    if (route === "curved") {
+      var dx = B.x - A.x, dy = B.y - A.y, L = Math.sqrt(dx * dx + dy * dy) || 1;
+      var k = Math.max(12, 0.42 * L), bd = (bend == null ? 0.25 : bend) * L;
+      var nx = -dy / L, ny = dx / L;
+      var da = layArrowDir(A.side), db = layArrowDir(B.side);
+      var c1 = da ? { x: A.x + da.x * k, y: A.y + da.y * k }
+                  : { x: A.x + dx / 3 + nx * bd, y: A.y + dy / 3 + ny * bd };
+      var c2 = db ? { x: B.x + db.x * k, y: B.y + db.y * k }
+                  : { x: A.x + 2 * dx / 3 + nx * bd, y: A.y + 2 * dy / 3 + ny * bd };
+      var curve = [];
+      for (var ci = 0; ci <= LAY_ARROW_CURVE_N; ci++) {
+        var t = ci / LAY_ARROW_CURVE_N, u = 1 - t;
+        curve.push({ x: u * u * u * A.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * B.x,
+                     y: u * u * u * A.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * B.y });
+      }
+      curve.curved = true;
+      return curve;
+    }
     // Both ends on the SAME side of their boxes (pinned there by a wizard
     // for an arrow that closes a loop): out past the outer edge, along,
     // and back in, so the loop runs around the outside instead of a Z
@@ -23836,7 +24100,7 @@
     // figure) leaves the end where it last was, as a free end.
     if (!ra && item.from) item.from = null;
     if (!rb && item.to) item.to = null;
-    var pts = layArrowPoints(A, B, st.route);
+    var pts = layArrowPoints(A, B, st.route, st.bend);
     var pad = layArrowHeadLen(st.width) + st.width + 6;
     // A label sits beside the line, so the item's box has to reach it.
     if (st.label)
@@ -23869,7 +24133,19 @@
     }
     if (clean.length === 1) clean.push({ x: clean[0].x + 0.01, y: clean[0].y });
     var len = layArrowHeadLen(st.width), half = len * 0.42, heads = [];
-    var bars = [];
+    var bars = [], curved = !!ends.pts.curved;
+    // A curve's samples sit closer than a head is long, so the trimmed
+    // line would run back past its own last sample: the samples inside a
+    // head's length are dropped first, at each end that wears one.
+    function dist(p1, p2) {
+      return Math.sqrt((p1.x - p2.x) * (p1.x - p2.x) + (p1.y - p2.y) * (p1.y - p2.y));
+    }
+    if (curved && st.heads !== "none") {
+      while (clean.length > 2 && dist(clean[clean.length - 2], clean[clean.length - 1]) < len + 1)
+        clean.splice(clean.length - 2, 1);
+      if (st.heads === "both")
+        while (clean.length > 2 && dist(clean[0], clean[1]) < len + 1) clean.splice(1, 1);
+    }
     function head(tip, prev) {
       var dx = tip.x - prev.x, dy = tip.y - prev.y;
       var L = Math.sqrt(dx * dx + dy * dy) || 1;
@@ -23899,7 +24175,19 @@
     // The label rides the longest segment: above a horizontal one, beside
     // a vertical one on the side away from the ends (a loop's outer run).
     var label = null;
-    if (st.label) {
+    if (st.label && curved) {
+      // On a curve the label sits at the middle sample, pushed out on the
+      // side the curve bows to (away from the chord), above when straight.
+      var mi = Math.floor(clean.length / 2), mp = clean[mi];
+      var cmx = (clean[0].x + clean[clean.length - 1].x) / 2;
+      var cmy = (clean[0].y + clean[clean.length - 1].y) / 2;
+      var ox = mp.x - cmx, oy = mp.y - cmy, oL = Math.sqrt(ox * ox + oy * oy);
+      if (oL < 2) { ox = 0; oy = -1; } else { ox /= oL; oy /= oL; }
+      var cfs = LAY_ARROW_LABEL_FS, coff = cfs * 0.6 + st.width / 2 + 3;
+      label = { x: mp.x + ox * coff, y: mp.y + oy * coff + cfs * 0.35,
+                anchor: ox > 0.5 ? "start" : ox < -0.5 ? "end" : "middle",
+                fs: cfs, text: st.label };
+    } else if (st.label) {
       var bi = 1, best = -1;
       for (i = 1; i < clean.length; i++) {
         var sl = Math.abs(clean[i].x - clean[i - 1].x) +
@@ -24000,10 +24288,23 @@
     t.textContent = exportSafeText(lb.text);
     return t;
   }
+  // What an arrow's end is attached to, for the rail's selects and the
+  // accessible names: a box or text item by its words, a chart by its
+  // name, an image, a timeline, a shape by its kind.
   function layBoxLabel(id) {
     var it = layItemById(id);
     if (!it) return null;
-    var t = String(it.text || "Box").replace(/\s+/g, " ").trim();
+    var t = "";
+    if (it.kind === "box" || it.kind === "text") t = String(it.text || "");
+    else if (it.kind === "chart") {
+      var ch = chartById(it.chartId);
+      t = ch ? (ch.name || "Untitled chart") : "Chart panel";
+    } else if (it.kind === "image") t = it.srcChart ? "Notebook snapshot" : "Image";
+    else if (it.kind === "timeline") t = "Timeline";
+    if (!t) t = it.kind === "box"
+      ? (layBoxShape(it) === "rect" ? "Box" : LAY_SHAPE_LABEL[layBoxShape(it)])
+      : "Text";
+    t = t.replace(/\s+/g, " ").trim();
     if (t.length > 40) t = t.slice(0, 37) + "…";
     return t;
   }
@@ -24019,7 +24320,7 @@
   }
   function layArrowTip(item) {
     return "Arrow" + layArrowEndsText(item) +
-      ". Drag an end onto a box to attach it.";
+      ". Drag an end onto any item to attach it.";
   }
   function layArrowReverse(item) {
     var f = item.from, ax = item.ax, ay = item.ay;
@@ -24039,8 +24340,8 @@
       h.style.left = layNum2(spec[i][1].x - item.x) + "px";
       h.style.top = layNum2(spec[i][1].y - item.y) + "px";
       setTip(h, spec[i][2]
-        ? "Attached to a box. Drag it away to free this end, or onto another box."
-        : "Drag onto a box to attach this end.");
+        ? "Attached. Drag it away to free this end, or onto another item."
+        : "Drag onto any item to attach this end.");
       node.appendChild(h);
     }
   }
@@ -24090,11 +24391,12 @@
         ? layArrowRef(idMap[it.to.id], it.to.side) : null;
     }
   }
+  // The topmost item under a point that an arrow's end could attach to.
   function layBoxAt(px, py, except) {
     var items = layItems();
     for (var i = items.length - 1; i >= 0; i--) {
       var it = items[i];
-      if (it.kind !== "box" || it === except) continue;
+      if (it.kind === "arrow" || it === except) continue;
       var r = layItemRect(it);
       if (px >= r.x && px <= r.right && py >= r.y && py <= r.bottom) return it;
     }
@@ -24110,7 +24412,10 @@
     var px = layClamp((e.clientX - box.left) / z, 0, p.w);
     var py = layClamp((e.clientY - box.top) / z, 0, p.h);
     var it = d.arrow, key = d.arrowEnd === "a" ? "from" : "to";
-    var target = layBoxAt(px, py, null);
+    // Never the item the other end already holds: an arrow from a box
+    // back onto itself has no side to leave from.
+    var otherRef = key === "from" ? it.to : it.from;
+    var target = layBoxAt(px, py, otherRef ? layItemById(otherRef.id) : null);
     if (target) it[key] = { id: target.id };
     else {
       it[key] = null;
@@ -24144,14 +24449,31 @@
     layAnnounce("Added a box. Double-click it to edit the text.");
     return id;
   }
-  // With a box selected the new arrow starts attached to it, free end to
+  // A shape is a box born with an outline and no text; the rail's shape
+  // row changes it afterward.
+  function layAddShape(kind) {
+    kind = LAY_SHAPE_LABEL[kind] ? kind : "ellipse";
+    var p = layPage(), items = layItems();
+    var size = LAY_SHAPE_SIZES[kind] || (kind === "rect" ? [150, 44] : [150, 90]);
+    var spot = layPlaceRect(items, p, size[0], size[1]);
+    var grew = spot.needH > p.h;
+    var id = layAddItem({ id: layNewItemId(), kind: "box", shape: kind, text: "",
+      fontSize: 13, x: spot.x, y: spot.y, w: size[0], h: size[1],
+      fill: "#ffffff", border: "thin", corner: 4 }, false, spot.needH);
+    layGrewNote(grew, spot.capped);
+    layAnnounce("Added " + (kind === "ellipse" ? "an ellipse" :
+      "a " + LAY_SHAPE_LABEL[kind].toLowerCase()) +
+      ". Pick another shape in the rail; double-click it to add text.");
+    return id;
+  }
+  // With an item selected the new arrow starts attached to it, free end to
   // the right; otherwise a free arrow lands in clear space.
   function layAddArrow() {
     var p = layPage(), items = layItems();
     var sel = laySelectedIds(), fromBox = null;
     for (var i = 0; i < sel.length; i++) {
       var s = layItemById(sel[i]);
-      if (s && s.kind === "box") fromBox = s;
+      if (s && s.kind !== "arrow") fromBox = s;
     }
     var item = { id: layNewItemId(), kind: "arrow", route: "elbow",
                  heads: "end", width: 1.5, color: "#22364d",
@@ -24171,7 +24493,7 @@
     var id = layAddItem(item, false, p.h);
     layAnnounce(fromBox
       ? "Added an arrow from the selected box. Drag its free end onto another box to attach it."
-      : "Added an arrow. Drag either end onto a box to attach it.");
+      : "Added an arrow. Drag either end onto any item to attach it.");
     return id;
   }
   function layBoxSyncControls(items) {
@@ -24199,6 +24521,15 @@
       segs[i].setAttribute("aria-pressed",
         !borderMixed && segs[i].getAttribute("data-lbox-border") === border
           ? "true" : "false");
+    var shape = layBoxShape(item), shapeMixed = !agree(layBoxShape);
+    var shapeBtns = document.querySelectorAll("[data-lbox-shape]");
+    for (i = 0; i < shapeBtns.length; i++)
+      shapeBtns[i].setAttribute("aria-pressed",
+        !shapeMixed && shapeBtns[i].getAttribute("data-lbox-shape") === shape
+          ? "true" : "false");
+    // Corners belong to the plain box; the other outlines have their own.
+    var cornerRow = el("ps-lbox-corner-row");
+    if (cornerRow) cornerRow.style.display = shape === "rect" ? "" : "none";
     var corner = layBoxStyle(item).corner;
     var cornerMixed = !agree(function (t) { return layBoxStyle(t).corner; });
     var rg = el("ps-lbox-corner"), nm = el("ps-lbox-corner-num");
@@ -24217,6 +24548,22 @@
     }
     var routeMixed = !agree(function (t) { return layArrowStyle(t).route; });
     var headsMixed = !agree(function (t) { return layArrowStyle(t).heads; });
+    // The bend matters only on a curve with a free end: attached ends
+    // leave square to their sides and ignore it.
+    var bendRow = el("ps-larrow-bend-row");
+    if (bendRow) {
+      var anyFree = false;
+      for (var bi0 = 0; bi0 < items.length; bi0++)
+        if (!items[bi0].from || !items[bi0].to) anyFree = true;
+      bendRow.style.display = !routeMixed && st.route === "curved" && anyFree ? "" : "none";
+      var bendMixed = !agree(function (t) { return layArrowStyle(t).bend; });
+      var brg = el("ps-larrow-bend"), bnm = el("ps-larrow-bend-num");
+      if (brg && document.activeElement !== brg) brg.value = String(st.bend);
+      if (bnm && document.activeElement !== bnm) {
+        if (bendMixed) { bnm.value = ""; bnm.placeholder = "Mixed"; }
+        else { bnm.value = String(st.bend); bnm.placeholder = ""; }
+      }
+    }
     var segs = document.querySelectorAll("[data-larrow-route]"), i;
     for (i = 0; i < segs.length; i++)
       segs[i].setAttribute("aria-pressed",
@@ -24268,7 +24615,7 @@
     // The attachment selects list every box by its text. Meaningful for
     // ONE arrow; a set of arrows keeps them disabled with the reason.
     var sels = [["ps-larrow-from", "from"], ["ps-larrow-to", "to"]];
-    var boxes = layItems().filter(function (b) { return b.kind === "box"; });
+    var boxes = layItems().filter(function (b) { return b.kind !== "arrow"; });
     for (i = 0; i < sels.length; i++) {
       var sel = el(sels[i][0]);
       if (!sel) continue;
@@ -24316,6 +24663,22 @@
       });
       fills.appendChild(b);
     })(LAY_BOX_FILLS[i]);
+    var shapesRow = el("ps-lbox-shapes");
+    if (shapesRow) for (i = 0; i < LAY_SHAPES.length; i++) (function (kind, label) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("data-lbox-shape", kind);
+      b.setAttribute("aria-label", label);
+      b.setAttribute("aria-pressed", "false");
+      b.appendChild(layShapeIconSvg(kind));
+      setTip(b, label);
+      b.addEventListener("click", function () {
+        layPartApply(layBoxTargets(), "box shape", null, function (it) {
+          if (kind === "rect") delete it.shape; else it.shape = kind;
+        });
+      });
+      shapesRow.appendChild(b);
+    })(LAY_SHAPES[i][0], LAY_SHAPES[i][1]);
     layWireCustomChip("ps-lbox-fillcustom", layBoxTargets, "fill", "box fill", "#ffffff");
     layWireCustomChip("ps-lbox-bordercolor", layBoxTargets, "borderColor", "box border color", "#22364d");
     layWireCustomChip("ps-larrow-custom", layArrowTargets, "color", "arrow color", "#22364d");
@@ -24397,6 +24760,10 @@
     wirePair("ps-lbox-corner", "ps-lbox-corner-num", layBoxTargets,
       "box corner", "lbox-corner", function (it, v) {
         it.corner = layClamp(Math.round(v), 0, 24);
+      });
+    wirePair("ps-larrow-bend", "ps-larrow-bend-num", layArrowTargets,
+      "arrow bend", "larrow-bend", function (it, v) {
+        it.bend = layClamp(Math.round(v * 20) / 20, -1, 1);
       });
     var routes = document.querySelectorAll("[data-larrow-route]");
     for (i = 0; i < routes.length; i++) (function (btn) {
@@ -26558,7 +26925,8 @@
   }
   function layMinSize(item) {
     if (item.kind === "image") return { w: 24, h: 24 };
-    if (item.kind === "box") return { w: 36, h: 22 };
+    if (item.kind === "box")
+      return LAY_LINE_SHAPES[layBoxShape(item)] ? { w: 10, h: 22 } : { w: 36, h: 22 };
     if (item.kind === "timeline") return { w: 80, h: 40 };
     // The minimum keeps the chart's SHAPE. A flat 120 by 80 is 1.5 against
     // the engine's 1.469, so a figure scaled onto a small page hit the floor
@@ -29357,6 +29725,12 @@
       // text does not jump when the field opens.
       ta.style.width = "100%"; ta.style.height = "100%";
       ta.style.textAlign = "center"; ta.style.boxSizing = "border-box";
+      // A shape's text keeps its inset while it is typed, so the words
+      // wrap where they will sit.
+      var editShape = layBoxShape(item);
+      if (editShape !== "rect")
+        ta.style.padding = LAY_BOX_PAD_Y + "px " +
+          layNum2(layShapeInset(editShape, Number(item.w) || 150)) + "px";
     }
     itemEl.removeAttribute("aria-hidden");
     itemEl.innerHTML = "";
@@ -31113,7 +31487,8 @@
          ? (srcInfo && srcInfo.name ? "Chart panel - live" : "Chart panel")
          : one.kind === "image"
          ? (srcInfo ? "Notebook snapshot" : "Image item")
-         : one.kind === "box" ? "Box"
+         : one.kind === "box"
+         ? (layBoxShape(one) === "rect" ? "Box" : LAY_SHAPE_LABEL[layBoxShape(one)])
          : one.kind === "timeline" ? "Timeline"
          : one.kind === "arrow" ? "Arrow" : "Text item")
       : ids.length + " selected items";
@@ -36227,6 +36602,7 @@
       { label: "Image\u2026", command: "insert-image", layoutOnly: true },
       { label: "Box", command: "insert-box", layoutOnly: true },
       { label: "Arrow", command: "insert-arrow", layoutOnly: true },
+      { label: "Shape", command: "insert-shape", layoutOnly: true },
       { label: "Timeline", command: "insert-timeline", layoutOnly: true },
       { label: "Diagram wizards\u2026", command: "insert-wizard", layoutOnly: true },
       { label: "Diagram from text\u2026", command: "insert-diagram", layoutOnly: true }
@@ -37075,6 +37451,7 @@
     else if (command === "insert-image") el("ps-laddimage").click();
     else if (command === "insert-box") layAddBox();
     else if (command === "insert-arrow") layAddArrow();
+    else if (command === "insert-shape") layAddShape("ellipse");
     else if (command === "insert-timeline") layAddTimeline();
     else if (command === "insert-wizard") showLayoutWizards();
     else if (command === "insert-diagram") showLayoutWizards("diagram");
