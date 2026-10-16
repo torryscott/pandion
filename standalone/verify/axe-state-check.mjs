@@ -289,6 +289,19 @@ contract(await page.evaluate(() =>
     !!document.querySelector('#ps-layout-layers .ps-llayer-locked')),
     'the Layers list shows hidden and locked rows');
 await audit('Layers list');
+// The Drawing rail on a brushed path (its brush rows and colors shown).
+await page.evaluate(() => {
+    const c = window.PS_SHELL.chart();
+    c.items.push({ id: 'axepath', kind: 'path', x: 60, y: 300, w: 220, h: 80, closed: false, smooth: true,
+                   points: [[0, 1], [0.3, 0], [0.7, 1], [1, 0]], stroke: '#22364d', width: 1.5, brush: 'dna' });
+    window.PS_SHELL.selectLayoutItems(['axepath']);
+});
+await page.waitForTimeout(250);
+contract(await page.evaluate(() =>
+    document.getElementById('ps-layout-path-section').style.display === '' &&
+    document.getElementById('ps-lpath-brush-rows').style.display === ''),
+    'the Drawing rail shows its brush rows for a brushed path');
+await audit('Drawing rail');
 await page.evaluate(() => {
     const c = window.PS_SHELL.chart();
     delete c.items.find(i => i.id === 'axeimg').hidden;

@@ -19,6 +19,17 @@ punch lists are maintainer-local and not published with this repo.
   `export-formats-check` (the TIFF's tags, the two-page PDF, both
   clipboard copies), each red on the tree before it.
 
+- Drawing: pen, pencil, node reshaping, brushes (Oct 16, 2026): a path
+  item keeps its points as fractions of its box; the pen places points by
+  clicks (back on the first point closes; double-click, Enter or Escape
+  finish), the pencil records a drag and simplifies it (Douglas-Peucker,
+  halves for a ring whose ends meet), node handles drag, Alt-click
+  removes, double-click the line inserts; the Drawing rail sets curve,
+  closed, line, width, dashes, heads, fill and a brush (membrane, DNA,
+  actin, microtubule, beads) drawn in place of the stroke on the canvas
+  and in the file. Verified by `layout-path-check` (5 cases, real pointer
+  gestures; control red against the tree before it).
+
 - Magnified views (Oct 16, 2026): Magnify a region on a picture adds a red
   frame on it, an inset copy cropped to the frame's region beside it, and
   two headless lines between them; every render and export re-reads the

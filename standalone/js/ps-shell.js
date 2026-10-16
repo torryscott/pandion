@@ -6231,6 +6231,10 @@
         put(layoutArrowNode(doc, item), item);
         continue;
       }
+      if (item.kind === "path") {
+        put(layoutPathNode(doc, item), item);
+        continue;
+      }
       if (item.kind === "timeline") {
         put(layoutTimelineNode(doc, item), item);
         continue;
@@ -20019,6 +20023,8 @@
         { label: "Box", key: "part-box", action: function () { layAddBox(); } },
         { label: "Arrow", key: "part-arrow", action: function () { layAddArrow(); } },
         { label: "Shape", key: "part-shape", action: function () { layAddShape("ellipse"); } },
+        { label: "Pen (click points)", key: "part-pen", action: function () { layStartDraw("pen"); } },
+        { label: "Pencil (draw freehand)", key: "part-pencil", action: function () { layStartDraw("pencil"); } },
         { label: "Timeline", key: "part-timeline", action: function () { layAddTimeline(); } },
         "separator",
         { label: "Diagram wizards\u2026", key: "part-wizards",
@@ -23033,6 +23039,11 @@
       var imgBar = layScaleBarGeom(item);
       if (layImageFrame(item).width) name += ", framed";
       if (imgBar) name += ", scale bar " + imgBar.text;
+    } else if (item.kind === "path") {
+      kind = item.closed ? "Drawn shape" : "Drawn line";
+      var pn = Array.isArray(item.points) ? item.points.length : 0;
+      name = ", " + pn + (pn === 1 ? " node" : " nodes") +
+        (layPathStyle(item).brush !== "none" ? ", " + layPathStyle(item).brush + " brush" : "");
     } else if (item.kind === "arrow" && item.lensLine) {
       kind = "Magnifier line";
     } else if (item.kind === "box" && layLensOf(item)) {
@@ -24606,7 +24617,8 @@
     return Math.max(-180, Math.min(180, Math.round(r)));
   }
   function layTurnableKind(item) {
-    return item && (item.kind === "box" || item.kind === "image" || item.kind === "timeline");
+    return item && (item.kind === "box" || item.kind === "image" ||
+                    item.kind === "timeline" || item.kind === "path");
   }
   function layTurnTargets() {
     var ids = laySelectedIds(), out = [];
@@ -24667,6 +24679,84 @@
     var defs = doc.createElementNS(ns, "defs");
     defs.appendChild(lg);
     return defs;
+  }
+  function layPathSyncControls(items) {
+    var item = items[0], st = layPathStyle(item), i;
+    function agree(read) {
+      for (var k = 1; k < items.length; k++)
+        if (read(items[k]) !== read(items[0])) return false;
+      return true;
+    }
+    function seg(attr, value, mixed) {
+      var btns = document.querySelectorAll("[" + attr + "]");
+      for (var b = 0; b < btns.length; b++)
+        btns[b].setAttribute("aria-pressed", !mixed && btns[b].getAttribute(attr) === value ? "true" : "false");
+    }
+    seg("data-lpath-smooth", st.smooth ? "smooth" : "straight", !agree(function (t) { return !!t.smooth; }));
+    seg("data-lpath-closed", st.closed ? "closed" : "open", !agree(function (t) { return !!t.closed; }));
+    seg("data-lpath-dash", st.dashed ? "dashed" : "solid", !agree(function (t) { return !!t.dashed; }));
+    seg("data-lpath-heads", st.heads, !agree(function (t) { return layPathStyle(t).heads; }));
+    seg("data-lpath-brush", st.brush, !agree(function (t) { return layPathStyle(t).brush; }));
+    layPaintCustomChip("ps-lpath-stroke", st.stroke === "none" ? "#ffffff" : st.stroke, false);
+    layPaintCustomChip("ps-lpath-fill", st.fill === "none" ? "#ffffff" : st.fill, false);
+    layPaintCustomChip("ps-lpath-brushcolor", st.brushColor, false);
+    layPaintCustomChip("ps-lpath-brushcolor2", st.brushColor2, false);
+    var rg = el("ps-lpath-width"), nm = el("ps-lpath-width-num");
+    var wMixed = !agree(function (t) { return layPathStyle(t).width; });
+    if (rg && document.activeElement !== rg) rg.value = String(st.width);
+    if (nm && document.activeElement !== nm) {
+      if (wMixed) { nm.value = ""; nm.placeholder = "Mixed"; } else { nm.value = String(st.width); nm.placeholder = ""; }
+    }
+    var bs = el("ps-lpath-brushsize"), bn = el("ps-lpath-brushsize-num"), pct = Math.round(st.brushSize * 100);
+    if (bs && document.activeElement !== bs) bs.value = String(pct);
+    if (bn && document.activeElement !== bn) bn.value = String(pct);
+    var headsRow = el("ps-lpath-heads-row"), fillRow = el("ps-lpath-fill-row");
+    var lineRows = el("ps-lpath-line-rows"), brushRows = el("ps-lpath-brush-rows");
+    var second = el("ps-lpath-brushcolor2");
+    if (headsRow) headsRow.style.display = !st.closed && st.brush === "none" ? "" : "none";
+    if (fillRow) fillRow.style.display = st.closed ? "" : "none";
+    if (lineRows) lineRows.style.display = st.brush === "none" ? "" : "none";
+    if (brushRows) brushRows.style.display = st.brush === "none" ? "none" : "";
+    if (second) second.style.display = LAY_BRUSH_SECOND[st.brush] ? "" : "none";
+  }
+  function layWirePathControls(wirePair) {
+    var i;
+    function seg(attr, label, fn) {
+      var btns = document.querySelectorAll("[" + attr + "]");
+      for (var b = 0; b < btns.length; b++) (function (btn) {
+        btn.addEventListener("click", function () {
+          var v = btn.getAttribute(attr);
+          layPartApply(layPathTargets(), label, null, function (it) { fn(it, v); });
+        });
+      })(btns[b]);
+    }
+    seg("data-lpath-smooth", "drawing curve", function (it, v) { it.smooth = v === "smooth"; });
+    seg("data-lpath-closed", "drawing closed", function (it, v) {
+      it.closed = v === "closed";
+      if (it.closed && (!it.fill || it.fill === "none")) it.fill = LAY_PATH_FILL;
+    });
+    seg("data-lpath-dash", "drawing line", function (it, v) { it.dashed = v === "dashed"; });
+    seg("data-lpath-heads", "drawing heads", function (it, v) { it.heads = v; });
+    seg("data-lpath-brush", "brush", function (it, v) {
+      if (v === "none") delete it.brush; else it.brush = v;
+      delete it.brushColor; delete it.brushColor2;
+    });
+    layWireCustomChip("ps-lpath-stroke", layPathTargets, "stroke", "drawing line color", LAY_PATH_STROKE);
+    layWireCustomChip("ps-lpath-fill", layPathTargets, "fill", "drawing fill", LAY_PATH_FILL);
+    layWireCustomChip("ps-lpath-brushcolor", layPathTargets, "brushColor", "brush color", "#efc47d");
+    layWireCustomChip("ps-lpath-brushcolor2", layPathTargets, "brushColor2", "brush second color", "#902634");
+    wirePair("ps-lpath-width", "ps-lpath-width-num", layPathTargets, "drawing width", "lpath-width",
+      function (it, v) { it.width = layClamp(Math.round(v * 4) / 4, 0.25, 8); });
+    wirePair("ps-lpath-brushsize", "ps-lpath-brushsize-num", layPathTargets, "brush size", "lpath-brushsize",
+      function (it, v) { it.brushSize = layClamp(Math.round(v / 5) * 5, 40, 300) / 100; });
+    var noFill = el("ps-lpath-nofill");
+    if (noFill) noFill.addEventListener("click", function () {
+      layPartApply(layPathTargets(), "drawing fill", null, function (it) { it.fill = "none"; });
+    });
+    var noStroke = el("ps-lpath-nostroke");
+    if (noStroke) noStroke.addEventListener("click", function () {
+      layPartApply(layPathTargets(), "drawing line color", null, function (it) { it.stroke = "none"; });
+    });
   }
   function layBoxTextValue(item) {
     if (item.text == null) return layBoxShape(item) === "rect" ? "Box" : "";
@@ -25193,6 +25283,7 @@
       t = ch ? (ch.name || "Untitled chart") : "Chart panel";
     } else if (it.kind === "image") t = layLensIsInset(it) ? "Magnified view" : it.srcChart ? "Notebook snapshot" : "Image";
     else if (it.kind === "timeline") t = "Timeline";
+    else if (it.kind === "path") t = it.closed ? "Drawn shape" : "Drawn line";
     else if (it.kind === "box" && layLensOf(it)) t = "Magnifier frame";
     else if (it.kind === "arrow") {
       var al = layArrowStyle(it).label;
@@ -25708,6 +25799,7 @@
       function (it) { return layScaleBarStyle(it).perPixel; });
     wireImageNum("ps-limg-len", "scale bar length", "sbLength",
       function (it) { return layScaleBarStyle(it).length; });
+    layWirePathControls(wirePair);
     var unitSel = el("ps-limg-unit");
     if (unitSel) unitSel.addEventListener("change", function () {
       var v = LAY_SB_UNITS[unitSel.value] ? unitSel.value : "um";
@@ -27984,10 +28076,12 @@
   // resize, proportional default); text items self-size.
   function laySizedKind(item) {
     return item && (item.kind === "chart" || item.kind === "image" ||
-                    item.kind === "box" || item.kind === "timeline");
+                    item.kind === "box" || item.kind === "timeline" ||
+                    item.kind === "path");
   }
   function layMinSize(item) {
     if (item.kind === "image") return { w: 24, h: 24 };
+    if (item.kind === "path") return { w: 2, h: 2 };
     if (item.kind === "box")
       return LAY_LINE_SHAPES[layBoxShape(item)] ? { w: 10, h: 22 } : { w: 36, h: 22 };
     if (item.kind === "timeline") return { w: 80, h: 40 };
@@ -28165,6 +28259,7 @@
     var items = layItems();
     for (var i = 0; i < items.length; i++)
       if (!items[i].hidden) canvas.appendChild(layBuildItem(items[i]));
+    if (LAY_DRAW) layDrawPreview();
     var semanticItems = el("ps-layout-options");
     semanticItems.innerHTML = "";
     for (var oi = 0; oi < items.length; oi++) {
@@ -28375,6 +28470,7 @@
       if (item.kind === "text")
         layAttachRotateHandle(node, item, node.__ltxFrame || null);
       if (item.kind === "arrow" && primary) layAttachArrowEnds(node, item);
+      if (item.kind === "path" && primary && !item.locked) layAttachPathNodes(node, item);
       node.appendChild(layMiniBar(item));
     }
   }
@@ -28478,6 +28574,17 @@
       }
       elI.appendChild(tlSvg);
       setTip(elI, "Timeline. Drag a tick along the line; double-click the line to add one.");
+    } else if (item.kind === "path") {
+      elI.style.width = layNum2(Math.max(1, Number(item.w) || 1)) + "px";
+      elI.style.height = layNum2(Math.max(1, Number(item.h) || 1)) + "px";
+      var pathSvg = layPathSvg(item, selected), pathTurn = layItemTurn(item);
+      if (pathTurn) {
+        pathSvg.style.transform = "rotate(" + pathTurn + "deg)";
+        pathSvg.style.transformOrigin = "center center";
+      }
+      elI.appendChild(pathSvg);
+      setTip(elI, (item.closed ? "Drawn shape." : "Drawn line.") +
+        " Drag a node to reshape; Alt-click a node removes it; double-click the line adds one.");
     } else if (item.kind === "arrow") {
       // The sync re-derives the box from the attached boxes, so the
       // position set above (from the stored x/y) is re-read here: a
@@ -28906,6 +29013,521 @@
     laySetSelection([ln.source]);
     persist(); renderLayout();
     layAnnounce("Removed the magnified view.");
+  }
+  // ---- drawn paths: the pen, the pencil, node reshaping and brushes
+  // (Oct 2026, from the Illustrations app). A PATH item keeps its points as
+  // fractions of its box, so the corner handle scales it like any sized
+  // item; the pen places points by clicks (a click back on the first point
+  // closes it), the pencil records a drag and simplifies it; a selected
+  // path shows a handle per node to drag, Alt-click removes one, a
+  // double-click on the line adds one. A BRUSH draws marks along the path
+  // in place of its stroke: a membrane's lipid heads, a DNA double helix,
+  // actin's beaded strands, a microtubule's rows, plain beads.
+  var LAY_DRAW = null;
+  var LAY_PATH_FILL = "#eef4fc", LAY_PATH_STROKE = "#22364d";
+  var LAY_BRUSHES = ["none", "membrane", "dna", "actin", "microtubule", "beads"];
+  var LAY_BRUSH_COLOR = { membrane: "#efc47d", dna: "#2d5c94", actin: "#d35a80",
+                          microtubule: "#5bb1ba", beads: "#e18e4c" };
+  var LAY_BRUSH_SECOND = { dna: "#902634", microtubule: "#2d5c94", actin: "#a83d63" };
+  var LAY_BRUSH_UNIT = 3.78;   // one donor millimetre, in page pixels
+  function layPathStyle(item) {
+    var brush = LAY_BRUSHES.indexOf(item.brush) > 0 ? item.brush : "none";
+    var color = layHexOr(item.brushColor, LAY_BRUSH_COLOR[brush] || "#888888");
+    return { closed: !!item.closed, smooth: !!item.smooth,
+             fill: item.fill === "none" || !item.fill ? "none" : layHexOr(item.fill, LAY_PATH_FILL),
+             stroke: item.stroke === "none" ? "none" : layHexOr(item.stroke, LAY_PATH_STROKE),
+             width: layClamp(item.width == null ? 1.5 : Number(item.width) || 0, 0.25, 8),
+             dashed: !!item.dashed,
+             heads: item.heads === "end" || item.heads === "both" ? item.heads : "none",
+             brush: brush,
+             brushSize: layClamp(item.brushSize == null ? 1 : Number(item.brushSize) || 1, 0.4, 3),
+             brushColor: color,
+             brushColor2: layHexOr(item.brushColor2, LAY_BRUSH_SECOND[brush] || layShade(color, -0.25)) };
+  }
+  // The points on the page.
+  function layPathPoints(item) {
+    var x = Number(item.x) || 0, y = Number(item.y) || 0;
+    var w = Number(item.w) || 1, h = Number(item.h) || 1, out = [];
+    var pts = Array.isArray(item.points) ? item.points : [];
+    for (var i = 0; i < pts.length; i++)
+      out.push({ x: x + (Number(pts[i][0]) || 0) * w, y: y + (Number(pts[i][1]) || 0) * h });
+    return out;
+  }
+  // A box that hugs page points (a flat dimension widened to 2 px about
+  // its middle), the points written back as 5-decimal fractions.
+  function layPathFit(item, pts) {
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, i;
+    for (i = 0; i < pts.length; i++) {
+      minX = Math.min(minX, pts[i].x); maxX = Math.max(maxX, pts[i].x);
+      minY = Math.min(minY, pts[i].y); maxY = Math.max(maxY, pts[i].y);
+    }
+    if (!isFinite(minX)) { minX = 0; maxX = 2; minY = 0; maxY = 2; }
+    if (maxX - minX < 2) { var cxm = (minX + maxX) / 2; minX = cxm - 1; maxX = cxm + 1; }
+    if (maxY - minY < 2) { var cym = (minY + maxY) / 2; minY = cym - 1; maxY = cym + 1; }
+    item.x = Math.round(minX * 100) / 100; item.y = Math.round(minY * 100) / 100;
+    item.w = Math.round((maxX - minX) * 100) / 100; item.h = Math.round((maxY - minY) * 100) / 100;
+    item.points = [];
+    for (i = 0; i < pts.length; i++)
+      item.points.push([Math.round((pts[i].x - minX) / item.w * 100000) / 100000,
+                        Math.round((pts[i].y - minY) / item.h * 100000) / 100000]);
+  }
+  function layPathFrom(pts, style) {
+    var item = { id: layNewItemId(), kind: "path", points: [], x: 0, y: 0, w: 2, h: 2,
+                 closed: !!style.closed, smooth: !!style.smooth,
+                 fill: style.closed ? LAY_PATH_FILL : "none",
+                 stroke: LAY_PATH_STROKE, width: 1.5 };
+    layPathFit(item, pts);
+    return item;
+  }
+  // Catmull-Rom (tension 0.5) through the points; the ends clamp when the
+  // path is open.
+  function layPathCubics(pts, closed) {
+    var n = pts.length, out = [];
+    if (n < 2) return out;
+    var segs = closed ? n : n - 1;
+    for (var i = 0; i < segs; i++) {
+      var p1 = pts[i], p2 = pts[(i + 1) % n];
+      var p0 = closed ? pts[(i - 1 + n) % n] : pts[Math.max(0, i - 1)];
+      var p3 = closed ? pts[(i + 2) % n] : pts[Math.min(n - 1, i + 2)];
+      out.push([p1, { x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6 },
+                { x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6 }, p2]);
+    }
+    return out;
+  }
+  function layPathD(pts, closed, smooth, ox, oy) {
+    ox = ox || 0; oy = oy || 0;
+    if (!pts.length) return "";
+    var d = "M" + layNum2(pts[0].x + ox) + " " + layNum2(pts[0].y + oy), i;
+    if (smooth && pts.length > 2) {
+      var cubics = layPathCubics(pts, closed);
+      for (i = 0; i < cubics.length; i++) {
+        var c = cubics[i];
+        d += " C" + layNum2(c[1].x + ox) + " " + layNum2(c[1].y + oy) + " " +
+          layNum2(c[2].x + ox) + " " + layNum2(c[2].y + oy) + " " +
+          layNum2(c[3].x + ox) + " " + layNum2(c[3].y + oy);
+      }
+      return closed ? d + " Z" : d;
+    }
+    for (i = 1; i < pts.length; i++) d += " L" + layNum2(pts[i].x + ox) + " " + layNum2(pts[i].y + oy);
+    return closed ? d + " Z" : d;
+  }
+  // Ramer-Douglas-Peucker, for the pencil's raw trail.
+  function layPathSimplify(pts, tol) {
+    if (pts.length < 3) return pts.slice();
+    var first = pts[0], last = pts[pts.length - 1], maxD = 0, at = 0;
+    for (var i = 1; i < pts.length - 1; i++) {
+      var dx = last.x - first.x, dy = last.y - first.y, L = Math.sqrt(dx * dx + dy * dy) || 1;
+      var d = Math.abs((pts[i].x - first.x) * dy - (pts[i].y - first.y) * dx) / L;
+      if (d > maxD) { maxD = d; at = i; }
+    }
+    if (maxD <= tol) return [first, last];
+    var a = layPathSimplify(pts.slice(0, at + 1), tol), b = layPathSimplify(pts.slice(at), tol);
+    return a.slice(0, -1).concat(b);
+  }
+  // Even samples along the drawn curve, each with its tangent and normal.
+  function layPathSamples(pts, closed, smooth, step) {
+    var poly = [], i, k;
+    if (smooth && pts.length > 2) {
+      var cubics = layPathCubics(pts, closed);
+      for (i = 0; i < cubics.length; i++) {
+        var c = cubics[i];
+        for (k = 0; k < 24; k++) {
+          var t = k / 24, u = 1 - t;
+          poly.push({ x: u * u * u * c[0].x + 3 * u * u * t * c[1].x + 3 * u * t * t * c[2].x + t * t * t * c[3].x,
+                      y: u * u * u * c[0].y + 3 * u * u * t * c[1].y + 3 * u * t * t * c[2].y + t * t * t * c[3].y });
+        }
+      }
+      poly.push(closed ? cubics[0][0] : pts[pts.length - 1]);
+    } else {
+      poly = pts.slice();
+      if (closed && pts.length > 1) poly.push(pts[0]);
+    }
+    var out = [], acc = 0, next = 0;
+    for (i = 1; i < poly.length; i++) {
+      var ax = poly[i - 1].x, ay = poly[i - 1].y, bx = poly[i].x, by = poly[i].y;
+      var dx = bx - ax, dy = by - ay, L = Math.sqrt(dx * dx + dy * dy);
+      if (!L) continue;
+      var tx = dx / L, ty = dy / L;
+      while (next <= acc + L) {
+        var f = (next - acc) / L;
+        out.push({ x: ax + dx * f, y: ay + dy * f, tx: tx, ty: ty, nx: ty, ny: -tx, s: next });
+        next += step;
+      }
+      acc += L;
+    }
+    return out;
+  }
+  function layPathHeadsInto(parent, doc, pts, st, ox, oy) {
+    if (st.heads === "none" || pts.length < 2 || st.closed) return;
+    var ns = "http://www.w3.org/2000/svg", len = layArrowHeadLen(st.width), half = len * 0.42;
+    function tri(tip, prev) {
+      var dx = tip.x - prev.x, dy = tip.y - prev.y, L = Math.sqrt(dx * dx + dy * dy) || 1;
+      var ux = dx / L, uy = dy / L, bx = tip.x - ux * len, by = tip.y - uy * len;
+      var poly = doc.createElementNS(ns, "polygon");
+      poly.setAttribute("points", layArrowPoly([tip, { x: bx - uy * half, y: by + ux * half },
+        { x: bx + uy * half, y: by - ux * half }], ox, oy));
+      poly.setAttribute("fill", st.stroke === "none" ? LAY_PATH_STROKE : st.stroke);
+      parent.appendChild(poly);
+    }
+    tri(pts[pts.length - 1], pts[pts.length - 2]);
+    if (st.heads === "both") tri(pts[0], pts[1]);
+  }
+  // The brush marks, one path per kind of mark per colour.
+  function layBrushInto(parent, doc, pts, st, ox, oy) {
+    var ns = "http://www.w3.org/2000/svg", k = LAY_BRUSH_UNIT * st.brushSize, i;
+    var color = st.brushColor, second = st.brushColor2, ink = "#22364d";
+    function mk(attrs) {
+      var n = doc.createElementNS(ns, "path");
+      for (var a in attrs) if (attrs.hasOwnProperty(a)) n.setAttribute(a, String(attrs[a]));
+      parent.appendChild(n);
+      return n;
+    }
+    function circle(x, y, r) {
+      return "M" + layNum2(x - r + ox) + " " + layNum2(y + oy) + " a" + layNum2(r) + " " + layNum2(r) +
+        " 0 1 0 " + layNum2(2 * r) + " 0 a" + layNum2(r) + " " + layNum2(r) + " 0 1 0 " + layNum2(-2 * r) + " 0";
+    }
+    function seg(ax, ay, bx, by) {
+      return "M" + layNum2(ax + ox) + " " + layNum2(ay + oy) + " L" + layNum2(bx + ox) + " " + layNum2(by + oy);
+    }
+    var b = st.brush;
+    if (b === "membrane") {
+      var r = 0.42 * k, half = 1.15 * k, sm = layPathSamples(pts, st.closed, st.smooth, 2.15 * r);
+      var heads = "", tails = "";
+      for (i = 0; i < sm.length; i++) for (var side = -1; side <= 1; side += 2) {
+        var p = sm[i], hx = p.x + p.nx * half * side, hy = p.y + p.ny * half * side;
+        heads += circle(hx, hy, r);
+        var run = half - r - 0.08 * k;
+        for (var tOff = -0.4; tOff <= 0.4; tOff += 0.8) {
+          var sx = hx - p.nx * r * side + p.tx * tOff * r, sy = hy - p.ny * r * side + p.ty * tOff * r;
+          tails += seg(sx, sy, sx - p.nx * run * side, sy - p.ny * run * side);
+        }
+      }
+      if (tails) mk({ d: tails, fill: "none", stroke: "#9fb0c3", "stroke-width": layNum2(0.12 * k), "stroke-linecap": "round", "data-brush": "membrane-tails" });
+      if (heads) mk({ d: heads, fill: color, stroke: ink, "stroke-width": layNum2(0.1 * k), "data-brush": "membrane-heads" });
+    } else if (b === "dna") {
+      var amp = 1.1 * k, period = 7 * k, sd = layPathSamples(pts, st.closed, st.smooth, 0.25 * k);
+      var farA = "", farB = "", nearA = "", nearB = "", rungsA = "", rungsB = "";
+      var prevA = null, prevB = null, prevNearA = false, prevNearB = false;
+      for (i = 0; i < sd.length; i++) {
+        var q = sd[i], ph = 2 * Math.PI * q.s / period;
+        var oa = amp * Math.sin(ph), ob = amp * Math.sin(ph + Math.PI);
+        var A = { x: q.x + q.nx * oa, y: q.y + q.ny * oa }, B = { x: q.x + q.nx * ob, y: q.y + q.ny * ob };
+        var nearAnow = Math.cos(ph) >= 0, nearBnow = Math.cos(ph + Math.PI) >= 0;
+        if (prevA) {
+          if (nearAnow) nearA += seg(prevA.x, prevA.y, A.x, A.y); else farA += seg(prevA.x, prevA.y, A.x, A.y);
+          if (nearBnow) nearB += seg(prevB.x, prevB.y, B.x, B.y); else farB += seg(prevB.x, prevB.y, B.x, B.y);
+        }
+        if (i > 0 && i % 3 === 0) {
+          if ((i / 3) % 2) rungsA += seg(A.x, A.y, B.x, B.y); else rungsB += seg(A.x, A.y, B.x, B.y);
+        }
+        prevA = A; prevB = B; prevNearA = nearAnow; prevNearB = nearBnow;
+      }
+      var sw = layNum2(0.5 * k);
+      if (farA) mk({ d: farA, fill: "none", stroke: color, "stroke-width": sw, "stroke-linecap": "round", "data-brush": "dna-far-a" });
+      if (farB) mk({ d: farB, fill: "none", stroke: second, "stroke-width": sw, "stroke-linecap": "round", "data-brush": "dna-far-b" });
+      if (rungsA) mk({ d: rungsA, fill: "none", stroke: "#e3a12e", "stroke-width": layNum2(0.28 * k), "data-brush": "dna-rungs" });
+      if (rungsB) mk({ d: rungsB, fill: "none", stroke: "#597b2f", "stroke-width": layNum2(0.28 * k), "data-brush": "dna-rungs" });
+      if (nearA) mk({ d: nearA, fill: "none", stroke: color, "stroke-width": sw, "stroke-linecap": "round", "data-brush": "dna-near-a" });
+      if (nearB) mk({ d: nearB, fill: "none", stroke: second, "stroke-width": sw, "stroke-linecap": "round", "data-brush": "dna-near-b" });
+    } else if (b === "actin") {
+      var ra = 0.48 * k, sa = layPathSamples(pts, st.closed, st.smooth, 1.7 * ra), s1 = "", s2 = "";
+      for (i = 0; i < sa.length; i++) {
+        var pa = sa[i], phase = Math.sin(2 * Math.PI * pa.s / (1.7 * ra * 13)), off = (0.42 + 0.2 * phase) * k;
+        s1 += circle(pa.x + pa.nx * off, pa.y + pa.ny * off, ra);
+        s2 += circle(pa.x - pa.nx * off, pa.y - pa.ny * off, ra);
+      }
+      if (s2) mk({ d: s2, fill: second, stroke: ink, "stroke-width": layNum2(0.08 * k), "data-brush": "actin-2" });
+      if (s1) mk({ d: s1, fill: color, stroke: ink, "stroke-width": layNum2(0.08 * k), "data-brush": "actin-1" });
+    } else if (b === "microtubule") {
+      var rm = 0.42 * k, smt = layPathSamples(pts, st.closed, st.smooth, 2.05 * rm), m1 = "", m2 = "";
+      for (i = 0; i < smt.length; i++) for (var row = 0; row < 3; row++) {
+        var pm = smt[i], offm = (row - 1) * 0.9 * k;
+        var dm = circle(pm.x + pm.nx * offm, pm.y + pm.ny * offm, rm);
+        if ((i + row) % 2) m1 += dm; else m2 += dm;
+      }
+      if (m2) mk({ d: m2, fill: second, stroke: ink, "stroke-width": layNum2(0.08 * k), "data-brush": "microtubule-2" });
+      if (m1) mk({ d: m1, fill: color, stroke: ink, "stroke-width": layNum2(0.08 * k), "data-brush": "microtubule-1" });
+    } else if (b === "beads") {
+      var rb = 0.8 * k, sb = layPathSamples(pts, st.closed, st.smooth, 2.4 * rb), db = "";
+      for (i = 0; i < sb.length; i++) db += circle(sb[i].x, sb[i].y, rb);
+      if (db) mk({ d: db, fill: color, stroke: ink, "stroke-width": layNum2(0.12 * k), "data-brush": "beads" });
+    }
+  }
+  // The drawn path into parent: the fill (closed), the stroke or the
+  // brush, the heads. Shared by the canvas and the file.
+  function layPathInto(parent, doc, item, ox, oy) {
+    var ns = "http://www.w3.org/2000/svg", st = layPathStyle(item), pts = layPathPoints(item);
+    if (pts.length < 2) return;
+    var d = layPathD(pts, st.closed, st.smooth, ox, oy);
+    var main = doc.createElementNS(ns, "path");
+    main.setAttribute("class", "ps-lpath-line");
+    main.setAttribute("d", d);
+    main.setAttribute("fill", st.closed ? st.fill : "none");
+    if (st.brush === "none" && st.stroke !== "none") {
+      main.setAttribute("stroke", st.stroke);
+      main.setAttribute("stroke-width", String(st.width));
+      main.setAttribute("stroke-linecap", "round");
+      main.setAttribute("stroke-linejoin", "round");
+      if (st.dashed) main.setAttribute("stroke-dasharray", st.width * 4 + " " + st.width * 3);
+    } else main.setAttribute("stroke", "none");
+    parent.appendChild(main);
+    if (st.brush !== "none") layBrushInto(parent, doc, pts, st, ox, oy);
+    else layPathHeadsInto(parent, doc, pts, st, ox, oy);
+  }
+  function layPathSvg(item, selected) {
+    var ns = "http://www.w3.org/2000/svg", st = layPathStyle(item), pts = layPathPoints(item);
+    var svg = document.createElementNS(ns, "svg");
+    var w = Math.max(1, Number(item.w) || 1), h = Math.max(1, Number(item.h) || 1);
+    svg.setAttribute("width", layNum2(w)); svg.setAttribute("height", layNum2(h));
+    svg.setAttribute("viewBox", "0 0 " + layNum2(w) + " " + layNum2(h));
+    svg.setAttribute("aria-hidden", "true"); svg.setAttribute("focusable", "false");
+    svg.style.overflow = "visible";
+    var ox = -(Number(item.x) || 0), oy = -(Number(item.y) || 0);
+    var d = layPathD(pts, st.closed, st.smooth, ox, oy);
+    if (selected) {
+      var halo = document.createElementNS(ns, "path");
+      halo.setAttribute("class", "ps-larrow-halo");
+      halo.setAttribute("d", d); halo.setAttribute("fill", "none");
+      halo.setAttribute("stroke-width", String(st.width + 8));
+      halo.setAttribute("stroke-linejoin", "round"); halo.setAttribute("stroke-linecap", "round");
+      svg.appendChild(halo);
+    }
+    var hit = document.createElementNS(ns, "path");
+    hit.setAttribute("class", "ps-lpath-hit" + (st.closed && st.fill !== "none" ? " ps-lpath-hit-filled" : ""));
+    hit.setAttribute("d", d);
+    hit.setAttribute("stroke-width", String(Math.max(16, st.width + 12)));
+    svg.appendChild(hit);
+    layPathInto(svg, document, item, ox, oy);
+    return svg;
+  }
+  function layoutPathNode(doc, item) {
+    var g = doc.createElementNS("http://www.w3.org/2000/svg", "g");
+    layPathInto(g, doc, item, 0, 0);
+    return g;
+  }
+  function layPathTargets() {
+    var ids = laySelectedIds(), out = [];
+    for (var i = 0; i < ids.length; i++) {
+      var it = layItemById(ids[i]);
+      if (it && it.kind === "path") out.push(it);
+    }
+    return out;
+  }
+  // Rebuild ONE path's node in place during a node drag.
+  function layPathRefresh(it) {
+    var cv = el("ps-lcanvas");
+    var old = cv && cv.querySelector('.ps-litem[data-item-id="' + it.id + '"]');
+    if (!old) return;
+    var fresh = layBuildItem(it);
+    old.parentNode.replaceChild(fresh, old);
+  }
+  // Node handles on a selected path: drag moves the node (the box refits
+  // on release), Alt-click removes it while more than two remain.
+  function layAttachPathNodes(node, item) {
+    var pts = layPathPoints(item);
+    for (var i = 0; i < pts.length; i++) (function (idx) {
+      var h = mkEl("div", "ps-lhandle-end ps-lhandle-node");
+      h.setAttribute("data-role", "lay-path-node");
+      h.setAttribute("data-idx", String(idx));
+      h.setAttribute("aria-hidden", "true");
+      h.style.left = layNum2(pts[idx].x - item.x) + "px";
+      h.style.top = layNum2(pts[idx].y - item.y) + "px";
+      setTip(h, "Drag to move this node. Alt-click removes it.");
+      node.appendChild(h);
+    })(i);
+  }
+  function layPathNodeDragStart(e, item, idx) {
+    var cv = el("ps-lcanvas"), z = layZoom(), box = cv.getBoundingClientRect(), v = layView();
+    if (e.altKey) {
+      var cur = layPathPoints(item);
+      if (cur.length <= 2) return;
+      laySnapshot("remove node");
+      cur.splice(idx, 1);
+      layPathFit(item, cur);
+      persist(); renderLayout();
+      return;
+    }
+    laySnapshot("move node", "pnode:" + item.id + ":" + idx);
+    var pts = layPathPoints(item), moved = false;
+    function at(ev) {
+      var px = layClamp((ev.clientX - box.left) / z, 0, layPage().w);
+      var py = layClamp((ev.clientY - box.top) / z, 0, layPage().h);
+      if (v.snap && !ev.metaKey && !ev.ctrlKey) {
+        px = Math.round(px / v.grid) * v.grid; py = Math.round(py / v.grid) * v.grid;
+      }
+      return { x: px, y: py };
+    }
+    function mv(ev) {
+      var p = at(ev);
+      if (Math.abs(ev.clientX - e.clientX) + Math.abs(ev.clientY - e.clientY) > 2) moved = true;
+      pts[idx] = p;
+      layPathFit(item, pts);
+      layPathRefresh(item);
+    }
+    function up() {
+      document.removeEventListener("pointermove", mv);
+      document.removeEventListener("pointerup", up);
+      if (moved) { layClampAllItems(); persist(); }
+      renderLayout();
+    }
+    document.addEventListener("pointermove", mv);
+    document.addEventListener("pointerup", up);
+  }
+  // A double-click on the line adds a node on its nearest straight run.
+  function layPathInsertNode(item, px, py) {
+    var pts = layPathPoints(item), st = layPathStyle(item);
+    if (pts.length < 2) return;
+    var best = -1, bestD = Infinity, bestP = null, n = pts.length;
+    var segs = st.closed ? n : n - 1;
+    for (var i = 0; i < segs; i++) {
+      var a = pts[i], b = pts[(i + 1) % n];
+      var dx = b.x - a.x, dy = b.y - a.y, L2 = dx * dx + dy * dy || 1;
+      var t = layClamp(((px - a.x) * dx + (py - a.y) * dy) / L2, 0, 1);
+      var qx = a.x + dx * t, qy = a.y + dy * t, d = Math.sqrt((px - qx) * (px - qx) + (py - qy) * (py - qy));
+      if (d < bestD) { bestD = d; best = i; bestP = { x: qx, y: qy }; }
+    }
+    if (best < 0) return;
+    laySnapshot("add node");
+    pts.splice(best + 1, 0, bestP);
+    layPathFit(item, pts);
+    persist(); renderLayout();
+  }
+  // ---- the pen and the pencil
+  function layStartDraw(kind) {
+    if (!isLayoutTab(activeChart())) return;
+    layFinishDraw(true);
+    LAY_DRAW = { kind: kind, pts: [], cursor: null, down: false, raw: [] };
+    laySetSelection([]);
+    var cv = el("ps-lcanvas");
+    if (cv) cv.classList.add("ps-ldraw-on");
+    renderLayout();
+    showToast(kind === "pen"
+      ? "Pen: click to place points; click the first point again to close the shape; " +
+        "double-click, Enter or Escape to finish a line."
+      : "Pencil: drag to draw; let go to finish. Escape cancels.");
+    layAnnounce(kind === "pen" ? "Pen drawing. Click to place points." : "Pencil drawing. Drag to draw.");
+  }
+  function layDrawPoint(e) {
+    var cv = el("ps-lcanvas"), z = layZoom(), box = cv.getBoundingClientRect(), v = layView(), p = layPage();
+    var px = layClamp((e.clientX - box.left) / z, 0, p.w), py = layClamp((e.clientY - box.top) / z, 0, p.h);
+    if (LAY_DRAW && LAY_DRAW.kind === "pen" && v.snap && !e.metaKey && !e.ctrlKey) {
+      px = Math.round(px / v.grid) * v.grid; py = Math.round(py / v.grid) * v.grid;
+    }
+    return { x: px, y: py };
+  }
+  function layDrawPreview() {
+    var cv = el("ps-lcanvas");
+    if (!cv) return;
+    var old = cv.querySelector("#ps-ldraw-preview");
+    if (old) old.parentNode.removeChild(old);
+    if (!LAY_DRAW) return;
+    var ns = "http://www.w3.org/2000/svg", p = layPage();
+    var svg = document.createElementNS(ns, "svg");
+    svg.id = "ps-ldraw-preview";
+    svg.setAttribute("width", String(p.w)); svg.setAttribute("height", String(p.h));
+    svg.setAttribute("viewBox", "0 0 " + p.w + " " + p.h);
+    svg.setAttribute("aria-hidden", "true");
+    var pts = LAY_DRAW.pts.slice();
+    if (LAY_DRAW.kind === "pen" && LAY_DRAW.cursor && pts.length) pts.push(LAY_DRAW.cursor);
+    if (pts.length > 1) {
+      var line = document.createElementNS(ns, "path");
+      line.setAttribute("d", layPathD(pts, false, LAY_DRAW.kind === "pencil", 0, 0));
+      line.setAttribute("fill", "none"); line.setAttribute("stroke", "#1a5fb4");
+      line.setAttribute("stroke-width", "1.5"); line.setAttribute("stroke-dasharray", "5 4");
+      svg.appendChild(line);
+    }
+    if (LAY_DRAW.kind === "pen") for (var i = 0; i < LAY_DRAW.pts.length; i++) {
+      var dot = document.createElementNS(ns, "circle");
+      dot.setAttribute("cx", layNum2(LAY_DRAW.pts[i].x)); dot.setAttribute("cy", layNum2(LAY_DRAW.pts[i].y));
+      dot.setAttribute("r", i === 0 ? "5" : "3.5");
+      dot.setAttribute("fill", i === 0 ? "#ffffff" : "#1a5fb4"); dot.setAttribute("stroke", "#1a5fb4");
+      dot.setAttribute("stroke-width", "1.5");
+      svg.appendChild(dot);
+    }
+    cv.appendChild(svg);
+  }
+  function layDrawPointerDown(e) {
+    var d = LAY_DRAW;
+    if (!d) return;
+    var p = layDrawPoint(e), z = layZoom();
+    if (d.kind === "pen") {
+      if (d.pts.length >= 3) {
+        var f = d.pts[0], dist = Math.sqrt((f.x - p.x) * (f.x - p.x) + (f.y - p.y) * (f.y - p.y)) * z;
+        if (dist <= 8) { layFinishDraw(false, true); return; }
+      }
+      var last = d.pts[d.pts.length - 1];
+      if (last && e.shiftKey) {
+        var ang = Math.round(Math.atan2(p.y - last.y, p.x - last.x) / (Math.PI / 4)) * (Math.PI / 4);
+        var L = Math.sqrt((p.x - last.x) * (p.x - last.x) + (p.y - last.y) * (p.y - last.y));
+        p = { x: last.x + Math.cos(ang) * L, y: last.y + Math.sin(ang) * L };
+      }
+      if (last && Math.abs(last.x - p.x) < 1 && Math.abs(last.y - p.y) < 1) return;
+      d.pts.push(p);
+      layDrawPreview();
+      return;
+    }
+    d.down = true; d.raw = [p]; d.pts = [p];
+    var sx = e.clientX, sy = e.clientY;
+    function mv(ev) {
+      if (Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 2) return;
+      sx = ev.clientX; sy = ev.clientY;
+      var q = layDrawPoint(ev);
+      d.raw.push(q); d.pts = d.raw;
+      layDrawPreview();
+    }
+    function up() {
+      document.removeEventListener("pointermove", mv);
+      document.removeEventListener("pointerup", up);
+      d.down = false;
+      var raw = d.raw, length = 0, i;
+      for (i = 1; i < raw.length; i++)
+        length += Math.sqrt((raw[i].x - raw[i - 1].x) * (raw[i].x - raw[i - 1].x) + (raw[i].y - raw[i - 1].y) * (raw[i].y - raw[i - 1].y));
+      var ends = raw.length > 1 ? Math.sqrt((raw[0].x - raw[raw.length - 1].x) * (raw[0].x - raw[raw.length - 1].x) +
+        (raw[0].y - raw[raw.length - 1].y) * (raw[0].y - raw[raw.length - 1].y)) : Infinity;
+      var closed = length > 45 && ends < 11;
+      var simple;
+      if (closed && raw.length > 3) {
+        // A ring's first-to-last chord is a point, so the simplifier would
+        // keep nothing: simplify the two halves, split at the sample
+        // farthest from the start, then drop the duplicate end.
+        var far = 1, farD = 0;
+        for (i = 1; i < raw.length; i++) {
+          var dd = (raw[i].x - raw[0].x) * (raw[i].x - raw[0].x) + (raw[i].y - raw[0].y) * (raw[i].y - raw[0].y);
+          if (dd > farD) { farD = dd; far = i; }
+        }
+        simple = layPathSimplify(raw.slice(0, far + 1), 1).slice(0, -1)
+          .concat(layPathSimplify(raw.slice(far), 1));
+        if (simple.length > 2) simple = simple.slice(0, -1);
+      } else simple = layPathSimplify(raw, 1);
+      d.pts = simple;
+      layFinishDraw(false, closed, true);
+    }
+    document.addEventListener("pointermove", mv);
+    document.addEventListener("pointerup", up);
+  }
+  function layDrawPointerMove(e) {
+    if (!LAY_DRAW || LAY_DRAW.kind !== "pen" || !LAY_DRAW.pts.length) return;
+    LAY_DRAW.cursor = layDrawPoint(e);
+    layDrawPreview();
+  }
+  // cancel: drop whatever was drawn. closed: the pen closed on its first
+  // point, or the pencil's ends met. smooth: the pencil's curve.
+  function layFinishDraw(cancel, closed, smooth) {
+    var d = LAY_DRAW;
+    if (!d) return false;
+    LAY_DRAW = null;
+    var cv = el("ps-lcanvas");
+    if (cv) cv.classList.remove("ps-ldraw-on");
+    if (cancel || d.pts.length < 2) {
+      renderLayout();
+      if (!cancel) layAnnounce("Nothing drawn.");
+      return false;
+    }
+    var item = layPathFrom(d.pts, { closed: !!closed, smooth: !!smooth });
+    layAddItem(item, false, 0);
+    layAnnounce("Added a drawn " + (closed ? "shape" : "line") + " with " + d.pts.length +
+      " points. Drag a node to reshape it; Alt-click removes a node; double-click the line adds one.");
+    return true;
   }
   function layImageFrame(item) {
     var f = item.frame === "thin" || item.frame === "thick" ? item.frame : "none";
@@ -30475,8 +31097,22 @@
       var item = layItemById(layActiveId());
       if (item) layAnnounce(layItemAccessibleLabel(item) + ", selected.");
     });
+    canvas.addEventListener("pointermove", layDrawPointerMove);
     canvas.addEventListener("pointerdown", function (e) {
       if (e.button !== 0) return;
+      // A drawing in progress owns every press on the canvas.
+      if (LAY_DRAW) { layDrawPointerDown(e); e.preventDefault(); return; }
+      // A path's node handle: drag reshapes, Alt-click removes.
+      var nodeHandle = e.target.closest && e.target.closest('[data-role="lay-path-node"]');
+      if (nodeHandle) {
+        var nodeItemEl = nodeHandle.closest(".ps-litem");
+        var nodeItem = nodeItemEl && layItemById(nodeItemEl.getAttribute("data-item-id"));
+        if (nodeItem && nodeItem.kind === "path") {
+          layPathNodeDragStart(e, nodeItem, Number(nodeHandle.getAttribute("data-idx")));
+          e.preventDefault(); e.stopPropagation();
+          return;
+        }
+      }
       // A press on a mini-bar BUTTON belongs to the button. A press on the
       // bar's own padding does not, and since the sized-item bar moved to the
       // top centre that padding sits in the gutter between two rows, which is
@@ -30584,6 +31220,16 @@
       e.preventDefault();
     });
     canvas.addEventListener("dblclick", function (e) {
+      // The pen finishes on a double-click; a double-click on a drawn line
+      // adds a node where it landed.
+      if (LAY_DRAW && LAY_DRAW.kind === "pen") { layFinishDraw(false, false); return; }
+      var pathEl = e.target.closest ? e.target.closest('.ps-litem[data-kind="path"]') : null;
+      if (pathEl) {
+        var pathItem = layItemById(pathEl.getAttribute("data-item-id"));
+        var pcv = el("ps-lcanvas"), pz = layZoom(), pbox = pcv.getBoundingClientRect();
+        if (pathItem) layPathInsertNode(pathItem, (e.clientX - pbox.left) / pz, (e.clientY - pbox.top) / pz);
+        return;
+      }
       var tlEl = e.target.closest
         ? e.target.closest('.ps-litem[data-kind="timeline"]') : null;
       if (tlEl) {
@@ -30635,7 +31281,9 @@
         return;
       }
       if (canvasFocused && e.key === "Enter") {
-        e.preventDefault(); layFocusSelectionInspector(); return;
+        e.preventDefault();
+        if (LAY_DRAW) { layFinishDraw(false, false); return; }
+        layFocusSelectionInspector(); return;
       }
       if (canvasFocused && (e.key === " " || e.code === "Space")) {
         e.preventDefault(); layToggleActiveSelection(); return;
@@ -30704,6 +31352,13 @@
         e.preventDefault(); layDeleteSelected(); return;
       }
       if (e.key === "Escape") {
+        // A drawing in progress: the pen keeps what it has (two points or
+        // more), the pencil drops its trail.
+        if (LAY_DRAW) {
+          e.preventDefault();
+          layFinishDraw(LAY_DRAW.kind === "pencil", false);
+          return;
+        }
         // A live drag outranks the selection: cancel it and keep the
         // selection, which is what every other cancel in the app does.
         if (layCancelDrag()) { e.preventDefault(); return; }
@@ -33065,6 +33720,16 @@
         imgTitle.textContent = imgTargets.length > 1
           ? "Image (" + imgTargets.length + " items)" : "Image";
       if (imgTargets.length) layImageSyncControls(imgTargets);
+    }
+    var pathSec = el("ps-layout-path-section");
+    if (pathSec) {
+      var pathTargets = layPathTargets();
+      pathSec.style.display = pathTargets.length ? "" : "none";
+      var pathTitle = pathSec.querySelector(".ps-inspector-section-title");
+      if (pathTitle)
+        pathTitle.textContent = pathTargets.length > 1
+          ? "Drawing (" + pathTargets.length + " items)" : "Drawing";
+      if (pathTargets.length) layPathSyncControls(pathTargets);
     }
     var tlSec = el("ps-layout-timeline-section");
     if (tlSec) {
@@ -38204,7 +38869,9 @@
       { label: "Diagram wizards\u2026", command: "insert-wizard", layoutOnly: true },
       { label: "Diagram from text\u2026", command: "insert-diagram", layoutOnly: true },
       { label: "Legend from the figure", command: "insert-legend", layoutOnly: true },
-      { label: "Magnified view", command: "insert-magnify", layoutOnly: true }
+      { label: "Magnified view", command: "insert-magnify", layoutOnly: true },
+      { label: "Pen", command: "insert-pen", layoutOnly: true },
+      { label: "Pencil", command: "insert-pencil", layoutOnly: true }
     ],
     // Punch list 3 and 4. Which graph?, Check graph, Glossary and Label parts
     // were reachable only through one unlabelled 29px "?" inside the engine
@@ -39053,6 +39720,8 @@
     else if (command === "insert-shape") layAddShape("ellipse");
     else if (command === "insert-legend") layLegendFromFigure();
     else if (command === "insert-magnify") layMagnifySelected();
+    else if (command === "insert-pen") layStartDraw("pen");
+    else if (command === "insert-pencil") layStartDraw("pencil");
     else if (command === "layout-reletter") layReletterPanels();
     else if (command === "layout-replace") showLayoutReplace();
     else if (command === "insert-timeline") layAddTimeline();
@@ -40943,6 +41612,8 @@
     exportLayoutsPdf: exportAllLayoutsPdf,
     copyActiveAsSvg: copyActiveAsSvg,
     copySelectionAsImage: layCopySelectionAsImage,
+    layStartDraw: layStartDraw,
+    layFinishDraw: layFinishDraw,
     layMagnify: layMagnify,
     layRemoveMagnifier: layRemoveMagnifier,
     render: render

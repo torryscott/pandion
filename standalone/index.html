@@ -1288,6 +1288,18 @@
   .ps-litem-locked { pointer-events: none; }
   .ps-litem-locked.ps-litem-sel { outline-style: dashed; }
   .ps-litem[data-kind="arrow"] { pointer-events: none; }
+  /* Drawn paths (Oct 2026): like arrows, the box lets the pointer through
+     and only the line itself (or a filled shape's inside) is hit. */
+  .ps-litem[data-kind="path"] { pointer-events: none; }
+  .ps-litem[data-kind="path"] > svg { display: block; overflow: visible; width: 100%; height: 100%; }
+  .ps-litem[data-kind="path"].ps-litem-sel { outline: 1px dashed var(--ps-accent); outline-offset: 3px; }
+  .ps-lpath-hit { pointer-events: stroke; cursor: grab; fill: none; stroke: transparent; }
+  .ps-lpath-hit-filled { pointer-events: all; fill: transparent; }
+  .ps-litem[data-kind="path"] > .ps-lhandle-end, .ps-litem[data-kind="path"] > .ps-lhandle,
+  .ps-litem[data-kind="path"] > .ps-lbar { pointer-events: auto; }
+  .ps-lhandle-node { cursor: move; }
+  .ps-ldraw-on, .ps-ldraw-on * { cursor: crosshair !important; }
+  #ps-ldraw-preview { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 40; }
   .ps-litem[data-kind="arrow"] > svg {
     display: block; overflow: visible; width: 100%; height: 100%;
   }
@@ -5869,6 +5881,98 @@
               </div>
               <div class="ps-loader-hint" id="ps-limg-hint"></div>
             </div>
+          </div>
+        </div>
+        <!-- Drawn paths (Oct 2026, from the Illustrations app): the pen
+             and pencil's lines and shapes, their nodes, and the brushes. -->
+        <div class="ps-inspector-section" id="ps-layout-path-section"
+             style="display:none;">
+          <span class="ps-inspector-section-title">Drawing</span>
+          <div class="ps-inspector-field ps-ltx-row">
+            <span class="ps-layout-field-label" id="ps-lpath-smooth-label">Curve</span>
+            <div class="ps-lunit-seg" role="group" aria-labelledby="ps-lpath-smooth-label">
+              <button type="button" data-lpath-smooth="straight" aria-pressed="false">Straight</button>
+              <button type="button" data-lpath-smooth="smooth" aria-pressed="false">Smooth</button>
+            </div>
+            <div class="ps-lunit-seg" role="group" aria-label="Open or closed">
+              <button type="button" data-lpath-closed="open" aria-pressed="false">Open</button>
+              <button type="button" data-lpath-closed="closed" aria-pressed="false">Closed</button>
+            </div>
+          </div>
+          <div class="ps-inspector-field ps-ltx-row">
+            <span class="ps-layout-field-label" id="ps-lpath-brush-label">Brush</span>
+            <div class="ps-lunit-seg" role="group" aria-labelledby="ps-lpath-brush-label">
+              <button type="button" data-lpath-brush="none" aria-pressed="false">None</button>
+              <button type="button" data-lpath-brush="membrane" aria-pressed="false">Membrane</button>
+              <button type="button" data-lpath-brush="dna" aria-pressed="false">DNA</button>
+            </div>
+          </div>
+          <div class="ps-inspector-field ps-ltx-row">
+            <span class="ps-layout-field-label" aria-hidden="true"></span>
+            <div class="ps-lunit-seg" role="group" aria-label="More brushes">
+              <button type="button" data-lpath-brush="actin" aria-pressed="false">Actin</button>
+              <button type="button" data-lpath-brush="microtubule" aria-pressed="false">Microtubule</button>
+              <button type="button" data-lpath-brush="beads" aria-pressed="false">Beads</button>
+            </div>
+          </div>
+          <div id="ps-lpath-line-rows">
+            <div class="ps-inspector-field ps-ltx-row">
+              <span class="ps-layout-field-label" id="ps-lpath-line-label">Line</span>
+              <button type="button" class="ps-lcp-open" id="ps-lpath-stroke"
+                      aria-pressed="false" aria-label="Choose the line color"
+                      data-tip="Line color"></button>
+              <button type="button" class="ps-btn" id="ps-lpath-nostroke"
+                      data-tip="No line">None</button>
+              <div class="ps-lunit-seg" role="group" aria-label="Line style">
+                <button type="button" data-lpath-dash="solid" aria-pressed="false">Solid</button>
+                <button type="button" data-lpath-dash="dashed" aria-pressed="false">Dashed</button>
+              </div>
+            </div>
+            <div class="ps-inspector-field ps-ltx-row">
+              <span class="ps-layout-field-label" id="ps-lpath-width-label">Width</span>
+              <input id="ps-lpath-width" type="range" min="0.25" max="8" step="0.25"
+                     aria-labelledby="ps-lpath-width-label">
+              <input id="ps-lpath-width-num" type="number" min="0.25" max="8" step="0.25"
+                     aria-label="Line width in pixels">
+            </div>
+            <div class="ps-inspector-field ps-ltx-row" id="ps-lpath-heads-row">
+              <span class="ps-layout-field-label" id="ps-lpath-heads-label">Heads</span>
+              <div class="ps-lunit-seg" role="group" aria-labelledby="ps-lpath-heads-label">
+                <button type="button" data-lpath-heads="none" aria-pressed="false">None</button>
+                <button type="button" data-lpath-heads="end" aria-pressed="false">End</button>
+                <button type="button" data-lpath-heads="both" aria-pressed="false">Both</button>
+              </div>
+            </div>
+          </div>
+          <div id="ps-lpath-brush-rows" style="display:none;">
+            <div class="ps-inspector-field ps-ltx-row">
+              <span class="ps-layout-field-label" id="ps-lpath-brushsize-label">Size %</span>
+              <input id="ps-lpath-brushsize" type="range" min="40" max="300" step="5"
+                     aria-labelledby="ps-lpath-brushsize-label">
+              <input id="ps-lpath-brushsize-num" type="number" min="40" max="300" step="5"
+                     aria-label="Brush size, percent">
+            </div>
+            <div class="ps-inspector-field ps-ltx-row">
+              <span class="ps-layout-field-label">Colors</span>
+              <button type="button" class="ps-lcp-open" id="ps-lpath-brushcolor"
+                      aria-pressed="false" aria-label="Choose the brush color"
+                      data-tip="Brush color"></button>
+              <button type="button" class="ps-lcp-open" id="ps-lpath-brushcolor2"
+                      aria-pressed="false" aria-label="Choose the brush's second color"
+                      data-tip="Second color"></button>
+            </div>
+          </div>
+          <div class="ps-inspector-field ps-ltx-row" id="ps-lpath-fill-row">
+            <span class="ps-layout-field-label">Fill</span>
+            <button type="button" class="ps-lcp-open" id="ps-lpath-fill"
+                    aria-pressed="false" aria-label="Choose the fill color"
+                    data-tip="Fill color"></button>
+            <button type="button" class="ps-btn" id="ps-lpath-nofill"
+                    data-tip="No fill">None</button>
+          </div>
+          <div class="ps-loader-hint">
+            Drag a node to reshape. Alt-click a node removes it; double-click the
+            line adds one. The corner handle scales the whole drawing.
           </div>
         </div>
         <div class="ps-inspector-section" id="ps-layout-timeline-section"
