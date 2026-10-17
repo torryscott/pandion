@@ -32,7 +32,7 @@ try {
   check(precision.raw.tripled[1] === '1', 'ordinary fractional intermediates retain precision');
   check(precision.raw.astext[0] === '10000000001', 'string functions retain the stored numeric value');
   const header = JSON.parse(precision.file);
-  check(header.formatVersion === 3 && header.project.version === 5,
+  check(header.formatVersion === 4 && header.project.version === 5,
     'new projects refuse older readers that would round intermediate values');
   await page.reload();
   await page.waitForFunction(() => !!window.PS_SHELL);

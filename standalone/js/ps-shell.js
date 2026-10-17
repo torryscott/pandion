@@ -4829,7 +4829,11 @@
     var body = snapOverride || projectSnapshot();
     return JSON.stringify({
       kind: "pandion-plots-project",
-      formatVersion: 3,
+      // 4 since the Layouts port of Oct 2026 (shapes, turns, gradients,
+      // image crops and adjustments, magnified views, drawn paths, the
+      // Layers list's flags): an older page refuses such a file instead of
+      // drawing it with those parts silently missing.
+      formatVersion: 4,
       savedAt: new Date().toISOString(),
       app: "pandion-plots-standalone",
       appVersion: APP_VERSION,
@@ -8658,10 +8662,10 @@
     if (!o || !o.project ||
         o.kind !== "pandion-plots-project")
       return null;
-    if (o.formatVersion > 3)
+    if (o.formatVersion > 4)
       return { error: "This project was saved by a newer version - " +
                       "update this page to open it." };
-    if ([1, 2, 3].indexOf(o.formatVersion) === -1)
+    if ([1, 2, 3, 4].indexOf(o.formatVersion) === -1)
       return { error: "The project file format is not recognized. Your open project has not been changed." };
     var invalid = projectValidationError(o.project);
     if (invalid) return { error: invalid + " Your open project has not been changed." };

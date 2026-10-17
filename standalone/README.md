@@ -19,6 +19,14 @@ punch lists are maintainer-local and not published with this repo.
   `export-formats-check` (the TIFF's tags, the two-page PDF, both
   clipboard copies), each red on the tree before it.
 
+- Project file formatVersion 4 (Oct 16, 2026): every .pand the app writes
+  now says 4, and the loader accepts 1 to 4. The Layouts port added parts
+  an older page cannot draw (shapes on boxes, turns, gradients, image
+  crops and adjustments, magnified views, drawn paths and brushes, the
+  Layers list's flags), so an older page refuses such a file with its
+  "saved by a newer version" message instead of opening it with those
+  parts silently missing.
+
 - Drawing: pen, pencil, node reshaping, brushes (Oct 16, 2026): a path
   item keeps its points as fractions of its box; the pen places points by
   clicks (back on the first point closes; double-click, Enter or Escape
