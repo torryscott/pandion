@@ -8,6 +8,7 @@ verify-image-alternatives.mjs
 verify-interactions.mjs
 verify-reflow.mjs
 verify-counts.mjs
+build-place-shapes.mjs
 pandion-site-preview.html
 v2.html
 v3.html

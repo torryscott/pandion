@@ -42,6 +42,17 @@
 //      films started and finished), keep dashes for a page never read,
 //      and open a page row's chart from that kind's own first day with
 //      the reading noun.
+//   6. Where visitors come from (Nov 2026), with /api/places routed to a
+//      fixture made by the Worker's own placeSummary: the world map shades
+//      exactly the listed countries and the US map exactly the listed
+//      states, everything else stays "fewer than 5, or none"; the legend,
+//      the summary line and both tables (with the "other" and "not known"
+//      rows, and a listed country too small for the outlines) match; the
+//      count buttons switch both maps; the pointer and the arrow keys read a
+//      place; a count whose United States total is under 5 withholds the
+//      states; no single place under 5 is ever written; /api/places
+//      failing still draws the outlines and says so; nothing overflows at
+//      320px.
 // CONTROL (the site before the counters): every case finds no markup.
 // PS_SITE_DIR=<another website dir> runs the cases against that tree
 // (the control for case 5 is the site before the pings: no ping, no
@@ -52,6 +63,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { placeSummary } from '../worker/index.js';
 function loadPlaywright() {
     for (const base of [process.env.GB2_NODE_BASE, process.cwd(), '/private/tmp', '/tmp'].filter(Boolean)) {
         try { return createRequire(path.join(base, 'x.js'))('playwright'); } catch { /* next */ }
@@ -78,7 +90,7 @@ const RELEASES = [
 ];
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 
-async function open(browser, file, { counts, releases, daily, now, width, human } = {}) {
+async function open(browser, file, { counts, releases, daily, now, width, human, places } = {}) {
     const ctx = await browser.newContext({ viewport: { width: width || 1280, height: 900 } });
     // A person's browser: the site pings (and the app's launch ping) stay
     // silent under automation, so a case that expects them says so.
@@ -95,6 +107,10 @@ async function open(browser, file, { counts, releases, daily, now, width, human 
         if (u.pathname === '/api/daily') {
             return daily ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(daily) })
                          : route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"down"}' });
+        }
+        if (u.pathname === '/api/places') {
+            return places ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(places) })
+                          : route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"down"}' });
         }
         if (u.pathname === '/api/counts') {
             return counts ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(counts) })
@@ -442,6 +458,125 @@ try {
            'Usage: the gallery chart counts readings from its own first day, 3 Nov, not the launch counters\' (' + JSON.stringify(uc) + ')');
         ok(u.errors.length === 0, 'Usage: no page error with the new tables');
         await u.ctx.close();
+    }
+    // Case 6: where visitors come from.
+    {
+        const rows = [];
+        const put = (kind, country, region, n) => rows.push({ kind, country, region, n });
+        // page: the US (40 = TX 22 + MD 9 + VA 5 + WY 2 + 2 unknown), Canada 12, Britain 7,
+        // Singapore 6 (no outline at this scale), Iceland 3 and Japan 1 folded, 2 unknown.
+        put('page', 'US', 'TX', 22); put('page', 'US', 'MD', 9); put('page', 'US', 'VA', 5); put('page', 'US', 'WY', 2); put('page', 'US', '', 2);
+        put('page', 'CA', '', 12); put('page', 'GB', '', 7); put('page', 'SG', '', 6); put('page', 'IS', '', 3); put('page', 'JP', '', 1); put('page', '', '', 2);
+        // launch-day: Germany 8 only; the United States has 3, so no state may show.
+        put('launch-day', 'DE', '', 8); put('launch-day', 'US', 'MD', 3);
+        // bsky (the Bluesky link): the United States 6, all California, and Britain 2 folded.
+        put('bsky', 'US', 'CA', 6); put('bsky', 'GB', '', 2);
+        const PLACES = { updated: '2026-11-20T10:00:00Z', since: '2026-11-15', min: 5, kinds: placeSummary(rows) };
+        const state = page => page.evaluate(() => {
+            const NONE = '#e6ebf1';
+            const shaded = key => [...document.querySelectorAll('[data-role="up-' + key + '"] path[data-code]')]
+                .filter(p => p.getAttribute('fill') !== NONE).map(p => p.getAttribute('data-code'));
+            const uniq = a => [...new Set(a)].sort();
+            const rowsOf = key => [...document.querySelectorAll('[data-role="up-' + key + '-rows"] tr')].map(tr => [...tr.querySelectorAll('td')].map(td => td.textContent.trim()));
+            const legend = key => [...document.querySelectorAll('[data-role="up-' + key + '-legend"] .up-key')].map(k => k.textContent.trim());
+            return {
+                summary: (document.querySelector('[data-role="up-summary"]') || {}).textContent || '',
+                world: uniq(shaded('world')), us: uniq(shaded('us')),
+                worldPaths: document.querySelectorAll('[data-role="up-world"] path').length,
+                usPaths: document.querySelectorAll('[data-role="up-us"] path').length,
+                worldRows: rowsOf('world'), usRows: rowsOf('us'),
+                worldLegend: legend('world'), usLegend: legend('us'),
+                pressed: [...document.querySelectorAll('[data-place-kind]')].map(b => b.getAttribute('data-place-kind') + '=' + b.getAttribute('aria-pressed')).join(' '),
+                pageW: document.documentElement.scrollWidth, viewW: document.documentElement.clientWidth,
+            };
+        });
+        const a = await open(browser, 'usage.html', { counts: COUNTS, places: PLACES });
+        let st = await state(a.page);
+        ok(st.worldPaths > 150 && st.usPaths >= 50, 'Places: both maps draw their outlines (' + st.worldPaths + ' countries, ' + st.usPaths + ' states)');
+        ok(st.summary === 'Since 15 Nov 2026: 71 page readings from 6 countries.', 'Places: the summary counts every reading and every country, folded ones included (' + st.summary + ')');
+        ok(st.world.join() === 'CA,GB,US', 'Places: the world map shades exactly the listed countries with outlines (' + st.world.join() + ')');
+        ok(st.us.join() === 'MD,TX,VA', 'Places: the US map shades exactly the listed states (' + st.us.join() + ')');
+        const wr = st.worldRows.map(r => r.join(' = '));
+        ok(JSON.stringify(wr) === JSON.stringify(['United States = 40', 'Canada = 12', 'United Kingdom = 7', 'Singapore = 6',
+            'Other countries, fewer than 5 each (2 countries) = 4', 'Country not known = 2']),
+            'Places: the country table lists each place of 5 or more, then other and not known (' + JSON.stringify(wr) + ')');
+        const ur = st.usRows.map(r => r.join(' = '));
+        ok(JSON.stringify(ur) === JSON.stringify(['Texas = 22', 'Maryland = 9', 'Virginia = 5', 'Other states, fewer than 5 each (1 state) = 2', 'State not known = 2']),
+            'Places: the state table likewise (' + JSON.stringify(ur) + ')');
+        ok(!/Iceland|Japan|Wyoming/.test(JSON.stringify(st)), 'Places: no place under 5 is named on the page');
+        ok(st.worldLegend.join(' | ') === '5 to 9 | 10 to 24 | 25 or more | Fewer than 5, or none' &&
+           st.usLegend.join(' | ') === '5 to 9 | 10 or more | Fewer than 5, or none',
+           'Places: each map has its own key, ending with the pale "fewer than 5, or none" (' + st.worldLegend.join(' | ') + ' / ' + st.usLegend.join(' | ') + ')');
+        // The pointer reads a place; an unlisted one reads as fewer than 5, or none.
+        const tipAt = async (key, code) => {
+            const pt = await a.page.evaluate(([key, code]) => {
+                const el = document.querySelector('[data-role="up-' + key + '"] path[data-code="' + code + '"]');
+                // the page scrolls smoothly; jump instead, so the box is measured where it lands
+                el.scrollIntoView({ block: 'center', behavior: 'instant' });
+                const r = el.getBoundingClientRect();
+                // a point inside the outline, found by asking the page what is under it
+                for (let fy = 0.5; fy < 0.95; fy += 0.1) for (let fx = 0.3; fx < 0.8; fx += 0.1) {
+                    const x = r.left + r.width * fx, y = r.top + r.height * fy;
+                    const hit = document.elementFromPoint(x, y);
+                    if (hit && hit.getAttribute && hit.getAttribute('data-code') === code) return { x, y };
+                }
+                return null;
+            }, [key, code]);
+            if (!pt) return 'no point inside ' + code;
+            await a.page.mouse.move(pt.x, pt.y);
+            await a.page.waitForTimeout(80);
+            return a.page.evaluate(key => { const t = document.querySelector('[data-role="up-' + key + '"] .uc-tip'); return t && !t.hidden ? t.textContent : 'hidden'; }, key);
+        };
+        let t = await tipAt('us', 'TX');
+        ok(t === 'Texas22 page readings', 'Places: pointing at Texas reads it (' + t + ')');
+        t = await tipAt('us', 'WY');
+        ok(t === 'WyomingFewer than 5, or none', 'Places: pointing at Wyoming, folded into other, reads "fewer than 5, or none" (' + t + ')');
+        t = await tipAt('world', 'IS');
+        ok(t === 'IcelandFewer than 5, or none', 'Places: and Iceland likewise, never its number (' + t + ')');
+        // The arrow keys step through the listed places, most first.
+        await a.page.mouse.move(2, 2);
+        await a.page.focus('[data-role="up-world"]');
+        await a.page.keyboard.press('ArrowRight');
+        await a.page.waitForTimeout(80);
+        let said = await a.page.evaluate(() => document.querySelector('[data-role="up-live"]').textContent);
+        ok(said === 'United States, 40 page readings, 1 of 4.', 'Places: the first arrow key reads the most counted place (' + said + ')');
+        await a.page.keyboard.press('End');
+        await a.page.waitForTimeout(80);
+        said = await a.page.evaluate(() => document.querySelector('[data-role="up-live"]').textContent);
+        ok(said === 'Singapore, 6 page readings, 4 of 4.', 'Places: End reads the last, a country too small for the outlines (' + said + ')');
+        await a.page.keyboard.press('Escape');
+        const hiddenAfterEsc = await a.page.evaluate(() => document.querySelector('[data-role="up-world"] .uc-tip').hidden);
+        ok(hiddenAfterEsc, 'Places: Escape puts the reading away');
+        // Another count: Germany only, and the states withheld.
+        await a.page.click('[data-place-kind="launch-day"]');
+        st = await state(a.page);
+        ok(st.pressed === 'page=false launch-day=true card=false bsky=false', 'Places: the count buttons say which is shown (' + st.pressed + ')');
+        ok(st.world.join() === 'DE' && st.us.join() === '', 'Places: browser-days shade Germany alone and no state (' + st.world.join() + ' / ' + st.us.join() + ')');
+        ok(/^Since 15 Nov 2026: 11 browser-days \(a browser counts once on each day it opens the app\) from 2 countries\.$/.test(st.summary), 'Places: the summary explains the unit (' + st.summary + ')');
+        ok(st.usRows.length === 1 && /fewer than 5 so far, or none, so no state is shown/.test(st.usRows[0][0]),
+           'Places: with the United States under 5 the state table says so and lists nothing (' + JSON.stringify(st.usRows) + ')');
+        await a.page.click('[data-place-kind="card"]');
+        st = await state(a.page);
+        ok(st.world.length === 0 && /no card scans have been counted by place yet/.test(st.summary), 'Places: a count with nothing yet says so (' + st.summary + ')');
+        await a.page.click('[data-place-kind="bsky"]');
+        st = await state(a.page);
+        ok(st.pressed === 'page=false launch-day=false card=false bsky=true' && st.world.join() === 'US' && st.us.join() === 'CA' &&
+           /^Since 15 Nov 2026: 8 Bluesky link visits from 2 countries\.$/.test(st.summary),
+           'Places: the Bluesky link has its own map, the United States and California shaded, Britain folded (' + st.pressed + ' / ' + st.world.join() + ' / ' + st.us.join() + ' / ' + st.summary + ')');
+        ok(a.errors.length === 0, 'Places: no page errors' + (a.errors.length ? ': ' + a.errors[0] : ''));
+        await a.ctx.close();
+        // /api/places failing.
+        const b = await open(browser, 'usage.html', { counts: COUNTS });
+        st = await state(b.page);
+        ok(st.worldPaths > 150 && st.world.length === 0 && /could not be loaded/.test(st.summary),
+           'Places: with /api/places down the outlines still draw, all pale, and the summary says so (' + st.summary + ')');
+        ok(b.errors.length === 0, 'Places: no page errors when /api/places fails' + (b.errors.length ? ': ' + b.errors[0] : ''));
+        await b.ctx.close();
+        // A phone.
+        const c = await open(browser, 'usage.html', { counts: COUNTS, places: PLACES, width: 320 });
+        st = await state(c.page);
+        ok(st.pageW <= st.viewW + 1 && st.world.join() === 'CA,GB,US', 'Places: at 320px nothing overflows and the maps still shade (' + st.pageW + '/' + st.viewW + ')');
+        await c.ctx.close();
     }
 } finally {
     await browser.close();

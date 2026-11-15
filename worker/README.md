@@ -17,6 +17,7 @@ counters on. Read this before touching `worker/` or `wrangler.jsonc`.
 | The Learn tours started and finished | this Worker | `tour:<id>:start` the first time a film's play button turns to Pause, `tour:<id>:done` the first time it turns to Replay (three-rules, data, charts, notebook, layouts); once each per page view |
 | Scans of the QR code on the printed cards (Nov 2026) | this Worker | the code opens `pandionplots.com/card`; the Worker adds one to `card` and redirects to the home page; see "Printed cards" below |
 | Visits through the link shared on Bluesky (Nov 2026) | this Worker | the link is `pandionplots.com/bsky`; the Worker adds one to `bsky` and redirects to the home page; see "Bluesky link" below |
+| Where page readings, app openings, card scans and Bluesky link visits came from (Nov 2026) | this Worker | the country, and the state within the United States, that Cloudflare's network gives every request, kept as running totals; see "Where the counts come from" below |
 
 The app pings only when `psUpdateHosted()` is true (hostname is
 pandionplots.com) and `navigator.webdriver` is false; the site pings
@@ -159,6 +160,62 @@ table, with the same history chart as every row. Keep `/bsky` answering
 for as long as posts link to it, even if the counter itself is ever
 retired (a plain redirect then).
 
+## Where the counts come from (Nov 2026)
+
+Torry wanted a map of where visitors are. Cloudflare's network labels every
+request with the country it came from and, on every plan, the first-level
+region inside it (`request.cf.country` and `request.cf.regionCode`), worked
+out from the network address before the request reaches the Worker. The
+ping itself still carries nothing. Four counts also add one to a running
+total for their place: every page reading (all `page:<id>` kinds together,
+as `page`), `launch-day` (a browser opening the app, once a day), `card`
+scans and `bsky` visits (the Bluesky link, counted exactly like the card
+scans through the same `LINKS` handler). Nothing else gets a place: not `launch`, `portable`, the time bands
+or the films, and never a ping the Worker does not count.
+
+What is kept, in `places(kind, country, region, n)`: the two-letter
+country code, and the two-letter state code for the United States only.
+No address, no city, no region anywhere else, and no day: the totals run
+from `places_since` in `meta`, the day the first place was counted.
+Cloudflare's `XX` (unknown) and `T1` (Tor), and anything that is not two
+capital letters, are kept as unknown (`""`). The first place ever counted
+creates the table (no manual migration; `schema.sql` lists it for a fresh
+database), and every write notes `places_since` if it is missing. A place
+write never touches the count itself: it runs after it, and a failure there
+is an undercount of places only.
+
+`GET /api/places` answers `{updated, since, min: 5, kinds: {page,
+"launch-day", card, bsky}}`, each kind holding its `total`, `countries` and
+`states` as `[code, n]` lists of the places with 5 or more (most first),
+`otherCountries` / `otherStates` (how many places under 5, and their
+count) and `unknownCountry` / `unknownState`. The folding happens HERE,
+in `placeSummary`, so no count under 5 for a single place ever leaves the
+Worker; the page only draws what it is given. The states are withheld
+entirely while the United States itself has fewer than 5 for that kind:
+otherwise the state rows would give away a total the country list folds
+into "other". Before the first place the endpoint answers with nothing
+(`since: null`); without a database or with a failing one, 503. Cached
+five minutes, readable from anywhere, like `/api/daily`; `/api/*` already
+runs the Worker first (case 14 pins `/api/places` too).
+
+The usage page draws it as "Where visitors come from": a world map by
+country and a US map by state, one count at a time (Page readings, Browser
+app, Card scans, Bluesky link), darker meaning more, a place with no number pale and
+read as "fewer than 5, or none", with the numbers in a table under each
+map (`website/assets/usage-map.js`). The outlines are Natural Earth's
+public-domain 1:110m files, projected once (Equal Earth for the world,
+Albers with Alaska and Hawaii insets for the US) into
+`website/assets/usage-places-shapes.js` by
+`node website/build-place-shapes.mjs <ne_110m_admin_0_countries.geojson>
+<ne_110m_admin_1_states_provinces.geojson>` (both from
+github.com/nvkelso/natural-earth-vector, folder `geojson/`); the source
+files are not kept. A country too small for those outlines (Singapore) is
+in the table only. Checks: `worker/verify-worker.mjs` cases 16 to 18 (which
+pings get a place and what is kept; the folding rules; the endpoint end to
+end on real SQLite) and `website/verify-counts.mjs` case 6 (the maps,
+tables, keys, buttons, pointer and keyboard readings, the failure state
+and 320px). History starts the day this is deployed.
+
 ## One-time setup (needs a Cloudflare login)
 
 The live project serves `./website` as Workers static assets
@@ -204,7 +261,14 @@ they also say that the site counts which of its pages are read and how
 long they stay open, in those four bands, and how often the QR code on a
 printed card is scanned; since Nov 15 2026 also how often the Bluesky link
 is followed: still no data, no identifier, no cookie, and nothing that
-could follow one visitor from page to page.
+could follow one visitor from page to page. Since the place counts (Nov
+2026) the usage page's introduction, the About paragraph and the home page
+pillar also say that page readings, app openings, card scans and Bluesky
+link visits note the country they came from (and the US state), and that
+no address is kept. The app's own About note (shown only by the hosted
+copy) still says only that the launch ping is sent; it should gain the
+same sentence with the next app release, since changing it means
+rebuilding the app copy on the site.
 A new site page needs a row on usage.html (the Worker accepts any
 well-formed page id); a new tour needs a row there and a film frame
 attribute the script recognises. The app's own

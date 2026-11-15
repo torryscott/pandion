@@ -276,6 +276,27 @@
   .uc-numbers-scroll { max-height: 280px; overflow: auto; margin-top: 8px; }
   .uc-numbers-scroll:focus-visible { outline: 3px solid rgba(55, 92, 160, 0.28); }
 
+  /* ---- where visitors come from (Nov 2026) ---- */
+  .usage-places { margin: 0 0 12px; }
+  .up-seg { flex-wrap: wrap; }
+  .prose p.up-summary { margin: 12px 0 4px; color: var(--muted); font-size: 14px; }
+  .prose h3.up-h { margin: 22px 0 8px; color: var(--navy); font-size: 16px; letter-spacing: -0.005em; }
+  .up-map { position: relative; border-radius: 8px; outline: none; }
+  .up-map:focus-visible { box-shadow: 0 0 0 3px rgba(55, 92, 160, 0.28); }
+  .up-map svg { display: block; width: 100%; height: auto; }
+  .up-legend {
+    display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0 4px;
+    color: #5f6f80; font-size: 13px; line-height: 1.5;
+  }
+  .up-key { display: inline-flex; align-items: center; gap: 6px; }
+  .up-sw {
+    display: inline-block; width: 14px; height: 14px; border-radius: 3px;
+    border: 1px solid rgba(25, 46, 73, 0.16);
+  }
+  .prose table.usage tr.up-row-other td { color: #5f6f80; }
+  .prose table.usage tr.up-row-note td { color: #5f6f80; white-space: normal; }
+  .prose p.up-source { margin: 10px 0 0; }
+
   footer { border-top: 1px solid var(--line); padding: 36px 0 48px; margin-top: 48px; }
   .foot {
     display: flex; flex-wrap: wrap; gap: 18px; align-items: center;
@@ -303,11 +324,14 @@
       width: 100%; flex-wrap: wrap; margin-left: 0;
     }
     .cite-select { min-width: 0; max-width: 100%; }
+    .up-seg button { padding: 5px 9px; }
   }
 </style>
 <link rel="stylesheet" href="assets/site-nav.css">
 <script src="assets/site-nav.js" defer></script>
 <script src="assets/usage.js" defer></script>
+<script src="assets/usage-places-shapes.js" defer></script>
+<script src="assets/usage-map.js" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -353,8 +377,13 @@
         visitor from one page to the next. The QR code on the printed
         Pandion cards opens pandionplots.com/card, and the link shared on
         Bluesky is pandionplots.com/bsky; each counts the visit the same
-        way and goes straight on to the home page. The tables fill in as
-        the page loads. Click a row to see it over time.
+        way and goes straight on to the home page. Page readings, days the
+        browser app was opened, card scans and Bluesky link visits are also
+        counted by the country they came from, and by state within the
+        United States, as Cloudflare's network reports it for every request;
+        no address is kept, and a place with fewer than 5 shows only as part
+        of "other". The tables fill in as the page loads. Click a row to see
+        it over time.
       </p>
       <!-- The four columns do not fit a phone; the table scrolls
            sideways inside its own box rather than the page. -->
@@ -379,6 +408,57 @@
       </table>
       </div>
       <p class="usage-note" data-role="usage-status" hidden>The counts could not be loaded right now.</p>
+
+      <!-- Where visitors come from (Nov 2026): the totals behind GET
+           /api/places, drawn by assets/usage-map.js on the outlines in
+           assets/usage-places-shapes.js (Natural Earth, built by
+           build-place-shapes.mjs). The Worker folds every place under 5
+           into "other" before anything reaches this page. -->
+      <h2 id="usage-places-title">Where visitors come from</h2>
+      <p>
+        Darker means more. A place with fewer than 5 stays pale and is
+        counted only in "other", so a few visits from one place cannot be
+        picked out. Point at a place to read it, or focus a map and use
+        the arrow keys.
+      </p>
+      <div class="usage-places" data-role="usage-places">
+        <div class="uc-seg up-seg" role="group" aria-label="Count to show">
+          <button type="button" data-place-kind="page" aria-pressed="true">Page readings</button>
+          <button type="button" data-place-kind="launch-day" aria-pressed="false">Browser app</button>
+          <button type="button" data-place-kind="card" aria-pressed="false">Card scans</button>
+          <button type="button" data-place-kind="bsky" aria-pressed="false">Bluesky link</button>
+        </div>
+        <p class="up-summary" data-role="up-summary"></p>
+        <h3 class="up-h" id="up-world-title">By country</h3>
+        <div class="up-map" data-role="up-world" role="group" tabindex="0"
+             aria-label="World map by country" aria-describedby="up-keys"></div>
+        <div class="up-legend" data-role="up-world-legend"></div>
+        <details class="uc-numbers">
+          <summary>Show the numbers</summary>
+          <div class="uc-numbers-scroll" role="region" aria-label="Counts by country" tabindex="0">
+            <table class="usage">
+              <thead><tr><th scope="col">Country</th><th scope="col" data-role="up-world-noun">Count</th></tr></thead>
+              <tbody data-role="up-world-rows"></tbody>
+            </table>
+          </div>
+        </details>
+        <h3 class="up-h" id="up-us-title">Within the United States, by state</h3>
+        <div class="up-map" data-role="up-us" role="group" tabindex="0"
+             aria-label="Map of the United States by state" aria-describedby="up-keys"></div>
+        <div class="up-legend" data-role="up-us-legend"></div>
+        <details class="uc-numbers">
+          <summary>Show the numbers</summary>
+          <div class="uc-numbers-scroll" role="region" aria-label="Counts by state" tabindex="0">
+            <table class="usage">
+              <thead><tr><th scope="col">State</th><th scope="col" data-role="up-us-noun">Count</th></tr></thead>
+              <tbody data-role="up-us-rows"></tbody>
+            </table>
+          </div>
+        </details>
+        <span class="vh" id="up-keys">Use the arrow keys to read each place, most first.</span>
+        <span class="vh" data-role="up-live" aria-live="polite"></span>
+        <p class="usage-note up-source">Map outlines: Natural Earth.</p>
+      </div>
 
       <!-- Where visitors go (Nov 2026): one row per page of the site, from
            the page:<id> pings; the last column sums the two longest time

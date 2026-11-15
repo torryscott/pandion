@@ -58,9 +58,27 @@
 //      page can ping "bsky"; no database or a failing one still redirects;
 //      look-alike paths are the static site; /api/counts and /api/daily
 //      carry the bsky kind.
+// Where the counts come from (Nov 2026):
+//  16. page readings, launch-day, card scans and Bluesky link visits add
+//      one to their place:
+//      the country, plus the state for the United States only; every other
+//      kind, a bot, a cross-site ping and an uncounted scan add none; an
+//      unknown or odd country (XX, Tor's T1, lower case, three letters) and
+//      an odd state are kept as unknown; a place write that fails never
+//      costs the count itself
+//  17. placeSummary: countries and states with 5 or more listed most first,
+//      the rest folded into "other" (places and count), unknowns apart, the
+//      states withheld while the United States itself has fewer than 5,
+//      odd kinds and empty rows ignored; no listed place is under 5
+//  18. /api/places end to end on real SQLite (skipped without sql.js): the
+//      first place creates its table and notes places_since, a database set
+//      up from schema.sql notes it too, the endpoint answers before any place
+//      (nothing yet), without a database (503) and with one that fails
+//      (503), and its totals match the pings, never listing a place under 5
 //
 // Usage: node worker/verify-worker.mjs
-import worker, { isCountable, isScanCountable, kindOk, totalsFromReleases, downloadIncrements, snapshotDownloads } from './index.js';
+import worker, { isCountable, isScanCountable, kindOk, totalsFromReleases, downloadIncrements, snapshotDownloads,
+    placeOf, placeKindOf, placeSummary, PLACE_MIN } from './index.js';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -68,14 +86,21 @@ import { fileURLToPath } from 'node:url';
 let fails = 0; const ok = (c, m) => { console.log((c ? '  ok  ' : ' FAIL ') + m); if (!c) fails++; };
 
 function mockEnv(rows) {
-    const bumps = [];
+    // bumps: the kinds counted (INSERT INTO hits); places: the [kind,
+    // country, region] each place write carried (they go through batch).
+    const bumps = [], places = [];
     const db = {
         prepare: sql => ({
-            bind: (...a) => ({ run: async () => { bumps.push(a[0]); return {}; } }),
+            sql,
+            bind: (...a) => ({ sql, args: a, run: async () => { bumps.push(a[0]); return {}; } }),
             all: async () => ({ results: rows || [] }),
         }),
+        batch: async list => {
+            for (const st of list) if (/INSERT INTO places/.test(st.sql || '')) places.push(st.args);
+            return list.map(() => ({ success: true }));
+        },
     };
-    return { env: { pandion_counts: db, ASSETS: { fetch: async () => new Response('asset', { status: 200 }) } }, bumps };
+    return { env: { pandion_counts: db, ASSETS: { fetch: async () => new Response('asset', { status: 200 }) } }, bumps, places };
 }
 const CHROME = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36';
 function ping(kind, headers, cf) {
@@ -439,6 +464,219 @@ const human = { 'Origin': 'https://pandionplots.com', 'User-Agent': CHROME, 'Sec
        '/api/daily lists the scans day by day from their own first day (' + JSON.stringify(dj.hits.card) + ')');
 }
 {
+    // 16. Which counts carry a place, and what is kept of it.
+    const at = (country, regionCode) => { const cf = {}; if (country !== undefined) cf.country = country; if (regionCode !== undefined) cf.regionCode = regionCode; return cf; };
+    const place = async (kind, cf, headers) => {
+        const m = mockEnv();
+        const res = await worker.fetch(ping(kind, headers || human, cf), m.env);
+        return { status: res.status, bumps: m.bumps, places: m.places };
+    };
+    let r = await place('page:home', at('US', 'TX'));
+    ok(r.status === 204 && r.bumps.join() === 'page:home' && JSON.stringify(r.places) === '[["page","US","TX"]]',
+       'a page reading from Texas is counted and adds one to page, US, TX (' + JSON.stringify(r.places) + ')');
+    r = await place('page:learn-data', at('DE', 'BE'));
+    ok(JSON.stringify(r.places) === '[["page","DE",""]]', 'every page counts as one kind, "page", and no region is kept outside the United States (' + JSON.stringify(r.places) + ')');
+    r = await place('launch-day', at('CA', 'ON'));
+    ok(r.bumps.join() === 'launch-day' && JSON.stringify(r.places) === '[["launch-day","CA",""]]', 'a browser opening the app (launch-day) adds one to its country (' + JSON.stringify(r.places) + ')');
+    let none = [];
+    for (const k of ['launch', 'portable', 'time:home:lt10', 'tour:data:start']) {
+        const q = await place(k, at('US', 'TX'));
+        if (!(q.bumps.join() === k && q.places.length === 0)) none.push(k + ' ' + JSON.stringify(q));
+    }
+    ok(none.length === 0, 'every start, the portable download click, time bands and film pings are counted but carry no place' + (none.length ? ': ' + none.join('; ') : ''));
+    r = await place('page:home', at('US', 'TX'), Object.assign({}, human, { 'User-Agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)' }));
+    ok(r.bumps.length === 0 && r.places.length === 0, 'a crawler is neither counted nor placed');
+    r = await place('page:home', at('US', 'TX'), Object.assign({}, human, { 'Sec-Fetch-Site': 'cross-site' }));
+    ok(r.bumps.length === 0 && r.places.length === 0, 'a cross-site ping is neither counted nor placed');
+    r = await place('page:home', Object.assign(at('US', 'TX'), { verifiedBotCategory: 'Search Engine Crawler' }));
+    ok(r.bumps.length === 0 && r.places.length === 0, 'a Cloudflare verified bot is neither counted nor placed');
+    const odd = [[at('XX', 'TX'), ''], [at('T1'), ''], [at(), ''], [at('us', 'TX'), ''], [at('USA', 'TX'), ''], [at(840), '']];
+    const oddBad = [];
+    for (const [cf] of odd) {
+        const q = await place('page:home', cf);
+        if (JSON.stringify(q.places) !== '[["page","",""]]') oddBad.push(JSON.stringify(cf) + ' -> ' + JSON.stringify(q.places));
+    }
+    ok(oddBad.length === 0, 'an unknown country (XX), Tor (T1), none, lower case, three letters or a number are kept as unknown' + (oddBad.length ? ': ' + oddBad.join('; ') : ''));
+    const oddSt = [];
+    for (const rc of ['tx', 'TEX', '', undefined, 7, 'T']) {
+        const q = await place('page:home', at('US', rc));
+        if (JSON.stringify(q.places) !== '[["page","US",""]]') oddSt.push(JSON.stringify(rc) + ' -> ' + JSON.stringify(q.places));
+    }
+    ok(oddSt.length === 0, 'an odd or missing state code is kept as an unknown state' + (oddSt.length ? ': ' + oddSt.join('; ') : ''));
+    ok(JSON.stringify(placeOf(new Request('https://x'))) === '{"country":"","region":""}', 'a request with no cf at all (local development) is unknown on both');
+    ok(placeKindOf('page:home') === 'page' && placeKindOf('launch-day') === 'launch-day' && placeKindOf('card') === 'card' &&
+       placeKindOf('bsky') === 'bsky' && placeKindOf('launch') === null && placeKindOf('time:home:lt10') === null && placeKindOf('pagex') === null,
+       'only page readings, launch-day, card scans and Bluesky link visits have a place kind');
+    // A database that takes the count but refuses the place write.
+    const bumps2 = [];
+    const half = { pandion_counts: {
+        prepare: sql => ({ sql, bind: (...a) => ({ sql, args: a, run: async () => { bumps2.push(a[0]); return {}; } }) }),
+        batch: async () => { throw new Error('D1_ERROR: something else'); },
+    }, ASSETS: { fetch: async () => new Response('asset') } };
+    const hr = await worker.fetch(ping('page:home', human, at('US', 'TX')), half);
+    ok(hr.status === 204 && bumps2.join() === 'page:home', 'a place write that fails still leaves the count written and answers 204');
+    // The card scan carries its place too, after the redirect.
+    const m = mockEnv();
+    const scanReq = new Request('https://pandionplots.com/card', { headers: {
+        'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+        'Sec-Fetch-Site': 'none', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' } });
+    Object.defineProperty(scanReq, 'cf', { value: at('US', 'MD') });
+    const sres = await worker.fetch(scanReq, m.env);
+    ok(sres.status === 302 && m.bumps.join() === 'card' && JSON.stringify(m.places) === '[["card","US","MD"]]',
+       'a card scan from Maryland is counted and adds one to card, US, MD (' + JSON.stringify(m.places) + ')');
+    const m2 = mockEnv();
+    const pre = new Request('https://pandionplots.com/card', { headers: { 'User-Agent': scanReq.headers.get('User-Agent'),
+        'Sec-Fetch-Site': 'none', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document', 'Sec-Purpose': 'prefetch' } });
+    Object.defineProperty(pre, 'cf', { value: at('US', 'MD') });
+    await worker.fetch(pre, m2.env);
+    ok(m2.bumps.length === 0 && m2.places.length === 0, 'an uncounted scan (a prefetch) adds no place either');
+    // The Bluesky link carries its place the same way, through the same LINKS handler.
+    const m3 = mockEnv();
+    const tap = new Request('https://pandionplots.com/bsky', { headers: {
+        'User-Agent': scanReq.headers.get('User-Agent'),
+        'Sec-Fetch-Site': 'none', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' } });
+    Object.defineProperty(tap, 'cf', { value: at('GB', 'ENG') });
+    const tres = await worker.fetch(tap, m3.env);
+    ok(tres.status === 302 && m3.bumps.join() === 'bsky' && JSON.stringify(m3.places) === '[["bsky","GB",""]]',
+       'a Bluesky link visit from Britain is counted and adds one to bsky, GB, with no region kept (' + JSON.stringify(m3.places) + ')');
+    const m4 = mockEnv();
+    const card4 = new Request('https://pandionplots.com/bsky', { headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; Bluesky Cardyb/1.1; +mailto:support@bsky.app)' } });
+    Object.defineProperty(card4, 'cf', { value: Object.assign(at('US', 'CA'), { verifiedBotCategory: 'Page Preview' }) });
+    await worker.fetch(card4, m4.env);
+    ok(m4.bumps.length === 0 && m4.places.length === 0, "Bluesky's link preview adds neither a count nor a place");
+}
+{
+    // 17. What /api/places may say, as a pure function.
+    const rows = [
+        { kind: 'page', country: 'US', region: 'TX', n: 7 },
+        { kind: 'page', country: 'US', region: 'CA', n: 3 },
+        { kind: 'page', country: 'US', region: '', n: 2 },
+        { kind: 'page', country: 'US', region: 'NY', n: 5 },
+        { kind: 'page', country: 'CA', region: '', n: 9 },
+        { kind: 'page', country: 'DE', region: '', n: 4 },
+        { kind: 'page', country: 'FR', region: '', n: 1 },
+        { kind: 'page', country: '', region: '', n: 2 },
+        { kind: 'page', country: 'JP', region: '', n: 0 },
+        { kind: 'page', country: 'IT', region: '', n: -3 },
+        { kind: 'launch-day', country: 'US', region: 'TX', n: 3 },
+        { kind: 'launch-day', country: 'GB', region: '', n: 6 },
+        { kind: 'card', country: 'US', region: 'MD', n: 2 },
+        { kind: 'launch', country: 'US', region: 'TX', n: 100 },
+        { kind: 'page', country: 'AU', region: '', n: 9 },
+    ];
+    const S = placeSummary(rows);
+    ok(PLACE_MIN === 5, 'the smallest count a place may show is 5');
+    ok(Object.keys(S).join() === 'page,launch-day,card,bsky', 'four kinds, nothing else (an odd kind in the table is ignored)');
+    const pg = S.page;
+    ok(pg.total === 42, 'page total sums every row of the kind, unknown and small places included (' + pg.total + ')');
+    ok(JSON.stringify(pg.countries) === '[["US",17],["AU",9],["CA",9]]', 'countries with 5 or more, most first, a tie in code order (' + JSON.stringify(pg.countries) + ')');
+    ok(JSON.stringify(pg.otherCountries) === '{"places":2,"n":5}' && pg.unknownCountry === 2,
+       'countries under 5 fold into other (2 places, 5) and unknowns stay apart (' + JSON.stringify(pg.otherCountries) + ', ' + pg.unknownCountry + ')');
+    ok(JSON.stringify(pg.states) === '[["TX",7],["NY",5]]' && JSON.stringify(pg.otherStates) === '{"places":1,"n":3}' && pg.unknownState === 2,
+       'states with 5 or more listed, the rest folded, unknown states apart (' + JSON.stringify(pg.states) + ')');
+    const ld = S['launch-day'];
+    ok(ld.total === 9 && JSON.stringify(ld.countries) === '[["GB",6]]' && JSON.stringify(ld.otherCountries) === '{"places":1,"n":3}',
+       'launch-day: Britain listed, the United States (3) folded into other');
+    ok(ld.states.length === 0 && ld.otherStates.n === 0 && ld.otherStates.places === 0 && ld.unknownState === 0,
+       'and with the United States under 5 its states are withheld entirely, so they cannot give its count away');
+    const cd = S.card;
+    ok(cd.total === 2 && cd.countries.length === 0 && cd.otherCountries.n === 2 && cd.states.length === 0, 'two card scans: one other country, no states');
+    let under = [];
+    for (const k of Object.keys(S)) for (const list of [S[k].countries, S[k].states]) for (const [code, n] of list) if (n < PLACE_MIN) under.push(k + ':' + code + '=' + n);
+    ok(under.length === 0, 'no listed place has fewer than 5' + (under.length ? ': ' + under.join() : ''));
+    const E = placeSummary([]);
+    ok(E.page.total === 0 && E.page.countries.length === 0 && E.card.unknownCountry === 0 && E.bsky.total === 0, 'no rows: four empty kinds');
+}
+{
+    // 18. /api/places end to end on real SQLite.
+    let initSqlJs = null;
+    for (const base of [process.env.GB2_NODE_BASE, process.cwd(), '/private/tmp', '/tmp'].filter(Boolean)) {
+        try { initSqlJs = createRequire(path.join(base, 'x.js'))('sql.js'); break; } catch { /* next */ }
+    }
+    const api = async env => { const res = await worker.fetch(new Request('https://pandionplots.com/api/places'), env); return { res, j: await res.json() }; };
+    let q = await api({ ASSETS: { fetch: async () => new Response('asset') } });
+    ok(q.res.status === 503 && q.res.headers.get('cache-control') === 'no-store', '/api/places without a database answers 503, not stored');
+    const failing = { pandion_counts: { prepare: () => ({ all: async () => { throw new Error('D1_ERROR: storage unavailable'); } }) }, ASSETS: { fetch: async () => new Response('asset') } };
+    q = await api(failing);
+    ok(q.res.status === 503, '/api/places with a database that fails answers 503');
+    if (!initSqlJs) {
+        console.log('  --  /api/places on real SQLite skipped: sql.js is not installed (npm install sql.js beside playwright)');
+    } else {
+        const SQL = await initSqlJs();
+        const shim = sdb => {
+            const stmt = (sql, params = []) => ({
+                sql, params,
+                bind: (...p) => stmt(sql, p),
+                run: async () => { sdb.run(sql, params); return { success: true }; },
+                all: async () => { const st = sdb.prepare(sql); st.bind(params); const results = []; while (st.step()) results.push(st.getAsObject()); st.free(); return { results }; },
+            });
+            return { prepare: sql => stmt(sql), batch: async list => {
+                sdb.run('BEGIN');
+                try { for (const st of list) sdb.run(st.sql, st.params); sdb.run('COMMIT'); } catch (e) { sdb.run('ROLLBACK'); throw e; }
+                return list.map(() => ({ success: true }));
+            } };
+        };
+        const today = new Date().toISOString().slice(0, 10);
+        // A database from before places existed: only the day counts.
+        const old = new SQL.Database();
+        old.run("CREATE TABLE hits (day TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, kind))");
+        const env = { pandion_counts: shim(old), ASSETS: { fetch: async () => new Response('asset') } };
+        const rows = sql => { const r = old.exec(sql); return r.length ? r[0].values : []; };
+        q = await api(env);
+        ok(q.res.status === 200 && q.j.since === null && q.j.min === 5 && q.j.kinds.page.total === 0,
+           'before any place is counted /api/places answers with nothing yet (' + JSON.stringify({ since: q.j.since, total: q.j.kinds.page.total }) + ')');
+        const send = async (kind, country, regionCode) => {
+            const req = ping(kind, human, { country, regionCode });
+            const res = await worker.fetch(req, env);
+            return res.status;
+        };
+        await send('page:home', 'US', 'TX');
+        ok(rows("SELECT name FROM sqlite_master WHERE name = 'places'").length === 1 &&
+           JSON.stringify(rows('SELECT kind, country, region, n FROM places')) === '[["page","US","TX",1]]',
+           'the first place creates its table and holds page, US, TX, 1');
+        ok(JSON.stringify(rows("SELECT value FROM meta WHERE key = 'places_since'")) === JSON.stringify([[today]]) &&
+           JSON.stringify(rows('SELECT kind, n FROM hits')) === '[["page:home",1]]',
+           'and notes today as places_since, with the day count written as before');
+        for (let i = 0; i < 6; i++) await send('page:docs', 'US', 'TX');
+        await send('page:home', 'US', 'WY'); await send('page:home', 'US', 'WY');
+        await send('page:home', 'US', null);
+        for (let i = 0; i < 5; i++) await send('page:home', 'CA', 'QC');
+        await send('page:home', 'IS', null);
+        for (let i = 0; i < 5; i++) await send('launch-day', 'GB', 'ENG');
+        await send('launch', 'US', 'TX');
+        q = await api(env);
+        const pg = q.j.kinds.page;
+        ok(q.res.status === 200 && q.res.headers.get('cache-control') === 'public, max-age=300' && q.res.headers.get('access-control-allow-origin') === '*',
+           '/api/places is cached five minutes and readable from anywhere, like /api/daily');
+        ok(q.j.since === today && pg.total === 16, 'totals since today: 16 page readings (' + pg.total + ')');
+        ok(JSON.stringify(pg.countries) === '[["US",10],["CA",5]]' && JSON.stringify(pg.otherCountries) === '{"places":1,"n":1}',
+           'by country: the United States 10, Canada 5, and Iceland\'s one reading only as one other country (' + JSON.stringify(pg.countries) + ')');
+        ok(JSON.stringify(pg.states) === '[["TX",7]]' && JSON.stringify(pg.otherStates) === '{"places":1,"n":2}' && pg.unknownState === 1,
+           'by state: Texas 7, Wyoming\'s 2 only as other, 1 unknown (' + JSON.stringify(pg.states) + ')');
+        ok(JSON.stringify(q.j.kinds['launch-day'].countries) === '[["GB",5]]' && q.j.kinds['launch-day'].states.length === 0,
+           'launch-day: Britain 5, its region (ENG) not kept');
+        ok(JSON.stringify(rows("SELECT country, region FROM places WHERE kind = 'launch-day'")) === '[["GB",""]]' &&
+           rows("SELECT COUNT(*) FROM places WHERE kind NOT IN ('page','launch-day','card','bsky')")[0][0] === 0,
+           'the table holds two-letter countries and US states only, for the four kinds only');
+        const bodyText = JSON.stringify(q.j);
+        const small = [];
+        for (const k of Object.keys(q.j.kinds)) for (const list of [q.j.kinds[k].countries, q.j.kinds[k].states]) for (const [c, n] of list) if (n < 5) small.push(k + ':' + c);
+        ok(small.length === 0 && !/"IS"|"WY"/.test(bodyText), 'no place under 5 is named anywhere in the reply (Iceland and Wyoming never appear)');
+        // A database set up in one step from schema.sql has the table already.
+        const fresh = new SQL.Database();
+        fresh.exec(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'schema.sql'), 'utf8'));
+        const env2 = { pandion_counts: shim(fresh), ASSETS: { fetch: async () => new Response('asset') } };
+        const fr = sql => { const r = fresh.exec(sql); return r.length ? r[0].values : []; };
+        ok(fr("SELECT name FROM sqlite_master WHERE name = 'places'").length === 1 && fr("SELECT COUNT(*) FROM meta")[0][0] === 0,
+           'schema.sql sets up the places table with nothing in meta yet');
+        await worker.fetch(ping('launch-day', human, { country: 'US', regionCode: 'MD' }), env2);
+        ok(JSON.stringify(fr("SELECT value FROM meta WHERE key = 'places_since'")) === JSON.stringify([[today]]) &&
+           JSON.stringify(fr('SELECT kind, country, region, n FROM places')) === '[["launch-day","US","MD",1]]',
+           'a database set up from schema.sql notes places_since on its first place too');
+    }
+}
+{
     // 14. The routing list. With not_found_handling set (and a compatibility
     // date of 2025-04-01 or later) Cloudflare answers a NAVIGATION to an
     // address that is not a file with the 404 page and never runs the
@@ -449,7 +687,7 @@ const human = { 'Origin': 'https://pandionplots.com', 'User-Agent': CHROME, 'Sec
     const conf = JSON.parse(raw.split('\n').filter(l => !/^\s*\/\//.test(l)).join('\n'));
     const first = (conf.assets && conf.assets.run_worker_first) || [];
     const covered = p => Array.isArray(first) && first.some(pat => pat.endsWith('/*') ? p.startsWith(pat.slice(0, -1)) : p === pat);
-    const need = ['/card', '/card/', '/bsky', '/bsky/', '/api/hit/page:home', '/api/counts', '/api/daily'];
+    const need = ['/card', '/card/', '/bsky', '/bsky/', '/api/hit/page:home', '/api/counts', '/api/daily', '/api/places'];
     ok(conf.assets && conf.assets.not_found_handling && need.every(covered),
        'wrangler.jsonc runs the Worker first for every address it answers (' + JSON.stringify(first) + ')');
 }

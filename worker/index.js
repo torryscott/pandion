@@ -27,6 +27,13 @@
 //   GET  /bsky             the link shared on Bluesky (Nov 2026): one more
 //                          visit on the "bsky" count, then straight on to
 //                          the home page, exactly like /card. See LINKS.
+//   GET  /api/places       where four of the counts came from (Nov 2026):
+//                          page readings, days the browser app was opened,
+//                          card scans and Bluesky link visits, by country and
+//                          by US state, as totals since counting by place
+//                          began. Any place under PLACE_MIN is folded into
+//                          "other" here, so no smaller count for a single
+//                          place leaves the Worker. See placeSummary.
 //
 // And one scheduled job (wrangler.jsonc "triggers"): every hour it reads
 // GitHub's running download totals for the installers and the jamovi
@@ -34,7 +41,9 @@
 // GitHub keeps only the running total. See snapshotDownloads below.
 //
 // Storage is a D1 table of (day, kind, n): whole-day integers and nothing
-// else. Without the DB binding (before the one-time setup in the README)
+// else, and beside it places(kind, country, region, n): running totals by
+// country, and by state within the United States, with no day at all.
+// Without the DB binding (before the one-time setup in the README)
 // pings are dropped and /api/counts answers 503, and the pages hide their
 // counters; nothing else on the site changes.
 
@@ -157,6 +166,109 @@ async function bump(env, kind) {
     "INSERT INTO hits (day, kind, n) VALUES (date('now'), ?, 1) " +
     "ON CONFLICT(day, kind) DO UPDATE SET n = n + 1"
   ).bind(kind).run();
+}
+
+// ---- Where the counts come from (Nov 2026, Torry: a map of where visitors are)
+// Cloudflare's network labels every request with the country it came from
+// and, on every plan, the first-level region inside it (the state, in the
+// United States), worked out from the network address before the request
+// reaches this Worker. The ping itself still carries nothing. Four counts
+// also add one to a running total for their place: every page reading (all
+// page:<id> kinds together, as "page"), launch-day (a browser opening the app,
+// once a day), card scans and visits through the Bluesky link (bsky, Nov 2026:
+// counted exactly like the card scans, through the same LINKS handler). What
+// is kept is the two-letter country code,
+// plus the two-letter state code for the United States only; never the
+// address, a city, or any region outside the United States, and no day: the
+// totals run from places_since (in meta), the day the first place was counted.
+const PLACE_MIN = 5;
+const PLACE_KINDS = ["page", "launch-day", "card", "bsky"];
+function placeKindOf(kind) {
+  if (/^page:/.test(kind)) return "page";
+  return kind === "launch-day" || kind === "card" || kind === "bsky" ? kind : null;
+}
+// Cloudflare says XX when it does not know the country and T1 for Tor; both
+// are kept as unknown (""), and so is anything that is not two capitals.
+function placeOf(req) {
+  const cf = req.cf || {};
+  const c = typeof cf.country === "string" && /^[A-Z]{2}$/.test(cf.country) &&
+    cf.country !== "XX" && cf.country !== "T1" ? cf.country : "";
+  const r = c === "US" && typeof cf.regionCode === "string" && /^[A-Z]{2}$/.test(cf.regionCode)
+    ? cf.regionCode : "";
+  return { country: c, region: r };
+}
+const PLACE_TABLES = [
+  "CREATE TABLE IF NOT EXISTS places (kind TEXT NOT NULL, country TEXT NOT NULL, region TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, country, region))",
+  "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+];
+// One more for the place a counted ping or scan came from. The table is
+// created by the first place ever counted (no manual migration), and every
+// write notes places_since if it is not there yet, so a database set up from
+// schema.sql gets its first day too. A failure here never touches the count
+// itself: the caller has already written that.
+async function bumpPlace(env, kind, req) {
+  const pk = placeKindOf(kind);
+  const d = db(env);
+  if (!pk || !d) return;
+  const p = placeOf(req);
+  const write = () => d.batch([
+    d.prepare(
+      "INSERT INTO places (kind, country, region, n) VALUES (?, ?, ?, 1) " +
+      "ON CONFLICT(kind, country, region) DO UPDATE SET n = n + 1"
+    ).bind(pk, p.country, p.region),
+    d.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('places_since', date('now'))"),
+  ]);
+  try { await write(); }
+  catch (e) {
+    if (!/no such table/i.test(String((e && e.message) || e))) throw e;
+    await d.batch(PLACE_TABLES.map(sql => d.prepare(sql)));
+    await write();
+  }
+}
+
+// What GET /api/places hands out, from the places rows: per kind, the total,
+// the countries with PLACE_MIN or more (most first), the rest as one
+// "other" (how many places, how many counts), and the counts whose country
+// was not known; then the same for the states, but only when the United
+// States itself has PLACE_MIN or more (otherwise its state breakdown would
+// give away a count the country list folds into "other").
+function placeSummary(rows) {
+  const out = {};
+  const blank = () => ({ total: 0, countries: [], otherCountries: { places: 0, n: 0 }, unknownCountry: 0,
+    states: [], otherStates: { places: 0, n: 0 }, unknownState: 0 });
+  for (const k of PLACE_KINDS) out[k] = blank();
+  const byCountry = {}, byState = {};
+  for (const r of rows || []) {
+    const k = r && r.kind;
+    if (!out[k]) continue;
+    const n = Math.floor(Number(r.n) || 0);
+    if (n <= 0) continue;
+    const c = typeof r.country === "string" ? r.country : "";
+    out[k].total += n;
+    (byCountry[k] = byCountry[k] || {})[c] = (byCountry[k][c] || 0) + n;
+    if (c === "US") {
+      const st = typeof r.region === "string" ? r.region : "";
+      (byState[k] = byState[k] || {})[st] = (byState[k][st] || 0) + n;
+    }
+  }
+  const fold = (map, o, listKey, otherKey, unknownKey) => {
+    const list = [];
+    for (const code of Object.keys(map || {})) {
+      const n = map[code];
+      if (code === "") o[unknownKey] += n;
+      else if (n >= PLACE_MIN) list.push([code, n]);
+      else { o[otherKey].places += 1; o[otherKey].n += n; }
+    }
+    list.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+    o[listKey] = list;
+  };
+  for (const k of PLACE_KINDS) {
+    const o = out[k];
+    fold(byCountry[k], o, "countries", "otherCountries", "unknownCountry");
+    const us = (byCountry[k] || {}).US || 0;
+    if (us >= PLACE_MIN) fold(byState[k], o, "states", "otherStates", "unknownState");
+  }
+  return out;
 }
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -324,7 +436,8 @@ async function snapshotDownloads(env, scheduledTime, fetchImpl) {
   return { status: "recorded", downloads: added };
 }
 
-export { sameSite, isCountable, isScanCountable, totalsFromReleases, downloadIncrements, snapshotDownloads };
+export { sameSite, isCountable, isScanCountable, totalsFromReleases, downloadIncrements, snapshotDownloads,
+  placeOf, placeKindOf, placeSummary, PLACE_MIN };
 
 export default {
   async fetch(req, env, ctx) {
@@ -336,7 +449,8 @@ export default {
         // The count is written after the redirect has gone out, so the
         // visitor never waits on the database; a failed write is an
         // undercount, never an error page.
-        const write = bump(env, link.kind).catch(() => {});
+        const write = bump(env, link.kind).catch(() => {})
+          .then(() => bumpPlace(env, link.kind, req)).catch(() => {});
         if (ctx && ctx.waitUntil) ctx.waitUntil(write); else await write;
       }
       // A temporary redirect that nothing may keep: a browser that kept
@@ -349,6 +463,10 @@ export default {
       const kind = url.pathname.slice("/api/hit/".length);
       if (db(env) && kindOk(kind) && sameSite(req) && isCountable(req)) {
         try { await bump(env, kind); } catch (e) { /* a full day quota or a hiccup: an undercount, never an error to the visitor */ }
+        if (placeKindOf(kind)) {
+          const where = bumpPlace(env, kind, req).catch(() => {});
+          if (ctx && ctx.waitUntil) ctx.waitUntil(where); else await where;
+        }
       }
       return new Response(null, { status: 204, headers: NO_STORE });
     }
@@ -419,6 +537,35 @@ export default {
         downloadsChecked: meta.downloads_checked || null,
         downloadsLastRun: (() => { try { return JSON.parse(meta.downloads_last_run); } catch (e) { return null; } })(),
         downloads,
+      }, { headers: Object.assign({ "Cache-Control": "public, max-age=300" }, cors) });
+    }
+
+    if (url.pathname === "/api/places") {
+      const cors = { "Access-Control-Allow-Origin": "*" };
+      const d = db(env);
+      if (!d) {
+        return Response.json({ error: "counter database not configured" },
+          { status: 503, headers: Object.assign({}, cors, NO_STORE) });
+      }
+      let rows = [], since = null;
+      try {
+        rows = (await d.prepare("SELECT kind, country, region, n FROM places").all()).results || [];
+        const m = (await d.prepare("SELECT value FROM meta WHERE key = 'places_since'").all()).results || [];
+        since = m.length ? m[0].value : null;
+      } catch (e) {
+        // Before the first place is counted there is no table: nothing yet.
+        if (!/no such table/i.test(String((e && e.message) || e))) {
+          return Response.json({ error: "counter database unavailable" },
+            { status: 503, headers: Object.assign({}, cors, NO_STORE) });
+        }
+        rows = [];
+        since = null;
+      }
+      return Response.json({
+        updated: new Date().toISOString(),
+        since,
+        min: PLACE_MIN,
+        kinds: placeSummary(rows),
       }, { headers: Object.assign({ "Cache-Control": "public, max-age=300" }, cors) });
     }
 
