@@ -186,10 +186,13 @@ ok(tl.plan.phases[3].to === 26 && tl.plan.phases[3].from === 19 &&
    Math.abs(d.phases.find(p => p.idx === 3).x + d.phases.find(p => p.idx === 3).w - d.axis.find(a => a.s === 'Day 26').cx) < 1.5,
    'the end of Testing dragged to Day 26 ends the phase at 26, and the block ends on that tick');
 await page.fill('#ps-ltl-phases .ps-ltl-item[data-idx="3"] input[data-ltl-ph="to"]', '22');
-await page.keyboard.press('Enter');
+await page.keyboard.press('Tab');
 await wait(350);
 tl = (await timelines()).find(t => t.id === tl.id);
 ok(tl.plan.phases[3].to === 22, 'and typed back to 22 in the rail');
+ok(await page.evaluate(() => { const a = document.activeElement; const w = a && a.closest && a.closest('#ps-ltl-phases .ps-ltl-item');
+       return !!w && a.isConnected && w.getAttribute('data-idx') === '3' && a.getAttribute('data-ltl-ph') === 'color'; }),
+   'Tab out of the field lands on the next control of the same phase (the lists were not rebuilt under it)');
 
 console.log('case 5: repeated events get a bracket; marks and colors');
 d = await drawn(tl.id);
@@ -198,8 +201,12 @@ ok(d.brackets === 1 && d.marks.filter(m => m.idx === 0 && m.occ >= 0).length ===
 const inj = d.evLabels.find(l => l.s === 'Daily injections'), injMarks = d.marks.filter(m => m.idx === 0 && m.occ >= 0);
 ok(inj && Math.abs(inj.cx - (injMarks[0].cx + injMarks[13].cx) / 2) < 2,
    'its name is centred on the bracket');
+await page.focus('#ps-ltl-events .ps-ltl-item[data-idx="1"] select[data-ltl-ev="marker"]');
 await page.selectOption('#ps-ltl-events .ps-ltl-item[data-idx="1"] select[data-ltl-ev="marker"]', 'dot');
 await wait(350);
+ok(await page.evaluate(() => { const a = document.activeElement; const w = a && a.closest && a.closest('#ps-ltl-events .ps-ltl-item');
+       return !!w && a.isConnected && w.getAttribute('data-idx') === '1' && a.getAttribute('data-ltl-ev') === 'marker' && a.value === 'dot'; }),
+   'the mark list keeps the keyboard after a choice');
 tl = (await timelines()).find(t => t.id === tl.id);
 d = await drawn(tl.id);
 ok(tl.plan.events[1].marker === 'dot' && d.circles === 1, 'the rail turns Open field into a dot');

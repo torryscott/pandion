@@ -28888,15 +28888,19 @@
   }
   function layTimelineEditBand(id, idx) {
     var item = layItemById(id);
-    if (!item || item.kind !== "timeline" || !Array.isArray(item.bands) || !item.bands[idx])
-      return false;
+    if (!item || item.kind !== "timeline" || !Array.isArray(item.bands)) return false;
+    // idx counts the bands that draw; a band that cannot (it names a tick
+    // that is gone) still has its place in the stored list.
+    var shown = layTimelineBands(item, layTimelineTicks(item).length)[idx];
+    var at = shown ? shown.i : idx;
+    if (!item.bands[at]) return false;
     laySetSelection([id]);
     renderLayout();
     var node = layTimelineFindNode(id, "lay-band-label", "data-idx", idx);
-    return layTimelineEditInPlace(id, node, String(item.bands[idx].label || ""),
+    return layTimelineEditInPlace(id, node, String(item.bands[at].label || ""),
       "phase band name", function (v) {
         layPartApply([item], "band text", null, function (t) {
-          if (t.bands && t.bands[idx]) t.bands[idx].label = v;
+          if (t.bands && t.bands[at]) t.bands[at].label = v;
         });
       });
   }
@@ -29011,6 +29015,11 @@
   // The rail for one planned timeline: the axis, then one entry per event,
   // phase, break and group. The lists are rebuilt on every sync except
   // while one of their fields is being typed in (force rebuilds anyway).
+  // True while a typed field of the lists is landing its value: the redraw
+  // that follows must not rebuild the lists, or the field the Tab key is
+  // on its way to is gone before the focus arrives (by then the browser no
+  // longer reports the old field as the one with the focus).
+  var LAY_TL_HOLD = false;
   function layTimelinePlanSync(item, force) {
     var box = el("ps-ltl-plan");
     if (!box) return;
@@ -29027,8 +29036,8 @@
       segs[i].setAttribute("aria-pressed", fmt === plan.axis.format ? "true" : "false");
       if (fmt === "prefix") segs[i].textContent = (plan.axis.unit || "Day") + " 7";
     }
-    if (!force && act && act.tagName === "INPUT" && box.contains(act) &&
-        act.closest && act.closest(".ps-ltl-list")) return;
+    if (!force && (LAY_TL_HOLD || (act && act.tagName === "INPUT" && box.contains(act) &&
+        act.closest && act.closest(".ps-ltl-list")))) return;
     var evBox = el("ps-ltl-events"), phBox = el("ps-ltl-phases");
     var brBox = el("ps-ltl-breaks"), rwBox = el("ps-ltl-rows");
     if (!evBox || !phBox || !brBox || !rwBox) return;
@@ -29149,17 +29158,24 @@
       var n = Number(v);
       return v === "" || v == null || !isFinite(n) ? null : n;
     }
-    // After a number or a time lands, the lists are rebuilt so every field
-    // shows what was kept, and the field in hand keeps the focus.
-    function refresh(it) {
-      var act = document.activeElement, key = null, k;
-      if (act && box.contains(act) && act.closest && act.closest(".ps-ltl-list")) {
-        var w = act.closest(".ps-ltl-item");
-        for (k = 0; k < ATTRS.length; k++)
-          if (act.hasAttribute(ATTRS[k]))
-            key = { list: act.closest(".ps-ltl-list").id, attr: ATTRS[k],
-                    what: act.getAttribute(ATTRS[k]), idx: w ? w.getAttribute("data-idx") : "" };
-      }
+    // Which field of which entry a control is, noted before a change
+    // redraws the lists (a list choice is replaced by the redraw).
+    function keyOf(ctl) {
+      var w = ctl && ctl.closest ? ctl.closest(".ps-ltl-item") : null;
+      var ls = ctl && ctl.closest ? ctl.closest(".ps-ltl-list") : null;
+      if (!w || !ls || document.activeElement !== ctl) return null;
+      for (var k = 0; k < ATTRS.length; k++)
+        if (ctl.hasAttribute(ATTRS[k]))
+          return { list: ls.id, attr: ATTRS[k], what: ctl.getAttribute(ATTRS[k]),
+                   idx: w.getAttribute("data-idx") };
+      return null;
+    }
+    // A choice from a list redraws the lists (the control chosen from is
+    // replaced), so the keyboard is handed back to the same control. A
+    // typed field is left alone: the lists are not rebuilt under it, and
+    // Tab goes on to the next field as it should.
+    function refresh(it, key) {
+      var k;
       layTimelinePlanSync(it, true);
       if (!key) return;
       var listEl = el(key.list), items = listEl ? listEl.querySelectorAll(".ps-ltl-item") : [];
@@ -29168,6 +29184,10 @@
         var f = items[k].querySelector("[" + key.attr + '="' + key.what + '"]');
         if (f) f.focus();
       }
+    }
+    function held(fn) {
+      LAY_TL_HOLD = true;
+      try { fn(); } finally { LAY_TL_HOLD = false; }
     }
     function focusNew(id) {
       var it = one();
@@ -29200,7 +29220,7 @@
     box.addEventListener("change", function (e) {
       var it = one(), t = e.target, idx = idxOf(t), what, v, n;
       if (!it) return;
-      var plan = layTimelinePlan(it);
+      var plan = layTimelinePlan(it), keep = keyOf(t);
       if (t.id === "ps-ltl-ax-unit") { persist(); return; }
       if (t.id === "ps-ltl-ax-start" || t.id === "ps-ltl-ax-end" || t.id === "ps-ltl-ax-step") {
         n = numOf(t.value);
@@ -29231,7 +29251,12 @@
               "or a list such as 1, 8, 15.");
             return;
           }
-          layPartApply([it], "event time", null, function (x) { x.plan.events[idx].when = v; });
+          held(function () {
+            layPartApply([it], "event time", null, function (x) { x.plan.events[idx].when = v; });
+          });
+          t.value = v;
+          t.removeAttribute("aria-invalid");
+          return;
         } else if (what === "marker") {
           v = t.value;
           layPartApply([it], "event mark", null, function (x) {
@@ -29244,7 +29269,7 @@
             if (v) x.plan.events[idx].row = v; else delete x.plan.events[idx].row;
           });
         }
-        refresh(it);
+        refresh(it, keep);
         return;
       }
       what = t.getAttribute("data-ltl-ph");
@@ -29265,9 +29290,12 @@
             layAnnounce("A phase has to end after it starts.");
             return;
           }
-          layPartApply([it], "phase time", null, function (x) { x.plan.phases[idx][what] = n; });
+          held(function () {
+            layPartApply([it], "phase time", null, function (x) { x.plan.phases[idx][what] = n; });
+          });
+          return;
         }
-        refresh(it);
+        refresh(it, keep);
         return;
       }
       what = t.getAttribute("data-ltl-br");
@@ -29281,8 +29309,9 @@
           layAnnounce("A break has to end after it starts.");
           return;
         }
-        layPartApply([it], "break in time", null, function (x) { x.plan.breaks[idx][what] = n; });
-        refresh(it);
+        held(function () {
+          layPartApply([it], "break in time", null, function (x) { x.plan.breaks[idx][what] = n; });
+        });
         return;
       }
       if (t.getAttribute("data-ltl-rw") === "name") {
@@ -29291,8 +29320,15 @@
         if (!v) { t.value = plan.rows[idx]; return; }
         if (v === plan.rows[idx]) return;
         var was = plan.rows[idx];
-        layPartApply([it], "group name", null, function (x) { layTlRenameRow(x.plan, was, v); });
-        refresh(it);
+        held(function () {
+          layPartApply([it], "group name", null, function (x) { layTlRenameRow(x.plan, was, v); });
+        });
+        // The group choices of the events and phases take the new name
+        // where they stand (no rebuild under the field being typed in).
+        var opts = box.querySelectorAll('select[data-ltl-ev="row"] option, select[data-ltl-ph="row"] option');
+        for (var oi = 0; oi < opts.length; oi++)
+          if (opts[oi].value === was) { opts[oi].value = v; opts[oi].textContent = v; }
+        t.value = v;
       }
     });
     box.addEventListener("click", function (e) {
@@ -29361,20 +29397,28 @@
         return;
       }
       if (idx < 0) return;
+      // The button pressed goes with its entry, so the keyboard is handed
+      // to the list's Add button.
+      function after(addId, said) {
+        layTimelinePlanSync(it, true);
+        var add = el(addId);
+        if (add) add.focus();
+        layAnnounce(said);
+      }
       if (b.getAttribute("data-ltl-ev") === "remove") {
         layPartApply([it], "remove event", null, function (x) { list(x, "events").splice(idx, 1); });
-        layTimelinePlanSync(it, true);
+        after("ps-ltl-add-event", "Event removed.");
       } else if (b.getAttribute("data-ltl-ph") === "remove") {
         layPartApply([it], "remove phase", null, function (x) { list(x, "phases").splice(idx, 1); });
-        layTimelinePlanSync(it, true);
+        after("ps-ltl-add-phase", "Phase removed.");
       } else if (b.getAttribute("data-ltl-br") === "remove") {
         layPartApply([it], "remove break", null, function (x) { list(x, "breaks").splice(idx, 1); });
-        layTimelinePlanSync(it, true);
+        after("ps-ltl-add-break", "Break removed.");
       } else if (b.getAttribute("data-ltl-rw") === "remove") {
         var gone = plan.rows[idx];
         if (gone == null) return;
         layPartApply([it], "remove group", null, function (x) { layTlRemoveRow(x.plan, gone); });
-        layTimelinePlanSync(it, true);
+        after("ps-ltl-add-row", "Group removed. Its events and phases are on the axis.");
       } else if (b.getAttribute("data-ltl-ev") === "color") {
         if (!list(it, "events")[idx]) return;
         layOpenColorPop(b, plan.events[idx] ? (plan.events[idx].color || layTimelineStyle(it).color)
