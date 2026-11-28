@@ -1090,6 +1090,8 @@ const shape = () => page.evaluate(() => {
              pageW: c.page.w, pageH: c.page.h };
 });
 const flat = await shape();
+// The panel shows the page only while nothing is selected (Nov 2026).
+await page.evaluate(() => window.PS_SHELL.selectLayoutItems([]));
 await page.selectOption('#ps-layout-orientation', 'portrait');
 await page.waitForTimeout(1600);
 const tall = await shape();
@@ -1487,6 +1489,8 @@ const overlapCount = () => page.evaluate(() => {
     return n;
 });
 ok(await overlapCount() === 0, 'the template starts with nothing overlapping');
+// The panel shows the page only while nothing is selected (Nov 2026).
+await page.evaluate(() => window.PS_SHELL.selectLayoutItems([]));
 await page.evaluate(() => document.getElementById('ps-lunit-cm').click());
 await page.waitForTimeout(400);
 await page.fill('#ps-lpage-w', '8.5');

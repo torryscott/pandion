@@ -386,6 +386,7 @@ ok(near(after.page.h, before.page.h + Math.round(150 / before.zoom), 1) &&
 
 // ---- 10. Fit page to content ----
 before = await state();
+await page.evaluate(() => window.PS_SHELL.selectLayoutItems([]));   // the Page section shows with nothing selected
 await page.click('#ps-lpage-fit');
 await page.waitForTimeout(350);
 after = await state();
@@ -408,6 +409,7 @@ after = await state();
        'the export follows the trimmed page, so the figure ships with no white band',
        { svgW: w && w[1], svgH: h && h[1], page: after.page });
     const depth = after.depth;
+    await page.evaluate(() => window.PS_SHELL.selectLayoutItems([]));   // the Page section shows with nothing selected
     await page.click('#ps-lpage-fit');
     await page.waitForTimeout(250);
     const again = await state();
@@ -442,6 +444,7 @@ after = await state();
     ok(after.page.w === 320 && after.page.h === 240,
        'with nothing on the page the edges stop at the 320 by 240 minimum', after.page);
     const d0 = after.depth;
+    await page.evaluate(() => window.PS_SHELL.selectLayoutItems([]));   // the Page section shows with nothing selected
     await page.click('#ps-lpage-fit');
     await page.waitForTimeout(200);
     after = await state();

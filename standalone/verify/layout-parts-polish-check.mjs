@@ -55,7 +55,7 @@ async function typeHex(hex) {
     await page.waitForTimeout(250);
 }
 
-console.log('case 1: a click on a phase band opens the color picker on it');
+console.log('case 1: a click on a phase band opens the band; its chip opens the color picker');
 ok(await page.locator('#ps-ltl-custom').count() === 1 && await page.locator('#ps-lbox-fillcustom').count() === 1,
    'the rail carries the custom-color chips (none = control red)');
 await page.evaluate(() => window.PS_SHELL.runCommand('insert-timeline'));
@@ -68,11 +68,21 @@ const band = await page.evaluate(sel => {
     const r = document.querySelector(sel + ' [data-role="lay-band"]').getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 }, itemNode(tl.id));
+// The panel shows one part at a time (Nov 2026): a click on a band opens
+// the band's own fields, and the picker is behind the chip beside its fills
+// (a click on the band used to open the picker at once).
+await page.evaluate(id => window.PS_SHELL.selectTimelinePart(id, null), tl.id);
+await page.waitForTimeout(200);
 await page.mouse.click(band.x, band.y);
 await page.waitForTimeout(400);
 let pop = await popState();
+ok(!pop.open && await page.evaluate(() => { const p = window.PS_SHELL.timelinePart(); return !!p && p.kind === 'band' && p.idx === 0; }),
+   'a click on the band opens the band in the side panel, and no picker');
+await page.click('#ps-ltl-band-fill-0');
+await page.waitForTimeout(300);
+pop = await popState();
 ok(pop.open && pop.hex === '#e8f0fb' && pop.focused === 'ps-lcp-hex',
-   'the picker opened on the band\'s color with the hex field focused');
+   'the chip beside its fills opens the picker on the band\'s color with the hex field focused');
 await typeHex('#ffcc00');
 let st = await page.evaluate(sel => {
     const it = window.PS_SHELL.chart().items[0];
@@ -122,18 +132,22 @@ await page.click('#ps-lcolorpop .ps-lcp-done');
 await page.waitForTimeout(200);
 ok(!(await popState()).open, 'Done closes it');
 
-console.log('case 2: a tick click lands in its rail row; widths and length');
+console.log('case 2: a tick click opens the tick; widths and length');
 const tick = await page.evaluate(sel => {
     const r = document.querySelector(sel + ' [data-role="lay-tick"][data-idx="2"]').getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
 }, itemNode(tl.id));
 await page.mouse.click(tick.x, tick.y);
 await page.waitForTimeout(400);
-ok(await page.evaluate(() => document.activeElement && document.activeElement.id === 'ps-ltl-tick-label-2'),
-   'clicking a tick (no drag) focuses that tick\'s label field');
-await page.fill('#ps-ltl-ticks .ps-ltl-row[data-idx="2"] input[data-ltl-tick="width"]', '3');
+ok(await page.evaluate(() => { const p = window.PS_SHELL.timelinePart(), f = document.getElementById('ps-ltl-tick-label-2');
+       return !!p && p.kind === 'tick' && p.idx === 2 && !!f && f.getClientRects().length > 0 && f.value === 'Step 2'; }),
+   'clicking a tick (no drag) opens that tick, its label field showing');
+await page.fill('#ps-ltl-part input[data-ltl-tick="width"]', '3');
 await page.waitForTimeout(250);
 await page.evaluate(() => document.activeElement.blur());
+// The widths and the length of every tick belong to the line.
+await page.evaluate(id => window.PS_SHELL.selectTimelinePart(id, 'line', -1), tl.id);
+await page.waitForTimeout(200);
 await page.fill('#ps-ltl-tickw-num', '2');
 await page.dispatchEvent('#ps-ltl-tickw-num', 'change');
 await page.waitForTimeout(250);
@@ -162,6 +176,8 @@ ok((svg.match(/<line [^>]*stroke-width="2"/g) || []).length === 3 &&
    'and the export draws the same widths');
 
 console.log('case 3: custom-color chips on the timeline, box, and arrow rows');
+await page.evaluate(id => window.PS_SHELL.selectTimelinePart(id, null), tl.id);
+await page.waitForTimeout(200);
 await page.click('#ps-ltl-custom');
 await page.waitForTimeout(250);
 await typeHex('#0055aa');

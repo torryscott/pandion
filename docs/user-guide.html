@@ -367,6 +367,11 @@ plus the margin. Right-click any placed panel for
 <b>Insert &gt; New layout</b> starts another. With an item selected, the
 arrow keys nudge it 1 px (<kbd>Shift</kbd> for 10 px) and <kbd>Alt</kbd>
 with an arrow steps to the next item.</p>
+<p><b>The side panel shows what is selected.</b> With nothing selected it
+holds the page and the guides. Select an item and it holds that item and
+the layers, and nothing else. To get the page settings back, click an empty
+part of the page, press <kbd>Esc</kbd>, or use <b>Page and guides</b> near
+the foot of the panel.</p>
 <p><b>Figure parts.</b> The <b>Add part</b> button on the layout toolbar adds
 a <b>Box</b> (a text item with a fill, a border, and rounded corners) or an
 <b>Arrow</b>, the pieces of a methods flowchart. Double-click a box to edit
@@ -394,18 +399,22 @@ left as a field to fill in; each of its boxes and arrows is an ordinary part
 afterward. Boxes and arrows export with the page like everything else.</p>
 <p><b>Timelines.</b> <b>Add part &gt; Timeline</b> adds one line with named
 tick marks along it: the procedure of a study, the screens of a trial, the
-phases of a design. Drag a tick along the line to move it, or type its
-place as a percent of the line in its row of the rail. Double-click the
-line to add a tick where you clicked, and double-click a label to edit it
-where it stands. The <b>Timeline</b> section of the rail lists every tick with its
-label and an optional second label below the line, sets the text size and
-color, puts the labels above or below the line, gives the line a plain or
-arrowed end, and adds <b>phase bands</b>: a tinted stretch between two ticks
-with its own label, for a dosing period or a treatment phase. Click a band
-on the page, or its color chip in the rail, to open a color picker on it;
-the <b>Line</b>, <b>Ticks</b>, and <b>Length</b> controls set the line's
-width and the width and length of every tick, and a tick's own row can give
-it a width of its own. Labels that would overlap take care of themselves:
+phases of a design. With the timeline selected the side panel is short:
+<b>Add tick</b> and <b>Add band</b>, the text size and color, and labels
+above or below the line. Click a part of the timeline to change that part.
+A click on a tick opens its label, an optional second label on the other
+side of the line, its place as a percent of the line and a width of its
+own. A click on a <b>phase band</b> (a tinted stretch between two ticks
+with its own label, for a dosing period or a treatment phase) opens the two
+ticks it runs between, its label and its fill. A click on the line opens
+its plain or arrowed end, its width, and the width and length of every
+tick. A dashed box marks the part that is open, <b>Timeline</b> at the top
+of the panel goes back to the whole timeline, and the folded <b>Parts</b>
+list reaches every part from the keyboard. Drag a tick along the line to
+move it. Double-click the line to add a tick where you clicked, and
+double-click a label to edit it where it stands. The timeline's place and
+size are folded under <b>Position and size</b>.
+Labels that would overlap take care of themselves:
 a tick label that would run into its neighbour moves up a row on a short
 stem, and sub-labels that crowd show every second, fifth or tenth one.
 A timeline made this way holds labels and positions and nothing more.
@@ -433,10 +442,20 @@ its own (a tick, an arrow, a triangle, a dot or a diamond) and a color.
 A <b>break in time</b> closes up a long stretch where nothing happens: the
 axis shows a break mark, the stretch takes a short gap, and no numbers are
 printed inside it. <b>Groups</b> give each arm of a study a row of its own
-above the shared axis, with the group's name at the left. Double-click any
-name to edit it where it stands, or the line to add an event at that time;
-click a phase to change its color. The rail lists the events, phases,
-breaks and groups, and <b>Edit as a table</b> reopens the wizard's form on
+above the shared axis, with the group's name at the left. Click a part to
+change it in the side panel, which then shows that part alone: a mark
+opens its event (name, times, mark, color and group), a block opens its
+phase (name, start, end, fill and group), a group's name opens the group
+(rename it, move its row up or down, delete it), and the axis opens the
+unit, the range, the breaks in time and, folded under them, the look of
+the line. A dashed box marks the open part; <b>Timeline</b> at the top of
+the panel or <kbd>Esc</kbd> goes back to the whole timeline, and
+<kbd>Delete</kbd> removes the open part and leaves the timeline. With the
+timeline as a whole selected the panel offers <b>Add event</b>, <b>Add
+phase</b> and <b>Add group</b>, the text size and color, and the folded
+<b>Parts</b> list, which reaches every part from the keyboard. Double-click
+any name to edit it where it stands, or the line to add an event at that
+time. <b>Edit as a table</b> reopens the wizard's form on
 the timeline's own table, so a whole schedule can be retyped or pasted at
 once. The times belong to the drawing only: nothing else in the app
 computes from them.</p>

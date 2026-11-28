@@ -24743,6 +24743,12 @@
     if (valid.length) LAYOUT_ACTIVE_ID = valid[valid.length - 1];
     else if (LAYOUT_ACTIVE_ID && !layItemById(LAYOUT_ACTIVE_ID))
       LAYOUT_ACTIVE_ID = null;
+    // An open part of a timeline closes when the selection becomes
+    // anything but that timeline.
+    if (LAY_TL_PART) {
+      var soloTl = layTimelineSolo();
+      if (!soloTl || soloTl.id !== LAY_TL_PART.id) LAY_TL_PART = null;
+    }
   }
   function layActiveId() {
     if (LAYOUT_ACTIVE_ID && layItemById(LAYOUT_ACTIVE_ID))
@@ -28247,7 +28253,7 @@
     var x1 = lineEnd - (headLen ? headLen + 8 : 0);
     if (x1 - x0 < 40) { x1 = x0 + 40; lineEnd = x1 + (headLen ? headLen + 8 : 0); }
     var sc = layTlScale(plan, x0, x1);
-    var back = [], lines = [], marks = [], texts = [], hits = [], under = [];
+    var back = [], lines = [], marks = [], texts = [], hits = [], under = [], evHits = [];
     // A stretch of line or block, cut where a break in time crosses it.
     function cutSegs(a, b) {
       var segs = [[a, b]], out = [];
@@ -28476,10 +28482,11 @@
         // The grab area of a mark is the mark: over a row of phases it
         // stops at their top, so the blocks stay free to press.
         for (k = 0; k < n; k++)
-          hits.push({ x: Eg.xs[k] - 6, y: yb - (R.markTop + 2), w: 12,
-                      h: R.nPh ? R.markTop + 2 - R.phTop
-                               : R.markTop + 2 + (R.main ? tickHalf + 2 : 4),
-                      role: "lay-ev", idx: E.i, occ: k, cls: "ps-ltl-tick-hit" });
+          evHits.push({ x: Eg.xs[k] - 6, y: yb - (R.markTop + 2), w: 12,
+                        h: R.nPh ? R.markTop + 2 - R.phTop
+                                 : R.markTop + 2 + (R.main ? tickHalf + 2 : 4),
+                        role: "lay-ev", idx: E.i, occ: k, cls: "ps-ltl-tick-hit",
+                        many: n, seq: evHits.length });
         if (Eg.row < 0) continue;
         var rowOff = Eg.row * R.rowStep;
         if (Eg.run) {
@@ -28488,8 +28495,9 @@
                        " V" + layNum2(yb - bl) + " H" + layNum2(Eg.xs[n - 1]) +
                        " V" + layNum2(yb - bl + 4), stroke: col, w: 1, role: "lay-ev-bracket",
                        idx: E.i, ax: Eg.xs[0], ay: yb - bl });
-          hits.push({ x: Eg.xs[0], y: yb - bl - 4, w: Math.max(1, Eg.xs[n - 1] - Eg.xs[0]), h: 8,
-                      role: "lay-ev", idx: E.i, occ: -1, cls: "ps-ltl-tick-hit" });
+          evHits.push({ x: Eg.xs[0], y: yb - bl - 4, w: Math.max(1, Eg.xs[n - 1] - Eg.xs[0]), h: 8,
+                        role: "lay-ev", idx: E.i, occ: -1, cls: "ps-ltl-tick-hit",
+                        many: n, seq: evHits.length });
           if (E.name)
             texts.push({ x: Eg.tx, y: yb - (bl + 4), s: E.name, size: fs, fill: st.color,
                          role: "lay-ev-label", idx: E.i });
@@ -28503,8 +28511,12 @@
         }
       }
     }
+    // Two events at the same time share one spot to press. The one that
+    // happens fewest times is on top there: an event with a single time
+    // can be reached nowhere else, a repeated one at its other times.
+    evHits.sort(function (a, b) { return b.many - a.many || a.seq - b.seq; });
     return { W: W, H: H, st: st, plan: plan, sc: sc, tracks: tracks, x0: x0, x1: x1,
-             prims: back.concat(lines, marks, texts), under: under, hits: hits };
+             prims: back.concat(lines, marks, texts), under: under, hits: hits.concat(evHits) };
   }
   // The shapes as SVG, for the page (hit areas and roles added) and for the
   // file (offset to the item's place, nothing but the drawing).
@@ -28719,18 +28731,323 @@
   function layTimelineIsPlanned(item) {
     return !!(item && item.kind === "timeline" && item.plan && typeof item.plan === "object");
   }
-  // A click on a part of a planned timeline acts a moment later, so the
-  // first click of a double-click (which edits the name where it stands)
-  // opens nothing: no color card flashing up, no field in the rail taking
-  // the focus on the way.
-  var LAY_TL_SOON = null;
-  function layTimelineSoon(fn) {
-    window.clearTimeout(LAY_TL_SOON);
-    LAY_TL_SOON = window.setTimeout(function () { LAY_TL_SOON = null; fn(); }, 280);
+  // ---- One part of a timeline, open in the side panel on its own (Nov
+  // 2026; Torry: "the options are a little overwhelming"). A click on a
+  // mark, a phase, a group name or the axis (a tick, a band or the line of
+  // the hand-built kind) opens that part's fields and nothing else. The
+  // timeline stays the selected item; the part is a second, lighter
+  // selection inside it, marked on the figure with a dashed box. kind is
+  // event, phase, row or axis for a timeline that keeps its table and tick,
+  // band or line for the hand-built kind; idx is the entry's place in its
+  // stored list (a group's place among the groups, -1 for the axis and the
+  // line).
+  var LAY_TL_PART = null;
+  var LAY_FOLD = { parts: false, pos: false, line: false };
+  var LAY_TL_PART_WORDS = { event: "Event", phase: "Phase", row: "Group", axis: "Time axis",
+                            tick: "Tick", band: "Phase band", line: "Line" };
+  var LAY_TL_INK_LIST = ["#22364d", "#5f6f80", "#94a3b1", "#417499", "#902634", "#266741"];
+  var LAY_TL_INK_WORDS = ["Ink", "Muted", "Faint", "Blue", "Red", "Green"];
+  var LAY_TL_PHASE_WORDS = ["Blue", "Amber", "Green", "Red", "Violet", "Gray"];
+  var LAY_TL_BAND_WORDS = ["Blue", "Cream", "Green", "Rose", "Pale blue", "Gray"];
+  // The one timeline the selection is: a timeline alone, or the only
+  // timeline of a single group.
+  function layTimelineSolo() {
+    var ids = laySelectedIds();
+    if (!ids.length || layUnits(ids).length !== 1) return null;
+    var t = layTimelineTargets();
+    return t.length === 1 ? t[0] : null;
   }
-  function layTimelineSoonCancel() {
-    window.clearTimeout(LAY_TL_SOON);
-    LAY_TL_SOON = null;
+  function layTimelinePartExists(item, p) {
+    if (!item || item.kind !== "timeline" || !p) return false;
+    var planned = layTimelineIsPlanned(item), raw = item.plan || {};
+    if (p.kind === "axis") return planned;
+    if (p.kind === "line") return !planned;
+    if (p.kind === "event") return planned && Array.isArray(raw.events) && !!raw.events[p.idx];
+    if (p.kind === "phase") return planned && Array.isArray(raw.phases) && !!raw.phases[p.idx];
+    if (p.kind === "row") return planned && p.idx >= 0 && p.idx < layTimelinePlan(item).rows.length;
+    if (p.kind === "tick") return !planned && Array.isArray(item.ticks) && !!item.ticks[p.idx];
+    if (p.kind === "band") return !planned && Array.isArray(item.bands) && !!item.bands[p.idx];
+    return false;
+  }
+  // The part that is open, or null. Read through here everywhere: an undo,
+  // a removal or a change of selection can leave the stored one pointing at
+  // nothing, and it is dropped the first time anything asks.
+  function layTimelinePart() {
+    var p = LAY_TL_PART;
+    if (!p) return null;
+    var solo = layTimelineSolo();
+    if (!solo || solo.id !== p.id || !layTimelinePartExists(solo, p)) {
+      LAY_TL_PART = null;
+      return null;
+    }
+    return p;
+  }
+  function layTimelinePartName(item, p) {
+    var plan = layTimelinePlan(item), name = "";
+    if (p.kind === "axis") return "The time axis";
+    if (p.kind === "line") return "The line";
+    if (p.kind === "event") name = plan.events[p.idx].name;
+    else if (p.kind === "phase") name = plan.phases[p.idx].name;
+    else if (p.kind === "row") name = plan.rows[p.idx];
+    else if (p.kind === "tick") name = String(item.ticks[p.idx].label || "");
+    else if (p.kind === "band") name = String(item.bands[p.idx].label || "");
+    return LAY_TL_PART_WORDS[p.kind] + (name ? " " + name : "");
+  }
+  // Which part a press landed on, from the roles the drawing carries.
+  function layTimelinePartAt(item, target) {
+    function tg(sel) { return target && target.closest ? target.closest(sel) : null; }
+    var n;
+    if (layTimelineIsPlanned(item)) {
+      n = tg('[data-role="lay-ev"],[data-role="lay-ev-label"]');
+      if (n) return { kind: "event", idx: Number(n.getAttribute("data-idx")) };
+      n = tg('[data-role="lay-phase"],[data-role="lay-phase-label"],[data-role="lay-phase-edge"]');
+      if (n) return { kind: "phase", idx: Number(n.getAttribute("data-idx")) };
+      n = tg('[data-role="lay-row-label"],[data-role="lay-axis"]');
+      if (n && n.getAttribute("data-row")) {
+        var at = layTimelinePlan(item).rows.indexOf(n.getAttribute("data-row"));
+        if (at !== -1) return { kind: "row", idx: at };
+      }
+      if (n || tg('[data-role="lay-axis-label"],[data-role="lay-axis-unit"]'))
+        return { kind: "axis", idx: -1 };
+      return null;
+    }
+    n = tg('[data-role="lay-tick"],[data-role="lay-tick-label"]');
+    if (n) return { kind: "tick", idx: Number(n.getAttribute("data-idx")) };
+    n = tg('[data-role="lay-band"],[data-role="lay-band-label"]');
+    if (n) {
+      // The drawing counts the bands that draw; the part is the stored one.
+      var shown = layTimelineBands(item, layTimelineTicks(item).length)[Number(n.getAttribute("data-idx"))];
+      if (shown) return { kind: "band", idx: shown.i };
+    }
+    if (tg(".ps-ltl-line-hit")) return { kind: "line", idx: -1 };
+    return null;
+  }
+  function layTimelineSvgOf(node) {
+    for (var c = node ? node.firstChild : null; c; c = c.nextSibling)
+      if (c.nodeType === 1 && String(c.tagName).toLowerCase() === "svg") return c;
+    return null;
+  }
+  // The drawn nodes that make up one part (names are data, so attributes
+  // are compared, never put into a selector).
+  function layTimelinePartNodes(svg, item, p) {
+    var out = [], k;
+    function take(role, attr, value) {
+      var ns = svg.querySelectorAll('[data-role="' + role + '"]');
+      for (var q = 0; q < ns.length; q++)
+        if (attr == null || (ns[q].getAttribute(attr) || "") === String(value)) out.push(ns[q]);
+    }
+    if (p.kind === "event") {
+      take("lay-ev", "data-idx", p.idx); take("lay-ev-label", "data-idx", p.idx);
+      take("lay-ev-bracket", "data-idx", p.idx); take("lay-ev-bar", "data-idx", p.idx);
+    } else if (p.kind === "phase") {
+      take("lay-phase", "data-idx", p.idx); take("lay-phase-name", "data-idx", p.idx);
+      take("lay-phase-label", "data-idx", p.idx);
+    } else if (p.kind === "row") {
+      take("lay-row-label", "data-row", layTimelinePlan(item).rows[p.idx]);
+    } else if (p.kind === "axis") {
+      take("lay-axis", "data-row", ""); take("lay-axis-label"); take("lay-axis-unit");
+    } else if (p.kind === "tick") {
+      take("lay-tick", "data-idx", p.idx); take("lay-tick-label", "data-idx", p.idx);
+    } else if (p.kind === "band") {
+      var shown = layTimelineBands(item, layTimelineTicks(item).length);
+      for (k = 0; k < shown.length; k++)
+        if (shown[k].i === p.idx) { take("lay-band", "data-idx", k); take("lay-band-label", "data-idx", k); }
+    } else if (p.kind === "line") {
+      var ln = svg.querySelector(".ps-ltl-line-hit");
+      if (ln) out.push(ln);
+    }
+    return out;
+  }
+  // The dashed box round the open part. Drawn into the item's own picture
+  // on the page (never the file, which is drawn afresh), so it turns and
+  // scales with the timeline; redrawn whenever the item's node is.
+  function layTimelinePartPaint() {
+    var cv = el("ps-lcanvas"), i;
+    if (!cv) return;
+    var old = cv.querySelectorAll('[data-role="lay-part-halo"]');
+    for (i = 0; i < old.length; i++) if (old[i].parentNode) old[i].parentNode.removeChild(old[i]);
+    var marked = cv.querySelectorAll(".ps-litem-onpart");
+    for (i = 0; i < marked.length; i++) marked[i].classList.remove("ps-litem-onpart");
+    var p = layTimelinePart();
+    if (!p) return;
+    var node = layTimelineItemNode(p.id), item = layItemById(p.id), svg = layTimelineSvgOf(node);
+    if (!svg || !item) return;
+    node.classList.add("ps-litem-onpart");
+    var nodes = layTimelinePartNodes(svg, item, p);
+    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (i = 0; i < nodes.length; i++) {
+      var b = null;
+      try { b = nodes[i].getBBox(); } catch (ignore) { b = null; }
+      if (!b || !(b.width > 0 || b.height > 0)) continue;
+      x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y);
+      x1 = Math.max(x1, b.x + b.width); y1 = Math.max(y1, b.y + b.height);
+    }
+    if (!isFinite(x0) || !isFinite(y0)) return;
+    var pad = 3, halo = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    halo.setAttribute("x", layNum2(x0 - pad));
+    halo.setAttribute("y", layNum2(y0 - pad));
+    halo.setAttribute("width", layNum2(Math.max(1, x1 - x0) + pad * 2));
+    halo.setAttribute("height", layNum2(Math.max(1, y1 - y0) + pad * 2));
+    halo.setAttribute("rx", "3");
+    halo.setAttribute("class", "ps-ltl-part-halo");
+    halo.setAttribute("data-role", "lay-part-halo");
+    svg.appendChild(halo);
+  }
+  // Open one part (or, with no part, the timeline as a whole). The figure
+  // is not redrawn when the timeline is already the selection: the node
+  // under the pointer has to outlive the press, or the second click of a
+  // double-click lands on a node that is no longer on the page.
+  function layTimelineSelectPart(item, part, focus) {
+    if (!item || item.kind !== "timeline") return false;
+    var solo = layTimelineSolo(), alone = !!solo && solo.id === item.id;
+    var cur = alone ? layTimelinePart() : null;
+    if (part && !layTimelinePartExists(item, part)) part = null;
+    var same = part ? !!(cur && cur.kind === part.kind && cur.idx === part.idx) : !cur;
+    if (!alone) laySetSelection([item.id]);
+    if (!(alone && same)) {
+      LAY_TL_PART = part ? { id: item.id, kind: part.kind, idx: part.idx } : null;
+      if (alone) { layTimelinePartPaint(); laySyncInspector(); }
+      else renderLayout();
+      var open = layTimelinePart();
+      if (open)
+        layAnnounce(layTimelinePartName(item, open) +
+          ", open in the side panel. Escape returns to the whole timeline.");
+      else if (cur) layAnnounce("The whole timeline.");
+    }
+    if (focus) layTimelinePartFocus(focus);
+    return true;
+  }
+  // The keyboard goes to the first field of the open part ("name" also
+  // selects what is in it, ready to be typed over).
+  function layTimelinePartFocus(what) {
+    var p = layTimelinePart();
+    if (!p) return;
+    var box = el(p.kind === "axis" ? "ps-ltl-axis" : p.kind === "line" ? "ps-ltl-linefold"
+                                                                         : "ps-ltl-part");
+    var f = box ? box.querySelector("input, select, button:not([disabled])") : null;
+    if (!f) return;
+    if (narrowFrame()) narrowSet("inspector");
+    try { f.focus(); if (what === "name" && f.select) f.select(); } catch (ignore) {}
+  }
+  // After a part closes, the keyboard lands on its entry in the Parts list
+  // when the list is open, on the list's heading when it is not.
+  function layTimelinePartsFocus(was) {
+    var fold = el("ps-ltl-partsfold"), t = null, i;
+    if (!fold || fold.style.display === "none") return;
+    if (fold.open && was) {
+      var rows = fold.querySelectorAll("[data-ltl-part]");
+      for (i = 0; i < rows.length; i++)
+        if (rows[i].getAttribute("data-ltl-part") === was.kind &&
+            rows[i].getAttribute("data-idx") === String(was.idx)) t = rows[i];
+    }
+    if (!t) t = fold.querySelector("summary");
+    if (t) t.focus();
+  }
+  function layTimelineClearPart(focusBack) {
+    var p = layTimelinePart();
+    if (!p) return false;
+    var was = { kind: p.kind, idx: p.idx };
+    LAY_TL_PART = null;
+    layTimelinePartPaint();
+    laySyncInspector();
+    layAnnounce("The whole timeline.");
+    if (focusBack) layTimelinePartsFocus(was);
+    return true;
+  }
+  // Remove the open part. The axis and the line are the timeline itself
+  // and stay; everything else goes in one undo step.
+  function layTimelineDeletePart() {
+    var p = layTimelinePart(), item = p ? layItemById(p.id) : null;
+    if (!p || !item) return false;
+    var kind = p.kind, idx = p.idx, said = "";
+    if (kind === "axis" || kind === "line") {
+      layAnnounce((kind === "axis" ? "The time axis" : "The line") +
+        " stays with its timeline. Press Escape, then Delete, to remove the whole timeline.");
+      return true;
+    }
+    LAY_TL_PART = null;
+    if (kind === "event") {
+      layPartApply([item], "remove event", null, function (x) { x.plan.events.splice(idx, 1); });
+      said = "Event removed.";
+    } else if (kind === "phase") {
+      layPartApply([item], "remove phase", null, function (x) { x.plan.phases.splice(idx, 1); });
+      said = "Phase removed.";
+    } else if (kind === "row") {
+      var gone = layTimelinePlan(item).rows[idx];
+      layPartApply([item], "remove group", null, function (x) { layTlRemoveRow(x.plan, gone); });
+      said = "Group removed. Its events and phases are on the axis.";
+    } else if (kind === "tick") {
+      layPartApply([item], "remove tick", null, function (t) {
+        t.ticks.splice(idx, 1);
+        // Bands are tick indices: the ones past the removed tick shift,
+        // the ones that touched it are dropped.
+        var kept = [];
+        for (var k = 0; k < (t.bands || []).length; k++) {
+          var b = t.bands[k];
+          if (b.a === idx || b.b === idx) continue;
+          kept.push({ a: b.a > idx ? b.a - 1 : b.a, b: b.b > idx ? b.b - 1 : b.b,
+                      label: b.label, fill: b.fill });
+        }
+        t.bands = kept;
+      });
+      said = "Tick removed.";
+    } else if (kind === "band") {
+      layPartApply([item], "remove band", null, function (t) { t.bands.splice(idx, 1); });
+      said = "Band removed.";
+    }
+    layAnnounce(said);
+    return true;
+  }
+  // A fold of the rail. Flat, it is an ordinary block (no heading, always
+  // open). Folded, it opens and closes by its heading and remembers which
+  // for the session; the script sets it only on the way into that state, so
+  // a sync never undoes what the person just did.
+  function layFoldSet(d, key, flat) {
+    if (!d) return;
+    var wasFlat = d.getAttribute("data-flat") === "1", first = !d.hasAttribute("data-flat");
+    d.classList.toggle("ps-lfold-flat", !!flat);
+    d.setAttribute("data-flat", flat ? "1" : "0");
+    if (flat) { if (!d.open) d.open = true; }
+    else if (wasFlat || first) d.open = !!LAY_FOLD[key];
+  }
+  function layFoldWire(id, key) {
+    var d = el(id);
+    if (!d) return;
+    d.addEventListener("toggle", function () {
+      if (d.getAttribute("data-flat") !== "1") LAY_FOLD[key] = d.open;
+    });
+  }
+  // The small glyphs of the rail: the five marks, and the axis, a group
+  // and a tick for the list of parts.
+  function layTlIcon(kind, color) {
+    var ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+    var c = color || "currentColor";
+    svg.setAttribute("viewBox", "0 0 16 14");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    function add(tag, attrs) {
+      var n = document.createElementNS(ns, tag);
+      for (var a in attrs) if (attrs.hasOwnProperty(a)) n.setAttribute(a, String(attrs[a]));
+      svg.appendChild(n);
+    }
+    function ln(x1, y1, x2, y2, w) {
+      add("line", { x1: x1, y1: y1, x2: x2, y2: y2, stroke: c, "stroke-width": w });
+    }
+    if (kind === "arrow") {
+      ln(8, 1.5, 8, 8, 1.5);
+      add("polygon", { points: "8,12.5 4.6,7 11.4,7", fill: c });
+    } else if (kind === "triangle") add("polygon", { points: "8,12 3.5,3 12.5,3", fill: c });
+    else if (kind === "dot") add("circle", { cx: 8, cy: 7, r: 3.6, fill: c });
+    else if (kind === "diamond") add("polygon", { points: "8,2 12.6,7 8,12 3.4,7", fill: c });
+    else if (kind === "axis" || kind === "line") {
+      ln(1.5, 8, 14.5, 8, 1.5);
+      ln(3, 5.5, 3, 10.5, 1.25); ln(8, 5.5, 8, 10.5, 1.25); ln(13, 5.5, 13, 10.5, 1.25);
+    } else if (kind === "row") {
+      ln(6, 4, 14.5, 4, 1.25); ln(6, 10, 14.5, 10, 1.25);
+      add("circle", { cx: 2.8, cy: 4, r: 1.4, fill: c });
+      add("circle", { cx: 2.8, cy: 10, r: 1.4, fill: c });
+    } else ln(8, 2, 8, 12, 1.75);
+    return svg;
   }
   function layTimelineItemNode(id) {
     var cv = el("ps-lcanvas");
@@ -28928,6 +29245,7 @@
     if (row) ev.row = row;
     item.plan.events.push(ev);
     laySetSelection([id]);
+    LAY_TL_PART = { id: id, kind: "event", idx: item.plan.events.length - 1 };
     persist();
     renderLayout();
     layAnnounce("Added an event at " + (ax.unit ? ax.unit + " " : "") + layTlFmt(t) +
@@ -28981,26 +29299,6 @@
     layTimelineHug(it);
     layItemRefresh(it);
   }
-  // A press on a mark that never travelled: its row in the rail.
-  function layTimelineFocusPart(item, pd) {
-    laySetSelection([item.id]);
-    renderLayout();
-    var inp = el((pd.role === "lay-ev" ? "ps-ltl-ev-name-" : "ps-ltl-ph-name-") + pd.idx);
-    if (inp) { inp.focus(); inp.select(); }
-  }
-  function layTlRowSelect(plan, value, label) {
-    var sel = document.createElement("select"), o = document.createElement("option");
-    sel.setAttribute("aria-label", label);
-    o.value = ""; o.textContent = "On the axis";
-    sel.appendChild(o);
-    for (var i = 0; i < plan.rows.length; i++) {
-      o = document.createElement("option");
-      o.value = plan.rows[i]; o.textContent = plan.rows[i];
-      sel.appendChild(o);
-    }
-    sel.value = value || "";
-    return sel;
-  }
   function layTlField(type, value, attr, what, label, placeholder) {
     var inp = document.createElement("input");
     inp.type = type;
@@ -29012,18 +29310,21 @@
     if (type === "text") { inp.setAttribute("spellcheck", "false"); inp.setAttribute("autocomplete", "off"); }
     return inp;
   }
-  // The rail for one planned timeline: the axis, then one entry per event,
-  // phase, break and group. The lists are rebuilt on every sync except
-  // while one of their fields is being typed in (force rebuilds anyway).
-  // True while a typed field of the lists is landing its value: the redraw
-  // that follows must not rebuild the lists, or the field the Tab key is
-  // on its way to is gone before the focus arrives (by then the browser no
-  // longer reports the old field as the one with the focus).
+  // ---- The rail of a timeline. It shows what was clicked: the timeline
+  // as a whole (layTimelineSyncControls), its time axis (below), or one
+  // event, phase, group, tick or band (layTimelinePartSync).
+  //
+  // The axis view: unit, numbers, range and the breaks in time. The list of
+  // breaks is rebuilt on every sync except while one of its fields is being
+  // typed in, or while a typed value is landing: the redraw that follows a
+  // change must not rebuild the list, or the field the Tab key is on its way
+  // to is gone before the focus arrives (by then the browser no longer
+  // reports the old field as the one with the focus).
   var LAY_TL_HOLD = false;
   function layTimelinePlanSync(item, force) {
-    var box = el("ps-ltl-plan");
+    var box = el("ps-ltl-axis");
     if (!box) return;
-    var plan = layTimelinePlan(item), st = layTimelineStyle(item), i, act = document.activeElement;
+    var plan = layTimelinePlan(item), i, act = document.activeElement;
     if (!plan) return;
     function setv(id, v) { var n = el(id); if (n && n !== act) n.value = v; }
     setv("ps-ltl-ax-unit", plan.axis.unit);
@@ -29036,118 +29337,371 @@
       segs[i].setAttribute("aria-pressed", fmt === plan.axis.format ? "true" : "false");
       if (fmt === "prefix") segs[i].textContent = (plan.axis.unit || "Day") + " 7";
     }
-    if (!force && (LAY_TL_HOLD || (act && act.tagName === "INPUT" && box.contains(act) &&
-        act.closest && act.closest(".ps-ltl-list")))) return;
-    var evBox = el("ps-ltl-events"), phBox = el("ps-ltl-phases");
-    var brBox = el("ps-ltl-breaks"), rwBox = el("ps-ltl-rows");
-    if (!evBox || !phBox || !brBox || !rwBox) return;
-    evBox.innerHTML = ""; phBox.innerHTML = ""; brBox.innerHTML = ""; rwBox.innerHTML = "";
-    var X = String.fromCharCode(215), hasRows = plan.rows.length > 0;
-    function entry(boxEl, idx) {
-      var wrap = mkEl("div", "ps-ltl-item");
-      wrap.setAttribute("data-idx", String(idx));
-      boxEl.appendChild(wrap);
-      return wrap;
-    }
-    function line(wrap) { var r = mkEl("div", "ps-ltl-row"); wrap.appendChild(r); return r; }
-    function remove(attr, label, tip) {
-      var b = mkEl("button", "ps-ltl-x", X);
-      b.type = "button";
-      b.setAttribute(attr, "remove");
-      b.setAttribute("aria-label", label);
-      setTip(b, tip);
-      return b;
-    }
-    function swatch(attr, id, hex, label, tip) {
-      var b = mkEl("button", "ps-ltl-sw", "");
-      b.type = "button";
-      b.id = id;
-      b.setAttribute(attr, "color");
-      b.style.background = hex;
-      b.setAttribute("aria-label", label);
-      setTip(b, tip);
-      return b;
-    }
-    function word(text) { return mkEl("span", "ps-ltl-to", text); }
-    for (i = 0; i < plan.events.length; i++) {
-      var e = plan.events[i], n = i + 1, w = entry(evBox, i), r1 = line(w), r2 = line(w);
-      var nm = layTlField("text", e.name, "data-ltl-ev", "name", "Event " + n + " name", "Name");
-      nm.id = "ps-ltl-ev-name-" + i;
-      r1.appendChild(nm);
-      r1.appendChild(remove("data-ltl-ev", "Remove event " + n, "Remove this event"));
-      var wh = layTlField("text", e.when, "data-ltl-ev", "when",
-        "Event " + n + ": when it happens", "7, 1-5 or 1, 8, 15");
-      wh.className = "ps-ltl-when";
-      if (!e.times.length) wh.setAttribute("aria-invalid", "true");
-      r2.appendChild(wh);
-      var mk = document.createElement("select");
-      mk.setAttribute("data-ltl-ev", "marker");
-      mk.setAttribute("aria-label", "Event " + n + " mark");
-      for (var q = 0; q < LAY_TL_MARKERS.length; q++) {
-        var mo = document.createElement("option");
-        mo.value = LAY_TL_MARKERS[q]; mo.textContent = LAY_TL_MARKER_NAMES[LAY_TL_MARKERS[q]];
-        mk.appendChild(mo);
-      }
-      mk.value = e.marker;
-      r2.appendChild(mk);
-      r2.appendChild(swatch("data-ltl-ev", "ps-ltl-ev-color-" + i, e.color || st.color,
-        "Event " + n + " color", "Choose this event's color"));
-      if (hasRows) {
-        var es = layTlRowSelect(plan, e.row, "Event " + n + " group");
-        es.setAttribute("data-ltl-ev", "row");
-        line(w).appendChild(es);
-      }
-    }
-    if (!plan.events.length) evBox.appendChild(mkEl("div", "ps-loader-hint", "No events yet."));
-    for (i = 0; i < plan.phases.length; i++) {
-      var p = plan.phases[i], pn = i + 1, pw = entry(phBox, i), p1 = line(pw), p2 = line(pw);
-      var pm = layTlField("text", p.name, "data-ltl-ph", "name", "Phase " + pn + " name", "Name");
-      pm.id = "ps-ltl-ph-name-" + i;
-      p1.appendChild(pm);
-      p1.appendChild(remove("data-ltl-ph", "Remove phase " + pn, "Remove this phase"));
-      p2.appendChild(layTlField("number", isFinite(p.from) ? layTlFmt(p.from) : "",
-        "data-ltl-ph", "from", "Phase " + pn + " starts at"));
-      p2.appendChild(word("to"));
-      p2.appendChild(layTlField("number", isFinite(p.to) ? layTlFmt(p.to) : "",
-        "data-ltl-ph", "to", "Phase " + pn + " ends at"));
-      p2.appendChild(swatch("data-ltl-ph", "ps-ltl-ph-color-" + i, p.fill,
-        "Phase " + pn + " color", "Choose this phase's color"));
-      if (hasRows) {
-        var ps = layTlRowSelect(plan, p.row, "Phase " + pn + " group");
-        ps.setAttribute("data-ltl-ph", "row");
-        line(pw).appendChild(ps);
-      }
-    }
-    if (!plan.phases.length) phBox.appendChild(mkEl("div", "ps-loader-hint", "No phases yet."));
+    var brBox = el("ps-ltl-breaks");
+    if (!brBox) return;
+    if (!force && (LAY_TL_HOLD || (act && act.tagName === "INPUT" && brBox.contains(act)))) return;
+    brBox.innerHTML = "";
+    var X = String.fromCharCode(215);
     for (i = 0; i < plan.breaks.length; i++) {
-      var b = plan.breaks[i], bn = i + 1, b1 = line(entry(brBox, i));
+      var b = plan.breaks[i], bn = i + 1, wrap = mkEl("div", "ps-ltl-item");
+      var b1 = mkEl("div", "ps-ltl-row");
+      wrap.setAttribute("data-idx", String(i));
+      wrap.appendChild(b1);
+      brBox.appendChild(wrap);
       b1.appendChild(layTlField("number", isFinite(b.from) ? layTlFmt(b.from) : "",
         "data-ltl-br", "from", "Break " + bn + " starts at"));
-      b1.appendChild(word("to"));
+      b1.appendChild(mkEl("span", "ps-ltl-to", "to"));
       b1.appendChild(layTlField("number", isFinite(b.to) ? layTlFmt(b.to) : "",
         "data-ltl-br", "to", "Break " + bn + " ends at"));
-      b1.appendChild(remove("data-ltl-br", "Remove break " + bn, "Remove this break"));
+      var rm = mkEl("button", "ps-ltl-x", X);
+      rm.type = "button";
+      rm.setAttribute("data-ltl-br", "remove");
+      rm.setAttribute("aria-label", "Remove break " + bn);
+      setTip(rm, "Remove this break");
+      b1.appendChild(rm);
     }
-    for (i = 0; i < plan.rows.length; i++) {
-      var g1 = line(entry(rwBox, i));
-      var gm = layTlField("text", plan.rows[i], "data-ltl-rw", "name",
-        "Group " + (i + 1) + " name", "Name");
-      gm.id = "ps-ltl-rw-name-" + i;
-      g1.appendChild(gm);
-      g1.appendChild(remove("data-ltl-rw", "Remove group " + (i + 1),
-        "Remove this group; its events and phases go back to the axis"));
+  }
+  // One event, phase, group, tick or band. The fields are built once for a
+  // part and then only filled, so typing in one never loses it and Tab goes
+  // on to the next. They are rebuilt when another part opens, or when the
+  // choices they offer change (the groups, for an event or a phase; the
+  // ticks, for a band).
+  var LAY_TL_PART_UI = { sig: "" };
+  function layTimelinePartSync(item, p) {
+    var box = el("ps-ltl-part");
+    if (!box) return;
+    var plan = layTimelinePlan(item), st = layTimelineStyle(item);
+    var ticks = plan ? null : layTimelineTicks(item), SEP = String.fromCharCode(1), i;
+    var extra = "";
+    if (p.kind === "event" || p.kind === "phase") extra = plan.rows.join(SEP);
+    else if (p.kind === "row") extra = String(plan.rows.length);
+    else if (p.kind === "band") {
+      var names = [];
+      for (i = 0; i < ticks.length; i++) names.push(ticks[i].label);
+      extra = names.join(SEP);
+    }
+    var sig = [item.id, p.kind, p.idx, extra].join(SEP + SEP);
+    if (LAY_TL_PART_UI.sig !== sig || !box.firstChild) {
+      layTimelinePartBuild(box, item, p, plan, ticks);
+      LAY_TL_PART_UI.sig = sig;
+    }
+    layTimelinePartFill(box, item, p, plan, st, ticks);
+  }
+  function layTimelinePartBuild(box, item, p, plan, ticks) {
+    var act = document.activeElement;
+    var keep = act && box.contains(act) ? act.getAttribute("data-fk") : null;
+    box.innerHTML = "";
+    var wrap = mkEl("div", "ps-ltl-partbox"), i;
+    wrap.setAttribute("data-idx", String(p.idx));
+    wrap.setAttribute("data-kind", p.kind);
+    box.appendChild(wrap);
+    var unit = plan && plan.axis.unit ? ", in " + plan.axis.unit.toLowerCase() + "s" : "";
+    function input(type, attr, what, id, placeholder) {
+      var inp = document.createElement("input");
+      inp.type = type;
+      if (type === "number") inp.step = "any";
+      else { inp.setAttribute("spellcheck", "false"); inp.setAttribute("autocomplete", "off"); }
+      if (id) inp.id = id;
+      if (placeholder) inp.placeholder = placeholder;
+      inp.setAttribute(attr, what);
+      inp.setAttribute("data-fk", what);
+      return inp;
+    }
+    function labeled(text, control) {
+      var lab = mkEl("label", "ps-inspector-field");
+      lab.appendChild(mkEl("span", "", text));
+      lab.appendChild(control);
+      wrap.appendChild(lab);
+      return control;
+    }
+    function pair(text, a, word, b) {
+      var f = mkEl("div", "ps-inspector-field"), r = mkEl("div", "ps-ltl-row");
+      f.setAttribute("role", "group");
+      f.setAttribute("aria-label", text);
+      f.appendChild(mkEl("span", "", text));
+      r.appendChild(a); r.appendChild(mkEl("span", "ps-ltl-to", word)); r.appendChild(b);
+      f.appendChild(r);
+      wrap.appendChild(f);
+    }
+    function swatches(text, colors, words, attr, what, noun, chipId, chipWhat, chipLabel) {
+      var row = mkEl("div", "ps-inspector-field ps-ltx-row");
+      var sws = mkEl("div", "ps-ltx-swatches"), k;
+      row.appendChild(mkEl("span", "ps-layout-field-label", text));
+      for (k = 0; k < colors.length; k++) {
+        var s = document.createElement("button");
+        s.type = "button";
+        s.setAttribute(attr, what);
+        s.setAttribute("data-color", colors[k]);
+        s.setAttribute("data-fk", what + ":" + colors[k]);
+        s.setAttribute("aria-label", words[k] + " " + noun);
+        s.setAttribute("aria-pressed", "false");
+        s.style.background = colors[k];
+        setTip(s, words[k]);
+        sws.appendChild(s);
+      }
+      row.appendChild(sws);
+      var chip = mkEl("button", "ps-lcp-open");
+      chip.type = "button";
+      chip.id = chipId;
+      chip.setAttribute(attr, chipWhat);
+      chip.setAttribute("data-fk", chipWhat);
+      chip.setAttribute("aria-pressed", "false");
+      chip.setAttribute("aria-label", chipLabel);
+      setTip(chip, "Choose any color");
+      row.appendChild(chip);
+      wrap.appendChild(row);
+    }
+    function rowSelect(attr) {
+      if (!plan.rows.length) return;
+      var sel = document.createElement("select"), o = document.createElement("option");
+      o.value = ""; o.textContent = "On the axis";
+      sel.appendChild(o);
+      for (var k = 0; k < plan.rows.length; k++) {
+        o = document.createElement("option");
+        o.value = plan.rows[k]; o.textContent = plan.rows[k];
+        sel.appendChild(o);
+      }
+      sel.setAttribute(attr, "row");
+      sel.setAttribute("data-fk", "row");
+      labeled("Row", sel);
+    }
+    function acts() { var a = mkEl("div", "ps-ltl-acts"); wrap.appendChild(a); return a; }
+    function button(into, text, attr, what, cls) {
+      var b = mkEl("button", "ps-btn" + (cls ? " " + cls : ""), text);
+      b.type = "button";
+      b.setAttribute(attr, what);
+      b.setAttribute("data-fk", what);
+      into.appendChild(b);
+      return b;
+    }
+    if (p.kind === "event") {
+      labeled("Name", input("text", "data-ltl-ev", "name", "ps-ltl-ev-name-" + p.idx, "Name"));
+      var wh = labeled("When" + unit, input("text", "data-ltl-ev", "when",
+        "ps-ltl-ev-when-" + p.idx, "7, 1-5 or 1, 8, 15"));
+      wh.className = "ps-ltl-when";
+      wrap.appendChild(mkEl("div", "ps-loader-hint",
+        "One time (7), several (1, 8, 15) or a run (5-18)."));
+      var mrow = mkEl("div", "ps-inspector-field ps-ltx-row"), mlab = mkEl("span", "ps-layout-field-label", "Mark");
+      var seg = mkEl("div", "ps-lunit-seg ps-ltl-marks");
+      mlab.id = "ps-ltl-ev-mark-label";
+      seg.setAttribute("role", "group");
+      seg.setAttribute("aria-labelledby", "ps-ltl-ev-mark-label");
+      for (i = 0; i < LAY_TL_MARKERS.length; i++) {
+        var mb = document.createElement("button");
+        mb.type = "button";
+        mb.setAttribute("data-ltl-ev", "marker");
+        mb.setAttribute("data-v", LAY_TL_MARKERS[i]);
+        mb.setAttribute("data-fk", "marker:" + LAY_TL_MARKERS[i]);
+        mb.setAttribute("aria-pressed", "false");
+        mb.setAttribute("aria-label", LAY_TL_MARKER_NAMES[LAY_TL_MARKERS[i]]);
+        setTip(mb, LAY_TL_MARKER_NAMES[LAY_TL_MARKERS[i]]);
+        mb.appendChild(layTlIcon(LAY_TL_MARKERS[i]));
+        seg.appendChild(mb);
+      }
+      mrow.appendChild(mlab); mrow.appendChild(seg);
+      wrap.appendChild(mrow);
+      swatches("Color", LAY_TL_INK_LIST, LAY_TL_INK_WORDS, "data-ltl-ev", "ink", "mark",
+        "ps-ltl-ev-color-" + p.idx, "color", "Choose any color for this event");
+      rowSelect("data-ltl-ev");
+      button(acts(), "Delete event", "data-ltl-ev", "remove", "ps-ltl-del");
+    } else if (p.kind === "phase") {
+      labeled("Name", input("text", "data-ltl-ph", "name", "ps-ltl-ph-name-" + p.idx, "Name"));
+      var pf = input("number", "data-ltl-ph", "from"), pt = input("number", "data-ltl-ph", "to");
+      pf.setAttribute("aria-label", "Phase starts at");
+      pt.setAttribute("aria-label", "Phase ends at");
+      pair("From and to" + unit, pf, "to", pt);
+      swatches("Fill", LAY_TL_PHASE_FILLS, LAY_TL_PHASE_WORDS, "data-ltl-ph", "fillto", "fill",
+        "ps-ltl-ph-color-" + p.idx, "color", "Choose any color for this phase");
+      rowSelect("data-ltl-ph");
+      button(acts(), "Delete phase", "data-ltl-ph", "remove", "ps-ltl-del");
+    } else if (p.kind === "row") {
+      labeled("Name", input("text", "data-ltl-rw", "name", "ps-ltl-rw-name-" + p.idx, "Name"));
+      var mv = acts();
+      setTip(button(mv, "Move up", "data-ltl-rw", "up"), "This group's row moves up one");
+      setTip(button(mv, "Move down", "data-ltl-rw", "down"), "This group's row moves down one");
+      setTip(button(acts(), "Delete group", "data-ltl-rw", "remove", "ps-ltl-del"),
+        "Its events and phases go back to the axis");
+    } else if (p.kind === "tick") {
+      labeled("Label", input("text", "data-ltl-tick", "label", "ps-ltl-tick-label-" + p.idx, "Label"));
+      setTip(labeled("Second label", input("text", "data-ltl-tick", "sub", null, "For example Day 7")),
+        "Drawn smaller, on the other side of the line");
+      var ps = input("number", "data-ltl-tick", "pos"), wd = input("number", "data-ltl-tick", "width");
+      ps.min = "0"; ps.max = "100"; ps.step = "1";
+      wd.min = "0.5"; wd.max = "6"; wd.step = "0.5";
+      setTip(labeled("Place, percent of the line", ps), "Where this tick sits along the line");
+      setTip(labeled("Width, blank for all ticks", wd),
+        "This tick's own width; blank follows the Ticks width of the line");
+      button(acts(), "Delete tick", "data-ltl-tick", "remove", "ps-ltl-del");
+    } else if (p.kind === "band") {
+      var from = document.createElement("select"), to = document.createElement("select");
+      from.setAttribute("data-ltl-band", "a"); to.setAttribute("data-ltl-band", "b");
+      from.setAttribute("data-fk", "a"); to.setAttribute("data-fk", "b");
+      from.setAttribute("aria-label", "From tick"); to.setAttribute("aria-label", "To tick");
+      for (i = 0; i < ticks.length; i++) {
+        var o1 = document.createElement("option"), o2 = document.createElement("option");
+        o1.value = o2.value = String(i);
+        o1.textContent = o2.textContent = ticks[i].label || ("tick " + (i + 1));
+        from.appendChild(o1); to.appendChild(o2);
+      }
+      pair("From tick, to tick", from, "to", to);
+      labeled("Label", input("text", "data-ltl-band", "label", "ps-ltl-band-label-" + p.idx, "Label"));
+      swatches("Fill", LAY_TL_BAND_FILLS, LAY_TL_BAND_WORDS, "data-ltl-band", "fillto", "fill",
+        "ps-ltl-band-fill-" + p.idx, "fill", "Choose any color for this band");
+      button(acts(), "Delete band", "data-ltl-band", "remove", "ps-ltl-del");
+    }
+    if (keep) {
+      var all = box.querySelectorAll("[data-fk]");
+      for (i = 0; i < all.length; i++)
+        if (all[i].getAttribute("data-fk") === keep && !all[i].disabled) { all[i].focus(); break; }
+    }
+  }
+  function layTimelinePartFill(box, item, p, plan, st, ticks) {
+    var act = document.activeElement, i, bs, hit;
+    // A field being typed in is left alone. While a mark or an edge is in
+    // hand on the figure, the hands are on the pointer: every field follows
+    // the drag, the one with the keyboard included.
+    var dragging = !!LAY_DRAG;
+    function q(sel) { return box.querySelector(sel); }
+    function setv(sel, v) { var nd = q(sel); if (nd && (nd !== act || dragging)) nd.value = v; }
+    function press(sel, attr, value) {
+      var any = false;
+      bs = box.querySelectorAll(sel);
+      for (i = 0; i < bs.length; i++) {
+        var on = bs[i].getAttribute(attr) === value;
+        if (on) any = true;
+        bs[i].setAttribute("aria-pressed", on ? "true" : "false");
+      }
+      return any;
+    }
+    function chip(sel, hex, on) {
+      var c = q(sel);
+      if (!c) return;
+      c.style.background = hex;
+      c.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+    if (p.kind === "event") {
+      var e = plan.events[p.idx], col = String(e.color || st.color).toLowerCase();
+      setv('[data-ltl-ev="name"]', e.name);
+      setv('[data-ltl-ev="when"]', e.when);
+      var wh = q('[data-ltl-ev="when"]');
+      if (wh && wh !== act) {
+        if (e.times.length) wh.removeAttribute("aria-invalid");
+        else wh.setAttribute("aria-invalid", "true");
+      }
+      press('[data-ltl-ev="marker"]', "data-v", e.marker);
+      hit = press('[data-ltl-ev="ink"]', "data-color", col);
+      chip('[data-ltl-ev="color"]', col, !hit);
+      setv('[data-ltl-ev="row"]', e.row || "");
+    } else if (p.kind === "phase") {
+      var ph = plan.phases[p.idx], fill = String(ph.fill).toLowerCase();
+      setv('[data-ltl-ph="name"]', ph.name);
+      setv('[data-ltl-ph="from"]', isFinite(ph.from) ? layTlFmt(ph.from) : "");
+      setv('[data-ltl-ph="to"]', isFinite(ph.to) ? layTlFmt(ph.to) : "");
+      hit = press('[data-ltl-ph="fillto"]', "data-color", fill);
+      chip('[data-ltl-ph="color"]', fill, !hit);
+      setv('[data-ltl-ph="row"]', ph.row || "");
+    } else if (p.kind === "row") {
+      setv('[data-ltl-rw="name"]', plan.rows[p.idx]);
+      var up = q('[data-ltl-rw="up"]'), down = q('[data-ltl-rw="down"]');
+      if (up) up.disabled = p.idx === 0;
+      if (down) down.disabled = p.idx === plan.rows.length - 1;
+    } else if (p.kind === "tick") {
+      var t = ticks[p.idx];
+      setv('[data-ltl-tick="label"]', t.label);
+      setv('[data-ltl-tick="sub"]', t.sub);
+      setv('[data-ltl-tick="pos"]', String(Math.round(t.pos * 100)));
+      setv('[data-ltl-tick="width"]', t.width == null ? "" : String(t.width));
+      var wd = q('[data-ltl-tick="width"]');
+      if (wd) wd.placeholder = String(layTickWidth(st, null));
+    } else if (p.kind === "band") {
+      var b = item.bands[p.idx], bf = layHexOr(b.fill, "#e8f0fb").toLowerCase();
+      setv('[data-ltl-band="a"]', String(Math.round(Number(b.a)) || 0));
+      setv('[data-ltl-band="b"]', String(Math.round(Number(b.b)) || 0));
+      setv('[data-ltl-band="label"]', String(b.label || ""));
+      hit = press('[data-ltl-band="fillto"]', "data-color", bf);
+      chip('[data-ltl-band="fill"]', bf, !hit);
+    }
+  }
+  // Every part of the timeline as a list, in the Parts fold: the keyboard's
+  // way to a part, and the way to a mark too small to click.
+  function layTimelinePartsSync(item) {
+    var list = el("ps-ltl-parts"), count = el("ps-ltl-parts-count");
+    if (!list) return;
+    var act = document.activeElement, keep = null, n = 0, i;
+    if (act && list.contains(act))
+      keep = { kind: act.getAttribute("data-ltl-part"), idx: act.getAttribute("data-idx") };
+    list.innerHTML = "";
+    var plan = layTimelinePlan(item), st = layTimelineStyle(item);
+    function chip(hex) {
+      var c = mkEl("span", "ps-ltl-partchip");
+      c.style.background = hex;
+      return c;
+    }
+    function row(kind, idx, icon, name, when) {
+      var li = document.createElement("li"), b = mkEl("button", "ps-ltl-partrow");
+      var ico = mkEl("span", "ps-ltl-partico");
+      b.type = "button";
+      b.setAttribute("data-ltl-part", kind);
+      b.setAttribute("data-idx", String(idx));
+      ico.appendChild(icon);
+      b.appendChild(ico);
+      // What the button is called is what it shows (name, then time), with
+      // the kind said first where the picture alone tells it: an event's
+      // mark, a phase's color.
+      if (kind === "event" || kind === "phase" || kind === "tick" || kind === "band")
+        b.appendChild(mkEl("span", "ps-visually-hidden", LAY_TL_PART_WORDS[kind] + ": "));
+      b.appendChild(mkEl("span", "ps-ltl-partnm", name));
+      if (when) {
+        b.appendChild(document.createTextNode(" "));
+        b.appendChild(mkEl("span", "ps-ltl-partwh", when));
+      }
+      li.appendChild(b);
+      list.appendChild(li);
+      n++;
+    }
+    if (plan) {
+      var u = plan.axis.unit ? plan.axis.unit + " " : "";
+      row("axis", -1, layTlIcon("axis"), "Time axis",
+        u + layTlFmt(plan.axis.start) + " to " + layTlFmt(plan.axis.end));
+      for (i = 0; i < plan.events.length; i++)
+        row("event", i, layTlIcon(plan.events[i].marker, plan.events[i].color || st.color),
+          plan.events[i].name || "Event " + (i + 1), u + plan.events[i].when);
+      for (i = 0; i < plan.phases.length; i++) {
+        var ph = plan.phases[i];
+        row("phase", i, chip(ph.fill), ph.name || "Phase " + (i + 1),
+          isFinite(ph.from) && isFinite(ph.to) ? layTlFmt(ph.from) + " to " + layTlFmt(ph.to) : "");
+      }
+      for (i = 0; i < plan.rows.length; i++) row("row", i, layTlIcon("row"), plan.rows[i], "group");
+    } else {
+      var ticks = layTimelineTicks(item), bands = Array.isArray(item.bands) ? item.bands : [];
+      row("line", -1, layTlIcon("line"), "Line", st.ends === "arrow" ? "arrow end" : "plain end");
+      for (i = 0; i < ticks.length; i++)
+        row("tick", i, layTlIcon("tick"), ticks[i].label || "Tick " + (i + 1),
+          Math.round(ticks[i].pos * 100) + "%");
+      for (i = 0; i < bands.length; i++) {
+        var b = bands[i] || {};
+        var ta = ticks[Math.round(Number(b.a))], tb = ticks[Math.round(Number(b.b))];
+        row("band", i, chip(layHexOr(b.fill, "#e8f0fb")), String(b.label || "") || "Band " + (i + 1),
+          ta && tb ? (ta.label || "tick") + " to " + (tb.label || "tick") : "");
+      }
+    }
+    if (count) count.textContent = String(n);
+    if (keep) {
+      var rows = list.querySelectorAll("[data-ltl-part]");
+      for (i = 0; i < rows.length; i++)
+        if (rows[i].getAttribute("data-ltl-part") === keep.kind &&
+            rows[i].getAttribute("data-idx") === keep.idx) { rows[i].focus(); break; }
     }
   }
   function wireLayoutTimelinePlan() {
-    var box = el("ps-ltl-plan");
+    var box = el("ps-layout-timeline-section");
     if (!box) return;
-    var ATTRS = ["data-ltl-ev", "data-ltl-ph", "data-ltl-br", "data-ltl-rw"];
     function one() {
-      var t = layTimelineTargets();
-      return t.length === 1 && layTimelineIsPlanned(t[0]) ? t[0] : null;
+      var t = layTimelineSolo();
+      return t && layTimelineIsPlanned(t) ? t : null;
     }
     function idxOf(t) {
-      var w = t.closest ? t.closest(".ps-ltl-item") : null;
+      var w = t.closest ? t.closest(".ps-ltl-partbox, .ps-ltl-item") : null;
       return w ? Number(w.getAttribute("data-idx")) : -1;
     }
     function list(t, key) {
@@ -29158,42 +29712,9 @@
       var n = Number(v);
       return v === "" || v == null || !isFinite(n) ? null : n;
     }
-    // Which field of which entry a control is, noted before a change
-    // redraws the lists (a list choice is replaced by the redraw).
-    function keyOf(ctl) {
-      var w = ctl && ctl.closest ? ctl.closest(".ps-ltl-item") : null;
-      var ls = ctl && ctl.closest ? ctl.closest(".ps-ltl-list") : null;
-      if (!w || !ls || document.activeElement !== ctl) return null;
-      for (var k = 0; k < ATTRS.length; k++)
-        if (ctl.hasAttribute(ATTRS[k]))
-          return { list: ls.id, attr: ATTRS[k], what: ctl.getAttribute(ATTRS[k]),
-                   idx: w.getAttribute("data-idx") };
-      return null;
-    }
-    // A choice from a list redraws the lists (the control chosen from is
-    // replaced), so the keyboard is handed back to the same control. A
-    // typed field is left alone: the lists are not rebuilt under it, and
-    // Tab goes on to the next field as it should.
-    function refresh(it, key) {
-      var k;
-      layTimelinePlanSync(it, true);
-      if (!key) return;
-      var listEl = el(key.list), items = listEl ? listEl.querySelectorAll(".ps-ltl-item") : [];
-      for (k = 0; k < items.length; k++) {
-        if (items[k].getAttribute("data-idx") !== key.idx) continue;
-        var f = items[k].querySelector("[" + key.attr + '="' + key.what + '"]');
-        if (f) f.focus();
-      }
-    }
     function held(fn) {
       LAY_TL_HOLD = true;
       try { fn(); } finally { LAY_TL_HOLD = false; }
-    }
-    function focusNew(id) {
-      var it = one();
-      if (it) layTimelinePlanSync(it, true);
-      var inp = el(id);
-      if (inp) { inp.focus(); inp.select(); }
     }
     // Names follow every keystroke; numbers and times land when the field
     // is left or Enter is pressed.
@@ -29220,7 +29741,7 @@
     box.addEventListener("change", function (e) {
       var it = one(), t = e.target, idx = idxOf(t), what, v, n;
       if (!it) return;
-      var plan = layTimelinePlan(it), keep = keyOf(t);
+      var plan = layTimelinePlan(it);
       if (t.id === "ps-ltl-ax-unit") { persist(); return; }
       if (t.id === "ps-ltl-ax-start" || t.id === "ps-ltl-ax-end" || t.id === "ps-ltl-ax-step") {
         n = numOf(t.value);
@@ -29251,25 +29772,15 @@
               "or a list such as 1, 8, 15.");
             return;
           }
-          held(function () {
-            layPartApply([it], "event time", null, function (x) { x.plan.events[idx].when = v; });
-          });
+          layPartApply([it], "event time", null, function (x) { x.plan.events[idx].when = v; });
           t.value = v;
           t.removeAttribute("aria-invalid");
-          return;
-        } else if (what === "marker") {
-          v = t.value;
-          layPartApply([it], "event mark", null, function (x) {
-            if (v === "tick") delete x.plan.events[idx].marker;
-            else x.plan.events[idx].marker = v;
-          });
         } else if (what === "row") {
           v = t.value;
           layPartApply([it], "event group", null, function (x) {
             if (v) x.plan.events[idx].row = v; else delete x.plan.events[idx].row;
           });
         }
-        refresh(it, keep);
         return;
       }
       what = t.getAttribute("data-ltl-ph");
@@ -29281,7 +29792,7 @@
           layPartApply([it], "phase group", null, function (x) {
             if (v) x.plan.phases[idx].row = v; else delete x.plan.phases[idx].row;
           });
-        } else {
+        } else if (what === "from" || what === "to") {
           n = numOf(t.value);
           var p0 = it.plan.phases[idx];
           var from = what === "from" ? n : Number(p0.from), to = what === "to" ? n : Number(p0.to);
@@ -29290,12 +29801,8 @@
             layAnnounce("A phase has to end after it starts.");
             return;
           }
-          held(function () {
-            layPartApply([it], "phase time", null, function (x) { x.plan.phases[idx][what] = n; });
-          });
-          return;
+          layPartApply([it], "phase time", null, function (x) { x.plan.phases[idx][what] = n; });
         }
-        refresh(it, keep);
         return;
       }
       what = t.getAttribute("data-ltl-br");
@@ -29319,23 +29826,22 @@
         v = layTlClean(t.value);
         if (!v) { t.value = plan.rows[idx]; return; }
         if (v === plan.rows[idx]) return;
-        var was = plan.rows[idx];
-        held(function () {
-          layPartApply([it], "group name", null, function (x) { layTlRenameRow(x.plan, was, v); });
-        });
-        // The group choices of the events and phases take the new name
-        // where they stand (no rebuild under the field being typed in).
-        var opts = box.querySelectorAll('select[data-ltl-ev="row"] option, select[data-ltl-ph="row"] option');
-        for (var oi = 0; oi < opts.length; oi++)
-          if (opts[oi].value === was) { opts[oi].value = v; opts[oi].textContent = v; }
+        var was = plan.rows[idx], other = plan.rows.indexOf(v);
+        // Renamed to the name of another group, the two become one, and
+        // the part that is open is then that group.
+        if (other !== -1 && LAY_TL_PART) LAY_TL_PART.idx = other > idx ? other - 1 : other;
+        layPartApply([it], "group name", null, function (x) { layTlRenameRow(x.plan, was, v); });
         t.value = v;
       }
     });
     box.addEventListener("click", function (e) {
-      var b = e.target.closest ? e.target.closest("button") : null, it = one();
-      if (!b || !it) return;
+      var b = e.target.closest ? e.target.closest("button") : null;
+      if (!b) return;
+      if (b.id === "ps-ltl-back") { layTimelineClearPart(true); return; }
+      var it = one();
+      if (!it) return;
       var idx = idxOf(b), plan = layTimelinePlan(it), ax = plan.axis, span = ax.end - ax.start;
-      var u = layTlSnapUnit(plan), i;
+      var u = layTlSnapUnit(plan), i, hex;
       function snap(x) {
         return Math.round(Math.max(ax.start, Math.min(ax.end, Math.round(x / u) * u)) * 1e6) / 1e6;
       }
@@ -29361,7 +29867,7 @@
         layPartApply([it], "add event", null, function (x) {
           list(x, "events").push({ name: "Event", when: layTlFmt(at) });
         });
-        focusNew("ps-ltl-ev-name-" + (it.plan.events.length - 1));
+        layTimelineSelectPart(it, { kind: "event", idx: it.plan.events.length - 1 }, "name");
         return;
       }
       if (b.id === "ps-ltl-add-phase") {
@@ -29376,7 +29882,7 @@
           ls.push({ name: "Phase", from: last, to: end2,
                     fill: LAY_TL_PHASE_FILLS[ls.length % LAY_TL_PHASE_FILLS.length] });
         });
-        focusNew("ps-ltl-ph-name-" + (it.plan.phases.length - 1));
+        layTimelineSelectPart(it, { kind: "phase", idx: it.plan.phases.length - 1 }, "name");
         return;
       }
       if (b.id === "ps-ltl-add-break") {
@@ -29393,43 +29899,88 @@
         var k = plan.rows.length + 1, name = "Group " + k;
         while (plan.rows.indexOf(name) !== -1) name = "Group " + (++k);
         layPartApply([it], "add group", null, function (x) { list(x, "rows").push(name); });
-        focusNew("ps-ltl-rw-name-" + (layTimelinePlan(it).rows.length - 1));
+        layTimelineSelectPart(it, { kind: "row", idx: layTimelinePlan(it).rows.length - 1 }, "name");
         return;
       }
       if (idx < 0) return;
-      // The button pressed goes with its entry, so the keyboard is handed
-      // to the list's Add button.
-      function after(addId, said) {
-        layTimelinePlanSync(it, true);
-        var add = el(addId);
-        if (add) add.focus();
-        layAnnounce(said);
+      var ev = b.getAttribute("data-ltl-ev"), ph = b.getAttribute("data-ltl-ph");
+      var rw = b.getAttribute("data-ltl-rw");
+      if (ev === "remove" || ph === "remove" || rw === "remove") {
+        // The button pressed goes with its part, so the keyboard is handed
+        // to the list of parts.
+        layTimelineDeletePart();
+        layTimelinePartsFocus(null);
+        return;
       }
-      if (b.getAttribute("data-ltl-ev") === "remove") {
-        layPartApply([it], "remove event", null, function (x) { list(x, "events").splice(idx, 1); });
-        after("ps-ltl-add-event", "Event removed.");
-      } else if (b.getAttribute("data-ltl-ph") === "remove") {
-        layPartApply([it], "remove phase", null, function (x) { list(x, "phases").splice(idx, 1); });
-        after("ps-ltl-add-phase", "Phase removed.");
-      } else if (b.getAttribute("data-ltl-br") === "remove") {
-        layPartApply([it], "remove break", null, function (x) { list(x, "breaks").splice(idx, 1); });
-        after("ps-ltl-add-break", "Break removed.");
-      } else if (b.getAttribute("data-ltl-rw") === "remove") {
-        var gone = plan.rows[idx];
-        if (gone == null) return;
-        layPartApply([it], "remove group", null, function (x) { layTlRemoveRow(x.plan, gone); });
-        after("ps-ltl-add-row", "Group removed. Its events and phases are on the axis.");
-      } else if (b.getAttribute("data-ltl-ev") === "color") {
+      if (ev === "marker") {
+        var mv = b.getAttribute("data-v");
+        if (!list(it, "events")[idx]) return;
+        layPartApply([it], "event mark", null, function (x) {
+          if (mv === "tick") delete x.plan.events[idx].marker;
+          else x.plan.events[idx].marker = mv;
+        });
+      } else if (ev === "ink") {
+        hex = b.getAttribute("data-color");
+        if (!list(it, "events")[idx]) return;
+        layPartApply([it], "event color", null, function (x) { x.plan.events[idx].color = hex; });
+      } else if (ev === "color") {
         if (!list(it, "events")[idx]) return;
         layOpenColorPop(b, plan.events[idx] ? (plan.events[idx].color || layTimelineStyle(it).color)
-                                            : "#22364d", function (hex, live) {
+                                            : "#22364d", function (hx, live) {
           layPartApply([it], "event color", "cpop:ev:" + it.id + ":" + idx, function (x) {
-            if (x.plan.events[idx]) x.plan.events[idx].color = hex;
+            if (x.plan.events[idx]) x.plan.events[idx].color = hx;
           }, live);
         });
-      } else if (b.getAttribute("data-ltl-ph") === "color") {
+      } else if (ph === "fillto") {
+        hex = b.getAttribute("data-color");
+        if (!list(it, "phases")[idx]) return;
+        layPartApply([it], "phase color", null, function (x) { x.plan.phases[idx].fill = hex; });
+      } else if (ph === "color") {
         layOpenBandColor(it, idx);
+      } else if (rw === "up" || rw === "down") {
+        var to = idx + (rw === "up" ? -1 : 1);
+        if (to < 0 || to >= plan.rows.length) return;
+        if (LAY_TL_PART) LAY_TL_PART.idx = to;
+        layPartApply([it], "move group", null, function (x) {
+          var rows = layTimelinePlan(x).rows.slice(), tmp = rows[idx];
+          rows[idx] = rows[to]; rows[to] = tmp;
+          x.plan.rows = rows;
+        });
+        // The fields were rebuilt for the group's new place. The button
+        // that was pressed keeps the keyboard, unless the group is now at
+        // that end, where the other one takes it.
+        var pb = el("ps-ltl-part");
+        var again = pb ? pb.querySelector('[data-ltl-rw="' + rw + '"]') : null;
+        if (again && again.disabled)
+          again = pb.querySelector('[data-ltl-rw="' + (rw === "up" ? "down" : "up") + '"]');
+        if (again) again.focus();
+        layAnnounce("Group moved " + rw + ". It is row " + (to + 1) + " of " + plan.rows.length + ".");
+      } else if (b.getAttribute("data-ltl-br") === "remove") {
+        layPartApply([it], "remove break", null, function (x) { list(x, "breaks").splice(idx, 1); });
+        layTimelinePlanSync(it, true);
+        var add = el("ps-ltl-add-break");
+        if (add) add.focus();
+        layAnnounce("Break removed.");
       }
+    });
+    // The list of parts lives beside the section, not in it.
+    var parts = el("ps-ltl-parts");
+    if (parts) parts.addEventListener("click", function (e) {
+      var b = e.target.closest ? e.target.closest("[data-ltl-part]") : null, it = layTimelineSolo();
+      if (!b || !it) return;
+      layTimelineSelectPart(it, { kind: b.getAttribute("data-ltl-part"),
+                                  idx: Number(b.getAttribute("data-idx")) }, "name");
+    });
+    layFoldWire("ps-ltl-partsfold", "parts");
+    layFoldWire("ps-layout-pos-section", "pos");
+    layFoldWire("ps-ltl-linefold", "line");
+    var showPage = el("ps-layout-show-page");
+    if (showPage) showPage.addEventListener("click", function () {
+      laySetSelection([]);
+      renderLayout();
+      layAnnounce("Nothing is selected. Page and guide settings.");
+      var first = el("ps-lpage");
+      if (first) first.focus();
     });
   }
   function layTimelineTargets() {
@@ -29440,7 +29991,10 @@
     }
     return out;
   }
-  function layItemRefresh(it) { layArrowRefresh(it); }
+  function layItemRefresh(it) {
+    layArrowRefresh(it);
+    if (LAY_TL_PART && it && LAY_TL_PART.id === it.id) layTimelinePartPaint();
+  }
   function layAddTimeline() {
     var p = layPage(), items = layItems(), w = 360, h = 84;
     var spot = layPlaceRect(items, p, w, h);
@@ -29452,7 +30006,7 @@
               { pos: 2 / 3, label: "Step 2", sub: "" }, { pos: 1, label: "End", sub: "" }] },
       false, spot.needH);
     layGrewNote(grew, spot.capped);
-    layAnnounce("Added a timeline. Drag a tick along the line; the Timeline section names the ticks.");
+    layAnnounce("Added a timeline. Click a tick to name it, or drag it along the line.");
     return id;
   }
   // A tick in hand slides along the line, in hundredths.
@@ -29472,7 +30026,6 @@
   function layTimelineDblClick(id, e) {
     var item = layItemById(id);
     if (!item || item.kind !== "timeline") return;
-    layTimelineSoonCancel();
     if (layTimelineIsPlanned(item)) { layTimelinePlanDblClick(item, e); return; }
     // A label is edited where it stands (Nov 2026; it used to send the
     // pointer to a field in the rail).
@@ -29498,6 +30051,7 @@
     if (!Array.isArray(item.ticks)) item.ticks = [];
     item.ticks.push({ pos: Math.round(pos * 100) / 100, label: "Tick", sub: "" });
     laySetSelection([id]);
+    LAY_TL_PART = { id: id, kind: "tick", idx: item.ticks.length - 1 };
     persist(); renderLayout();
     layAnnounce("Added a tick at " + Math.round(pos * 100) + " percent of the line. Type its name.");
     layTimelineEditTick(id, item.ticks.length - 1, "label");
@@ -29549,105 +30103,56 @@
       chips[i].setAttribute("aria-pressed", on ? "true" : "false");
     }
     layPaintCustomChip("ps-ltl-custom", st.color, !colMixed && !colHit);
-    // A timeline that keeps its table lists events and phases; the
-    // hand-built kind lists ticks and bands. Labels above or below is a
-    // choice of the hand-built kind only.
-    var planned = items.length === 1 && layTimelineIsPlanned(items[0]), anyFree = false;
+    // What the section shows. One timeline with no part open: the hint,
+    // the Add buttons of its kind, text size, color, and the table (the
+    // kind that keeps one). A part open: that part, with a way back.
+    // Several timelines, or one among other items: the look they share.
+    var solo = items.length === 1 ? layTimelineSolo() : null;
+    if (solo && solo.id !== item.id) solo = null;
+    var planned = !!solo && layTimelineIsPlanned(solo), anyFree = false;
     for (i = 0; i < items.length; i++) if (!layTimelineIsPlanned(items[i])) anyFree = true;
-    var freeBox = el("ps-ltl-free"), planBox = el("ps-ltl-plan"), labRow = el("ps-ltl-labels-row");
-    if (freeBox) freeBox.style.display = planned ? "none" : "";
-    if (planBox) planBox.style.display = planned ? "" : "none";
-    if (labRow) labRow.style.display = anyFree ? "" : "none";
-    if (planned) { layTimelinePlanSync(items[0]); return; }
-    // The tick and band lists edit ONE timeline. While a field in them has
-    // focus the list is not rebuilt (typing would lose the field); the
-    // model already holds what was typed.
-    var tl = el("ps-ltl-ticks"), bl = el("ps-ltl-bands");
-    var addT = el("ps-ltl-add-tick"), addB = el("ps-ltl-add-band");
-    var single = items.length === 1;
-    if (addT) { addT.disabled = !single; setTip(addT, single ? "" : "Ticks are edited one timeline at a time."); }
-    if (!tl || !bl) return;
-    if (tl.contains(document.activeElement) || bl.contains(document.activeElement)) return;
-    tl.innerHTML = ""; bl.innerHTML = "";
-    if (!single) {
-      tl.appendChild(mkEl("div", "ps-loader-hint", "Select one timeline to edit its ticks."));
-      if (addB) addB.disabled = true;
-      return;
+    var part = solo ? layTimelinePart() : null;
+    var fields = !!part && part.kind !== "axis" && part.kind !== "line";
+    function show(id, on) {
+      var n = el(id);
+      if (n) n.style.display = on ? "" : "none";
+      return n;
     }
-    var ticks = layTimelineTicks(item);
-    for (i = 0; i < ticks.length; i++) {
-      var row = mkEl("div", "ps-ltl-row");
-      row.setAttribute("data-idx", String(i));
-      var lab = document.createElement("input");
-      lab.type = "text"; lab.value = ticks[i].label; lab.placeholder = "Label";
-      lab.id = "ps-ltl-tick-label-" + i;
-      lab.setAttribute("data-ltl-tick", "label");
-      lab.setAttribute("aria-label", "Tick " + (i + 1) + " label");
-      var sub = document.createElement("input");
-      sub.type = "text"; sub.value = ticks[i].sub; sub.placeholder = "Below";
-      sub.setAttribute("data-ltl-tick", "sub");
-      sub.setAttribute("aria-label", "Tick " + (i + 1) + " sub-label");
-      var wd = document.createElement("input");
-      wd.type = "number"; wd.min = "0.5"; wd.max = "6"; wd.step = "0.5";
-      wd.value = ticks[i].width == null ? "" : String(ticks[i].width);
-      wd.placeholder = String(layTickWidth(st, null));
-      wd.setAttribute("data-ltl-tick", "width");
-      wd.className = "ps-ltl-narrow";
-      // Where the tick sits, typed: a percent of the line.
-      var ps = document.createElement("input");
-      ps.type = "number"; ps.min = "0"; ps.max = "100"; ps.step = "1";
-      ps.value = String(Math.round(ticks[i].pos * 100));
-      ps.className = "ps-ltl-narrow";
-      ps.setAttribute("data-ltl-tick", "pos");
-      ps.setAttribute("aria-label", "Tick " + (i + 1) + " position, percent of the line");
-      setTip(ps, "Where this tick sits, as a percent of the line");
-      wd.setAttribute("aria-label", "Tick " + (i + 1) + " width in pixels (blank = all ticks)");
-      setTip(wd, "This tick's width; blank follows the Ticks width above");
-      var x = mkEl("button", "ps-ltl-x", "×");
-      x.type = "button"; x.setAttribute("data-ltl-tick", "remove");
-      x.setAttribute("aria-label", "Remove tick " + (i + 1));
-      setTip(x, "Remove this tick");
-      row.appendChild(lab); row.appendChild(sub); row.appendChild(ps);
-      row.appendChild(wd); row.appendChild(x);
-      tl.appendChild(row);
+    show("ps-ltl-back", !!part);
+    var title = el("ps-ltl-title");
+    if (title && part) title.textContent = LAY_TL_PART_WORDS[part.kind];
+    show("ps-ltl-main", !part);
+    show("ps-ltl-hint", !!solo);
+    show("ps-ltl-acts-plan", planned);
+    show("ps-ltl-acts-free", !!solo && !planned);
+    show("ps-ltl-labels-row", anyFree);
+    show("ps-ltl-table-row", planned);
+    var addB = el("ps-ltl-add-band");
+    if (addB && solo && !planned) {
+      var nTicks = layTimelineTicks(solo).length;
+      addB.disabled = nTicks < 2;
+      setTip(addB, nTicks < 2 ? "A band runs between two ticks." : "");
     }
-    if (addB) {
-      addB.disabled = ticks.length < 2;
-      setTip(addB, ticks.length < 2 ? "A band runs between two ticks." : "");
+    show("ps-ltl-part", fields);
+    if (fields) layTimelinePartSync(solo, part);
+    show("ps-ltl-axis", !!part && part.kind === "axis");
+    if (part && part.kind === "axis") layTimelinePlanSync(solo);
+    // The line's own look: folded under the axis, flat when the line of a
+    // hand-built timeline is the open part, folded for a shared look.
+    var lineFold = el("ps-ltl-linefold"), lineFlat = !!part && part.kind === "line";
+    if (lineFold) {
+      lineFold.style.display = (part ? (part.kind === "axis" || lineFlat) : !solo) ? "" : "none";
+      lineFold.classList.toggle("ps-lfold-inner", !lineFlat);
+      layFoldSet(lineFold, "line", lineFlat);
+      var lineVal = el("ps-ltl-linefold-val");
+      if (lineVal)
+        lineVal.textContent = (st.ends === "arrow" ? "Arrow end" : "Plain end") + ", " +
+          st.width + " px";
     }
-    var bands = Array.isArray(item.bands) ? item.bands : [];
-    for (i = 0; i < bands.length; i++) {
-      var brow = mkEl("div", "ps-ltl-row");
-      brow.setAttribute("data-idx", String(i));
-      var from = document.createElement("select"), to = document.createElement("select");
-      from.setAttribute("data-ltl-band", "a"); to.setAttribute("data-ltl-band", "b");
-      from.setAttribute("aria-label", "Band " + (i + 1) + " from tick");
-      to.setAttribute("aria-label", "Band " + (i + 1) + " to tick");
-      for (var k = 0; k < ticks.length; k++) {
-        var o1 = document.createElement("option"), o2 = document.createElement("option");
-        o1.value = o2.value = String(k);
-        o1.textContent = o2.textContent = ticks[k].label || ("tick " + (k + 1));
-        from.appendChild(o1); to.appendChild(o2);
-      }
-      from.value = String(Math.round(Number(bands[i].a)) || 0);
-      to.value = String(Math.round(Number(bands[i].b)) || 0);
-      var blab = document.createElement("input");
-      blab.type = "text"; blab.value = String(bands[i].label || ""); blab.placeholder = "Label";
-      blab.setAttribute("data-ltl-band", "label");
-      blab.setAttribute("aria-label", "Band " + (i + 1) + " label");
-      var sw = mkEl("button", "ps-ltl-sw", "");
-      sw.type = "button"; sw.setAttribute("data-ltl-band", "fill");
-      sw.id = "ps-ltl-band-fill-" + i;
-      sw.style.background = layHexOr(bands[i].fill, "#e8f0fb");
-      sw.setAttribute("aria-label", "Band " + (i + 1) + " color");
-      setTip(sw, "Choose this band's color");
-      var bx = mkEl("button", "ps-ltl-x", "×");
-      bx.type = "button"; bx.setAttribute("data-ltl-band", "remove");
-      bx.setAttribute("aria-label", "Remove band " + (i + 1));
-      setTip(bx, "Remove this band");
-      brow.appendChild(from); brow.appendChild(to); brow.appendChild(blab);
-      brow.appendChild(sw); brow.appendChild(bx);
-      bl.appendChild(brow);
+    var partsFold = el("ps-ltl-partsfold");
+    if (partsFold) {
+      partsFold.style.display = solo && !part ? "" : "none";
+      if (solo && !part) { layFoldSet(partsFold, "parts", false); layTimelinePartsSync(solo); }
     }
   }
   function wireLayoutTimelineControls() {
@@ -29723,8 +30228,8 @@
       });
     })(segs[i]);
     function one() {
-      var t = layTimelineTargets();
-      return t.length === 1 ? t[0] : null;
+      var t = layTimelineSolo();
+      return t && !layTimelineIsPlanned(t) ? t : null;
     }
     el("ps-ltl-add-tick").addEventListener("click", function () {
       var it = one();
@@ -29745,8 +30250,7 @@
         if (!Array.isArray(t.ticks)) t.ticks = [];
         t.ticks.push({ pos: pos, label: "Tick", sub: "" });
       });
-      var inp = el("ps-ltl-tick-label-" + (it.ticks.length - 1));
-      if (inp) { inp.focus(); inp.select(); }
+      layTimelineSelectPart(it, { kind: "tick", idx: it.ticks.length - 1 }, "name");
     });
     el("ps-ltl-add-band").addEventListener("click", function () {
       var it = one();
@@ -29756,17 +30260,19 @@
         t.bands.push({ a: 0, b: 1, label: "Phase",
           fill: LAY_TL_BAND_FILLS[t.bands.length % LAY_TL_BAND_FILLS.length] });
       });
+      layTimelineSelectPart(it, { kind: "band", idx: it.bands.length - 1 }, true);
     });
-    // The lists are rebuilt per sync, so their rows are handled by
-    // delegation on the list and identified by row index.
+    // One tick or one band is open at a time, in the part box; its fields
+    // are handled by delegation there and say which entry they belong to.
     function rowIdx(t) {
-      var row = t.closest && t.closest(".ps-ltl-row");
+      var row = t.closest && t.closest(".ps-ltl-partbox");
       return row ? Number(row.getAttribute("data-idx")) : -1;
     }
-    var tl = el("ps-ltl-ticks");
-    tl.addEventListener("input", function (e) {
+    var pb = el("ps-ltl-part");
+    if (!pb) return;
+    pb.addEventListener("input", function (e) {
       var it = one(), idx = rowIdx(e.target), what = e.target.getAttribute("data-ltl-tick");
-      if (!it || idx < 0 || (what !== "label" && what !== "sub" && what !== "width")) return;
+      if (!it || idx < 0) return;
       var v = e.target.value;
       if (what === "width") {
         var wv = v === "" ? null : Number(v);
@@ -29779,68 +30285,50 @@
         }, true);
         return;
       }
-      layPartApply([it], "tick text", "ltl-tick:" + idx + ":" + what, function (t) {
-        if (t.ticks && t.ticks[idx]) t.ticks[idx][what] = v;
-      }, true);
+      if (what === "label" || what === "sub") {
+        layPartApply([it], "tick text", "ltl-tick:" + idx + ":" + what, function (t) {
+          if (t.ticks && t.ticks[idx]) t.ticks[idx][what] = v;
+        }, true);
+        return;
+      }
+      if (e.target.getAttribute("data-ltl-band") === "label")
+        layPartApply([it], "band text", "ltl-band:" + idx, function (t) {
+          if (t.bands && t.bands[idx]) t.bands[idx].label = v;
+        }, true);
     });
-    tl.addEventListener("change", function (e) {
-      var what = e.target.getAttribute("data-ltl-tick");
-      if (what === "pos") {
-        var it = one(), idx = rowIdx(e.target), pv = Number(e.target.value);
-        if (!it || idx < 0 || e.target.value === "" || !isFinite(pv)) return;
+    pb.addEventListener("change", function (e) {
+      var it = one(), idx = rowIdx(e.target);
+      if (!it || idx < 0) return;
+      var tick = e.target.getAttribute("data-ltl-tick"), band = e.target.getAttribute("data-ltl-band");
+      if (tick === "pos") {
+        var pv = Number(e.target.value);
+        if (e.target.value === "" || !isFinite(pv)) return;
         layPartApply([it], "move tick", null, function (t) {
           if (t.ticks && t.ticks[idx]) t.ticks[idx].pos = layClamp(pv / 100, 0, 1);
         });
         return;
       }
-      if (what) persist();
-    });
-    tl.addEventListener("click", function (e) {
-      var btn = e.target.closest && e.target.closest('[data-ltl-tick="remove"]');
-      var it = one(), idx = rowIdx(e.target);
-      if (!btn || !it || idx < 0) return;
-      layPartApply([it], "remove tick", null, function (t) {
-        t.ticks.splice(idx, 1);
-        // Bands are tick indices: the ones past the removed tick shift,
-        // the ones that touched it are dropped.
-        var kept = [];
-        for (var k = 0; k < (t.bands || []).length; k++) {
-          var b = t.bands[k];
-          if (b.a === idx || b.b === idx) continue;
-          kept.push({ a: b.a > idx ? b.a - 1 : b.a, b: b.b > idx ? b.b - 1 : b.b,
-                      label: b.label, fill: b.fill });
-        }
-        t.bands = kept;
-      });
-    });
-    var bl = el("ps-ltl-bands");
-    bl.addEventListener("input", function (e) {
-      var it = one(), idx = rowIdx(e.target), what = e.target.getAttribute("data-ltl-band");
-      if (!it || idx < 0 || what !== "label") return;
-      var v = e.target.value;
-      layPartApply([it], "band text", "ltl-band:" + idx, function (t) {
-        if (t.bands && t.bands[idx]) t.bands[idx].label = v;
-      }, true);
-    });
-    bl.addEventListener("change", function (e) {
-      var it = one(), idx = rowIdx(e.target), what = e.target.getAttribute("data-ltl-band");
-      if (!it || idx < 0) return;
-      if (what === "label") { persist(); return; }
-      if (what !== "a" && what !== "b") return;
+      if (tick || band === "label") { persist(); return; }
+      if (band !== "a" && band !== "b") return;
       var v = Number(e.target.value);
       layPartApply([it], "band ticks", null, function (t) {
-        if (t.bands && t.bands[idx]) t.bands[idx][what] = v;
+        if (t.bands && t.bands[idx]) t.bands[idx][band] = v;
       });
     });
-    bl.addEventListener("click", function (e) {
-      var it = one(), idx = rowIdx(e.target);
-      if (!it || idx < 0) return;
-      var t2 = e.target.closest && e.target.closest("[data-ltl-band]");
-      if (!t2) return;
-      var what = t2.getAttribute("data-ltl-band");
-      if (what === "remove")
-        layPartApply([it], "remove band", null, function (t) { t.bands.splice(idx, 1); });
-      else if (what === "fill") layOpenBandColor(it, idx);
+    pb.addEventListener("click", function (e) {
+      var b = e.target.closest ? e.target.closest("button") : null, it = one();
+      if (!b || !it) return;
+      var idx = rowIdx(b), band = b.getAttribute("data-ltl-band");
+      if (idx < 0) return;
+      if (b.getAttribute("data-ltl-tick") === "remove" || band === "remove") {
+        layTimelineDeletePart();
+        layTimelinePartsFocus(null);
+      } else if (band === "fillto") {
+        var hex = b.getAttribute("data-color");
+        layPartApply([it], "band color", null, function (t) {
+          if (t.bands && t.bands[idx]) t.bands[idx].fill = hex;
+        });
+      } else if (band === "fill") layOpenBandColor(it, idx);
     });
   }
   // ---- the diagram templates of slice two. Each lays out ordinary parts.
@@ -31215,14 +31703,8 @@
     chip.style.background = hex;
     chip.setAttribute("aria-pressed", pressed ? "true" : "false");
   }
-  // Click-to-edit on the timeline's own parts: a tick click (no drag)
-  // lands in its rail row; a band click opens its color.
-  function layFocusTickRow(item, idx) {
-    laySetSelection([item.id]);
-    renderLayout();
-    var inp = el("ps-ltl-tick-label-" + idx);
-    if (inp) { inp.focus(); inp.select(); }
-  }
+  // The color card of a phase or a band, opened from the chip beside its
+  // swatches in the rail.
   function layOpenBandColor(item, idx) {
     laySetSelection([item.id]);
     renderLayout();
@@ -31429,9 +31911,12 @@
   function syncLayoutShellStatus() {
     if (appWorkspace() !== "layout") return;
     var ids = laySelectedIds();
+    var tlPart = layTimelinePart(), tlOne = ids.length === 1 ? layItemById(ids[0]) : null;
     el("ps-inspector-subtitle").textContent = ids.length
-      ? (ids.length === 1 ? "Position and size for 1 selected item"
-                         : "Arrange " + ids.length + " selected items")
+      ? (tlPart ? "Timeline, " + LAY_TL_PART_WORDS[tlPart.kind].toLowerCase()
+         : tlOne && tlOne.kind === "timeline" ? "Timeline"
+         : ids.length === 1 ? "Position and size for 1 selected item"
+                            : "Arrange " + ids.length + " selected items")
       : "Select a layout item";
     el("ps-status-selection").textContent = ids.length
       ? ids.length + (ids.length === 1 ? " layout item selected"
@@ -31504,6 +31989,7 @@
       hint.appendChild(addChartButton);
       canvas.appendChild(hint);
     }
+    layTimelinePartPaint();
     laySyncToolbar();
     laySyncInspector();
     syncContextInspector();
@@ -31784,8 +32270,8 @@
       }
       elI.appendChild(tlSvg);
       setTip(elI, layTimelineIsPlanned(item)
-        ? "Timeline. Drag a mark to change its time; double-click a name to edit it, or the line to add an event."
-        : "Timeline. Drag a tick along the line; double-click the line to add one, or a label to edit it.");
+        ? "Timeline. Click a part to change it. Drag a mark to change its time; double-click a name to edit it, or the line to add an event."
+        : "Timeline. Click a part to change it. Drag a tick along the line; double-click the line to add one, or a label to edit it.");
     } else if (item.kind === "path") {
       elI.style.width = layNum2(Math.max(1, Number(item.w) || 1)) + "px";
       elI.style.height = layNum2(Math.max(1, Number(item.h) || 1)) + "px";
@@ -33636,13 +34122,21 @@
     return true;
   }
   function layFocusSelectionInspector() {
-    if (!laySelectedIds().length) return;
+    var ids = laySelectedIds();
+    if (!ids.length) return;
     if (narrowFrame()) narrowSet("inspector");
+    // A timeline on its own leads with its own settings (its position is
+    // folded under them); an open part, with that part's first field.
+    var tl = ids.length === 1 ? layItemById(ids[0]) : null;
+    if (tl && tl.kind !== "timeline") tl = null;
     window.setTimeout(function () {
-      var input = el("ps-ctx-lx");
-      try { input.focus(); input.select(); } catch (ignore) {}
+      if (tl && layTimelinePart()) { layTimelinePartFocus(true); return; }
+      var input = tl ? el(layTimelineIsPlanned(tl) ? "ps-ltl-add-event" : "ps-ltl-add-tick")
+                     : el("ps-ctx-lx");
+      try { input.focus(); if (input.select) input.select(); } catch (ignore) {}
     }, 0);
-    layAnnounce("Exact position and size fields opened in the settings panel.");
+    layAnnounce(tl ? "Timeline settings opened in the settings panel."
+                   : "Exact position and size fields opened in the settings panel.");
   }
   function layChangeSelectedTextStyle(kind, amount) {
     // Every text item in the selection, matching the rail's Text section. A
@@ -34660,7 +35154,11 @@
       var planDrag = planHandle ? layPlanDragStart(item, planHandle) : null;
       if (planDrag) {
         // A mark, or the end of a phase, in hand: it moves in time
-        // (layPlanDrag); the timeline itself stays put.
+        // (layPlanDrag); the timeline itself stays put. Its part opens at
+        // the press, so the field for its time follows the drag.
+        if (!multi)
+          layTimelineSelectPart(item, { kind: planDrag.role === "lay-ev" ? "event" : "phase",
+                                        idx: planDrag.idx });
         LAY_DRAG = { planDrag: planDrag, timeline: item, ids: [id], primary: item,
                      origins: [], bounds: laySelectionBounds([id]), resizing: false,
                      collapseTo: null, sx: e.clientX, sy: e.clientY,
@@ -34676,6 +35174,9 @@
       if (tickHandle && item.kind === "timeline") {
         // A tick in hand slides along its line (layTickDrag); the
         // timeline itself stays put.
+        if (!multi)
+          layTimelineSelectPart(item, { kind: "tick",
+                                        idx: Number(tickHandle.getAttribute("data-idx")) });
         LAY_DRAG = { tickDrag: Number(tickHandle.getAttribute("data-idx")),
                      timeline: item, ids: [id], primary: item, origins: [],
                      bounds: laySelectionBounds([id]), resizing: false,
@@ -34727,13 +35228,13 @@
                    // real movement, so an Alt+click that never travels stays
                    // an ordinary selection and leaves nothing behind.
                    altCopy: !!e.altKey && !resizing,
-                   // A press on a phase band that never travels opens that
-                   // band's color (click-to-edit, like the chart's parts).
-                   bandHit: (function () {
-                     var bd = e.target.closest &&
-                       e.target.closest('[data-role="lay-band"],[data-role="lay-phase"]');
-                     return bd && item.kind === "timeline" ? Number(bd.getAttribute("data-idx")) : null;
-                   })(),
+                   // A press on a timeline that never travels opens the
+                   // part under it (click-to-edit, like the chart's parts):
+                   // null is the timeline as a whole, undefined is a press
+                   // that opens nothing (another kind of item, a resize, a
+                   // press that adds to the selection).
+                   partHit: (!multi && !resizing && item.kind === "timeline")
+                     ? layTimelinePartAt(item, e.target) : undefined,
                    zoom: layZoom(), moved: false,
                    // Captured here rather than on first movement because the
                    // move handler mutates items in place; pushed at pointer-up
@@ -34874,7 +35375,11 @@
         return;
       }
       if ((e.key === "Delete" || e.key === "Backspace") && ids.length) {
-        e.preventDefault(); layDeleteSelected(); return;
+        e.preventDefault();
+        // With a part of a timeline open, the part is what goes.
+        if (layTimelinePart()) layTimelineDeletePart();
+        else layDeleteSelected();
+        return;
       }
       if (e.key === "Escape") {
         // A drawing in progress: the pen keeps what it has (two points or
@@ -34890,7 +35395,10 @@
         if (layCancelDrag()) { e.preventDefault(); return; }
         if (layMarqueeCancel()) { e.preventDefault(); return; }
         if (ids.length) {
-          e.preventDefault(); laySetSelection([]); renderLayout();
+          e.preventDefault();
+          // One layer at a time: an open part first, then the selection.
+          if (layTimelineClearPart(false)) return;
+          laySetSelection([]); renderLayout();
         }
         return;
       }
@@ -35425,18 +35933,11 @@
         LAY_COALESCE = null;
       }
       persist(); renderLayout();
-    } else if (d && d.planDrag && d.timeline) {
-      layTimelineSoon(function () {
-        if (layItemById(d.timeline.id)) layTimelineFocusPart(d.timeline, d.planDrag);
-      });
-    } else if (d && d.tickDrag != null && d.timeline) {
-      layFocusTickRow(d.timeline, d.tickDrag);
-    } else if (d && d.bandHit != null && d.primary && d.primary.kind === "timeline") {
-      if (layTimelineIsPlanned(d.primary))
-        layTimelineSoon(function () {
-          if (layItemById(d.primary.id)) layOpenBandColor(d.primary, d.bandHit);
-        });
-      else layOpenBandColor(d.primary, d.bandHit);
+    } else if (d && d.partHit !== undefined && d.primary && d.primary.kind === "timeline") {
+      // A click on a timeline: the part under it opens in the side panel,
+      // or the timeline as a whole when the click met none of its parts.
+      // (A mark or a tick opened at the press, where its drag began.)
+      layTimelineSelectPart(d.primary, d.partHit);
     } else if (d && d.collapseTo) {
       // The press kept the multi-selection so a drag could move it; a press
       // that never travelled is a CLICK, and a click on one item means that
@@ -37200,8 +37701,21 @@
     var ids = laySelectedIds(), has = ids.length > 0;
     layLayersSync();
     el("ps-layout-orientation").value = layPageOrientation();
+    // The panel shows what is selected and nothing else (Torry, Nov 2026).
+    // Nothing selected: the page and the guides. An item: that item, and
+    // the page steps aside (a click on the empty page, Escape or the Page
+    // and guides button brings it back). A part of a timeline: that part,
+    // and the rest of the timeline's panel steps aside with the layers.
+    var tlPart = has ? layTimelinePart() : null;
+    var props = el("ps-layout-selection-properties");
+    var pageSecs = el("ps-layout-page-sections"), pageBack = el("ps-layout-pageback");
+    var layersSec = el("ps-layout-layers-section"), partsFold = el("ps-ltl-partsfold");
+    if (pageSecs) pageSecs.style.display = has ? "none" : "";
+    if (pageBack) pageBack.style.display = has && !tlPart ? "" : "none";
+    if (layersSec) layersSec.style.display = tlPart ? "none" : "";
+    props.classList.toggle("ps-lprops-part", !!tlPart);
     el("ps-layout-selection-empty").style.display = has ? "none" : "block";
-    el("ps-layout-selection-properties").style.display = has ? "block" : "none";
+    props.style.display = has ? "block" : "none";
     if (!has) return;
     var bounds = laySelectionBounds(ids);
     // One UNIT rather than one item, resolved to the item the user actually
@@ -37315,6 +37829,22 @@
         tlTitle.textContent = tlTargets.length > 1
           ? "Timeline (" + tlTargets.length + " items)" : "Timeline";
       if (tlTargets.length) layTimelineSyncControls(tlTargets);
+      else if (partsFold) partsFold.style.display = "none";
+    }
+    // Position and size. A section like any other for most selections;
+    // for a timeline on its own it moves under the timeline's settings and
+    // folds, since a timeline is placed once and then worked on inside.
+    var posSec = el("ps-layout-pos-section");
+    var tlAlone = ids.length === 1 && !!one && one.kind === "timeline";
+    if (posSec) {
+      if (tlAlone) { if (props.lastElementChild !== posSec) props.appendChild(posSec); }
+      else if (props.firstElementChild !== posSec) props.insertBefore(posSec, props.firstElementChild);
+      layFoldSet(posSec, "pos", !tlAlone);
+      el("ps-layout-selection-title").style.display = tlAlone ? "none" : "";
+      var posVal = el("ps-layout-pos-val");
+      if (posVal)
+        posVal.textContent = pxToUnit(bounds.w) + " " + String.fromCharCode(215) + " " +
+          pxToUnit(bounds.h) + " " + unitLabel();
     }
     el("ps-layout-selection-title").textContent = one
       ? (one.kind === "chart"
@@ -46842,6 +47372,16 @@
     layRemoveMagnifier: layRemoveMagnifier,
     // A timeline that keeps its table: the table reopened.
     editTimelineTable: function (id) { showLayoutWizards("timeline", id); },
+    // One part of a timeline open in the side panel (kind null: the
+    // timeline as a whole), and which part is open.
+    selectTimelinePart: function (id, kind, idx) {
+      return layTimelineSelectPart(layItemById(id),
+        kind ? { kind: kind, idx: idx == null ? -1 : Number(idx) } : null);
+    },
+    timelinePart: function () {
+      var p = layTimelinePart();
+      return p ? { id: p.id, kind: p.kind, idx: p.idx } : null;
+    },
     render: render
   };
 

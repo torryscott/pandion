@@ -158,6 +158,8 @@ console.log('  ok  redo reapplies a layout change');
 const pageBefore = await layoutPage();
 const gridBefore = await page.evaluate(() =>
     document.getElementById('ps-lgrid-toggle').getAttribute('aria-pressed'));
+// The panel shows the page only while nothing is selected (Nov 2026).
+await page.evaluate(() => window.PS_SHELL.selectLayoutItems([]));
 await page.selectOption('#ps-lpage', 'square');
 await page.waitForTimeout(200);
 if ((await layoutPage()).w === pageBefore.w)
