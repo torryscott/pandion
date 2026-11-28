@@ -8,6 +8,128 @@ punch lists are maintainer-local and not published with this repo.
 
 ## Status
 
+- Output and polish, from Illustrations (Oct 16, 2026): Greek letters,
+  arrows, math signs and Unicode super- and subscripts come out right in
+  every PDF (the standard Symbol and ZapfDingbats fonts, raised and
+  lowered runs, each run naming its own font; charts' axis titles too);
+  TIFF export (8-bit RGB or RGBA, Deflate, the resolution written in);
+  every layout of a project as one PDF, a page per layout; Copy as SVG
+  for charts and layouts; and copy a layout selection as an image.
+  Verified by `pdf-symbols-check` (pypdf reads the Greek back) and
+  `export-formats-check` (the TIFF's tags, the two-page PDF, both
+  clipboard copies), each red on the tree before it.
+
+- Project file formatVersion 4 (Oct 16, 2026): every .pand the app writes
+  now says 4, and the loader accepts 1 to 4. The Layouts port added parts
+  an older page cannot draw (shapes on boxes, turns, gradients, image
+  crops and adjustments, magnified views, drawn paths and brushes, the
+  Layers list's flags), so an older page refuses such a file with its
+  "saved by a newer version" message instead of opening it with those
+  parts silently missing.
+
+- Drawing: pen, pencil, node reshaping, brushes (Oct 16, 2026): a path
+  item keeps its points as fractions of its box; the pen places points by
+  clicks (back on the first point closes; double-click, Enter or Escape
+  finish), the pencil records a drag and simplifies it (Douglas-Peucker,
+  halves for a ring whose ends meet), node handles drag, Alt-click
+  removes, double-click the line inserts; the Drawing rail sets curve,
+  closed, line, width, dashes, heads, fill and a brush (membrane, DNA,
+  actin, microtubule, beads) drawn in place of the stroke on the canvas
+  and in the file. Verified by `layout-path-check` (5 cases, real pointer
+  gestures; control red against the tree before it).
+
+- Magnified views (Oct 16, 2026): Magnify a region on a picture adds a red
+  frame on it, an inset copy cropped to the frame's region beside it, and
+  two headless lines between them; every render and export re-reads the
+  frame into the inset's crop and height and redraws the lines, the inset's
+  width sets the magnification, the pieces delete together, copies link
+  among themselves, undo removes the whole view. Verified by
+  `layout-lens-check` (3 cases, control red against the tree before it).
+
+- Crop, mask and adjustments on images (Oct 16, 2026): a crop cut from
+  each side keeps the picture in place and shrinks the box to what stays
+  (the canvas window and the export clipPath agree, the scale bar measures
+  the visible pixels); a mask (rounded, ellipse) shapes the window and the
+  frame; brightness, contrast, saturation, grayscale, invert, a tint by
+  brightness and a cleared white or black background preview as a filter
+  and bake into pixels that every export route waits for (the snapshot
+  hook). Verified by `layout-image-check` (4 cases, pixels read back from
+  the baked picture; control red against the tree before it).
+
+- Turn, flip and gradients (Oct 16, 2026): boxes, shapes, images and
+  timelines turn about their centre from a Turn row (the canvas node turns,
+  the export wraps the node in a rotate); images flip horizontally or
+  vertically (the picture mirrors, its frame and scale bar do not); boxes
+  and shapes take a gradient fill (a second color seeded as a darker shade,
+  four directions; CSS on the canvas, a linearGradient in the file).
+  Verified by `layout-transform-check` (control red against the tree
+  before it).
+
+- Marks and symbols in layout text (Oct 16, 2026): text items, boxes and
+  arrow labels understand **bold**, *italic*, x^2 and H_2O (braces group),
+  drawn on the canvas as styled runs and in the file as tspans with the
+  same raised and lowered offsets, wrapped run by run; a backslash name
+  typed in the editor (\alpha, \to, \micro, \degC, about 120 names)
+  becomes its symbol on commit, and the Text rail's Symbols row inserts
+  the common ones at the caret. Verified by `layout-marks-check` (control
+  red against the tree before it).
+
+- Checks, legend, re-letter, find and replace (Oct 16, 2026): the export
+  dialog runs journal checks on a layout (type under 6 pt, images under
+  300 dpi at their size, items past the edge, empty chart panels, hidden
+  items) with Show selecting each finding; Insert > Legend from the figure
+  builds a legend from the arrow styles and shared fills as one group;
+  Edit > Re-letter panels renumbers bold single-letter labels in reading
+  order in the first label's style; Edit > Find and replace in layout
+  searches boxes, text, arrow labels and timeline labels (match case,
+  whole words), one undo step. Verified by `layout-finish-check` (4 cases,
+  control red against the tree before it).
+
+- Layers, hiding, locking, naming, opacity (Oct 16, 2026): the rail's
+  Layers list names every item front to back; a row selects (Shift adds),
+  renames on double-click (the arrow lists and accessible names follow),
+  steps forward or back, hides (draws and exports nowhere, keeps its place
+  and arrows) and locks (pointer-inert, no handles, skipped by the marquee
+  and the nudge keys, selected only from the list). An Opacity row on the
+  selection writes the canvas node and the export node. Verified by
+  `layout-layers-check` (7 cases, control red against the tree before it).
+
+- Shapes, attach anywhere, curved arrows (Oct 16, 2026): a box can wear
+  one of nineteen outlines (Add part > Shape, or the Box rail's Shape row;
+  a shape is a box, so fill, border, text, arrows, wizards and the file
+  work unchanged; text keeps inside the outline; brace and bracket are
+  lines that always draw). An arrow's end attaches to any item (chart
+  panel, image, text, timeline, shape) by drag or by the From and To
+  lists. Route > Curved draws a cubic that leaves attached ends square to
+  their sides (same-side ends loop around the outside) and bows a free end
+  by the Bend. Verified by `layout-shapes-check` (6 cases, control red
+  against the tree before it).
+
+- Image scale bars and frames (Oct 16, 2026): an image item's rail gains
+  a Frame (none, thin, thick, any color, drawn around the painted picture)
+  and, for a raster, a Scale bar from a size per pixel (nm, um, mm), a bar
+  length, a corner and a color, labeled. Its page length follows the
+  picture's size, a downscaled import keeps the original's pixel count for
+  the calibration, a bar wider than the picture is held and flagged, and
+  both ride into exports and copies. Verified by `image-decor-check`
+  (control red against the tree before it).
+
+- Diagram wizards (Oct 16, 2026): the pieces of the Pandion Illustrations
+  app worth keeping, ported into Layouts without its art library. Add part
+  gains Diagram wizards (an experimental timeline from its days, phases and
+  events with five presets; PRISMA 2020 and CONSORT from their counts; a
+  signaling pathway from a list of steps; a graphical abstract; a diagram
+  from text, `A -> B: label`, `A -| B`, laid out in layers with loops
+  around the outside) and Diagram from text, both also on the Insert menu.
+  Every wizard inserts ordinary boxes, arrows, text and timelines in one
+  group, one undo step. For them, arrows gain an Inhibit head, a dashed
+  line, a label, pinned sides (two ends pinned to one side run around the
+  outside) and port spreading (several arrows into one side of a box fan
+  out along it), and a timeline's labels fit themselves (raised rows on
+  stems, thinned sub-labels). The gallery's PRISMA card draws the wizard's
+  diagram with blank counts. Verified by `layout-diagrams-check` (7 cases,
+  control red against the tree before it).
+
 - Figure parts (Sep 29, 2026): Layouts gains two item kinds, Box (the text
   item with fill, border and corners) and Arrow (two ends, each free or
   attached to a box; attached ends follow their box and leave from the side

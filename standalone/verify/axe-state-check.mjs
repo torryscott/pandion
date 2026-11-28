@@ -194,6 +194,22 @@ await auditShellDialog('Keyboard shortcuts dialog', 'ps-shortcuts-dialog',
     () => page.evaluate(() => window.PS_SHELL.runCommand('shortcuts')));
 await auditShellDialog('Diagnostics dialog', 'ps-diagnostics',
     () => page.evaluate(() => window.PS_SHELL.runCommand('diagnostics')));
+// The diagram wizards (Oct 2026) open on a layout: the first one, or a
+// new one when the project has none yet.
+await auditShellDialog('Find and replace in layout dialog', 'ps-lreplace-dialog',
+    () => page.evaluate(() => {
+        const lay = window.PS_SHELL.charts().find(c => c.type === 'layout');
+        if (lay) window.PS_SHELL.switchChart(lay.id); else window.PS_SHELL.addLayout();
+        window.PS_SHELL.setWorkspace('layout');
+        window.PS_SHELL.runCommand('layout-replace');
+    }));
+await auditShellDialog('Diagram wizards dialog', 'ps-wizard-dialog',
+    () => page.evaluate(() => {
+        const lay = window.PS_SHELL.charts().find(c => c.type === 'layout');
+        if (lay) window.PS_SHELL.switchChart(lay.id); else window.PS_SHELL.addLayout();
+        window.PS_SHELL.setWorkspace('layout');
+        window.PS_SHELL.runCommand('insert-wizard');
+    }));
 
 await page.evaluate(() => {
     window.PS_SHELL.setWorkspace('layout');
@@ -220,6 +236,77 @@ contract(await page.evaluate(() =>
     !document.querySelector('.ps-page').hasAttribute('inert')),
     'Large image dialog closes with Escape and restores its opener');
 await page.evaluate(() => { window.PS_IMG_WARN_BYTES = null; });
+// The Image rail (Oct 2026): an image item selected with its frame on and
+// its scale bar fields unfolded, every control labeled.
+await page.evaluate(() => {
+    const cv = document.createElement('canvas'); cv.width = 200; cv.height = 150;
+    cv.getContext('2d').fillRect(0, 0, 200, 150);
+    const c = window.PS_SHELL.chart();
+    c.items.push({ id: 'axeimg', kind: 'image', src: cv.toDataURL('image/png'),
+                   natW: 200, natH: 150, x: 20, y: 20, w: 200, h: 150,
+                   frame: 'thin', sbShow: true, sbPerPixel: 0.5 });
+    window.PS_SHELL.selectLayoutItems(['axeimg']);
+});
+await page.waitForTimeout(250);
+contract(await page.evaluate(() =>
+    document.getElementById('ps-layout-image-section').style.display === '' &&
+    document.getElementById('ps-limg-barfields').style.display === ''),
+    'the Image rail shows with its scale bar fields unfolded');
+await audit('Image rail');
+// The Box rail with its shape row, on a shape, and the Arrow rail on a
+// curved arrow with a free end (its Bend row shown).
+await page.evaluate(() => {
+    const c = window.PS_SHELL.chart();
+    c.items.push({ id: 'axeshape', kind: 'box', shape: 'hexagon', text: 'Step',
+                   x: 240, y: 20, w: 150, h: 90, fill: '#ffffff', border: 'thin', corner: 4 });
+    c.items.push({ id: 'axecurve', kind: 'arrow', from: { id: 'axeshape' }, to: null,
+                   route: 'curved', heads: 'end', width: 1.5, color: '#22364d',
+                   x: 0, y: 0, bx: 120, by: 160 });
+    window.PS_SHELL.selectLayoutItems(['axeshape']);
+});
+await page.waitForTimeout(250);
+contract(await page.evaluate(() =>
+    document.querySelectorAll('#ps-lbox-shapes button[data-lbox-shape]').length === 19),
+    'the Box rail lists the nineteen shapes');
+await audit('Shape rail');
+await page.evaluate(() => window.PS_SHELL.selectLayoutItems(['axecurve']));
+await page.waitForTimeout(250);
+contract(await page.evaluate(() =>
+    document.getElementById('ps-larrow-bend-row').style.display === ''),
+    'the Arrow rail shows Bend for a curved arrow with a free end');
+await audit('Curved arrow rail');
+// The Layers list with a hidden row, a locked row and a selected row.
+await page.evaluate(() => {
+    const c = window.PS_SHELL.chart();
+    c.items.find(i => i.id === 'axeimg').hidden = true;
+    c.items.find(i => i.id === 'axeshape').locked = true;
+    window.PS_SHELL.selectLayoutItems(['axeshape']);
+});
+await page.waitForTimeout(250);
+contract(await page.evaluate(() =>
+    document.querySelectorAll('#ps-layout-layers .ps-llayer').length >= 3 &&
+    !!document.querySelector('#ps-layout-layers .ps-llayer-hidden') &&
+    !!document.querySelector('#ps-layout-layers .ps-llayer-locked')),
+    'the Layers list shows hidden and locked rows');
+await audit('Layers list');
+// The Drawing rail on a brushed path (its brush rows and colors shown).
+await page.evaluate(() => {
+    const c = window.PS_SHELL.chart();
+    c.items.push({ id: 'axepath', kind: 'path', x: 60, y: 300, w: 220, h: 80, closed: false, smooth: true,
+                   points: [[0, 1], [0.3, 0], [0.7, 1], [1, 0]], stroke: '#22364d', width: 1.5, brush: 'dna' });
+    window.PS_SHELL.selectLayoutItems(['axepath']);
+});
+await page.waitForTimeout(250);
+contract(await page.evaluate(() =>
+    document.getElementById('ps-layout-path-section').style.display === '' &&
+    document.getElementById('ps-lpath-brush-rows').style.display === ''),
+    'the Drawing rail shows its brush rows for a brushed path');
+await audit('Drawing rail');
+await page.evaluate(() => {
+    const c = window.PS_SHELL.chart();
+    delete c.items.find(i => i.id === 'axeimg').hidden;
+    delete c.items.find(i => i.id === 'axeshape').locked;
+});
 
 console.log('case 5: row-filter popover and shared lower chart editor');
 await page.evaluate(() => window.PS_SHELL.setWorkspace('data'));

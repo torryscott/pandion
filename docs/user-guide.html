@@ -372,12 +372,19 @@ a <b>Box</b> (a text item with a fill, a border, and rounded corners) or an
 <b>Arrow</b>, the pieces of a methods flowchart. Double-click a box to edit
 its text; the rail's <b>Box</b> section sets its fill, border, and corner
 radius, and the <b>Text</b> section sizes, colors, and rotates the text.
-Drag either end of an arrow onto a box to attach it: an attached end follows
+Drag either end of an arrow onto a box (or any other item) to attach it: an attached end follows
 the box wherever it moves, and the arrow leaves from whichever side faces the
 other end. With a box selected, <b>Add part &gt; Arrow</b> starts an arrow
 attached to it. The <b>Arrow</b> section sets the route (straight or elbow),
-the heads, the width and color, and the <b>From</b> and <b>To</b> boxes by
-name. Every color row (box fill, box border, arrow, timeline) ends in a
+the heads (none, an arrowhead at the end or both ends, or the flat
+<b>Inhibit</b> bar of a pathway diagram), a solid or dashed line, a
+<b>Label</b> that rides the arrow's longest segment, the width and color,
+and the <b>From</b> and <b>To</b> boxes by name. <b>Leaves from</b> and
+<b>Arrives at</b> pin an attached end to one side of its box; an arrow
+whose two ends are pinned to the same side runs out past that side and
+back, the way a feedback loop is drawn. Several arrows arriving at one side
+of a box spread along it instead of meeting at its centre. Every color row
+(box fill, box border, arrow, timeline) ends in a
 dashed chip that opens a color picker for any color the swatches do not
 offer. Deleting a box frees the arrows that were attached to it, and one
 <b>Undo</b> takes back any of this. <b>Add part &gt; Templates...</b> opens
@@ -397,14 +404,137 @@ with its own label, for a dosing period or a treatment phase. Click a band
 on the page, or its color chip in the rail, to open a color picker on it;
 the <b>Line</b>, <b>Ticks</b>, and <b>Length</b> controls set the line's
 width and the width and length of every tick, and a tick's own row can give
-it a width of its own. A timeline holds labels and positions and nothing
-more; it never computes from dates.
+it a width of its own. Labels that would overlap take care of themselves:
+a tick label that would run into its neighbour moves up a row on a short
+stem, and sub-labels that crowd show every second, fifth or tenth one.
+A timeline holds labels and positions and nothing more; it never computes
+from dates.
 Three more templates sit under <b>Diagrams</b> in the New layout gallery:
 <b>Timeline over a chart</b> (a procedure timeline as wide as the chart
 beneath it, so its ticks can be lined up with the chart's occasions),
 <b>Study design</b> (groups down the side, phases across the top, a box per
 cell with arrows between phases), and <b>Trial sequence</b> (screens in a
 cascade over a timeline of their durations).</p>
+<p><b>Diagram wizards.</b> <b>Add part &gt; Diagram wizards...</b> (also
+on the Insert menu) builds a whole diagram from a few answers and adds it
+to the open layout as ordinary boxes, arrows and text in one group, so
+everything above applies to it afterward: move a box and its arrows
+follow, edit any text, ungroup to rearrange. A preview redraws as you
+type. The six wizards: an <b>Experimental timeline</b> from its unit,
+start, end and tick spacing, plus events (<code>Open field | 19</code>,
+a run <code>Daily injections | 5-18</code>, or a list
+<code>Assessments | 0, 4, 8, 12</code>) and phases
+(<code>Treatment | 5-19</code>), with presets for behavioral pharmacology,
+viral surgery and imaging, fear conditioning, self-administration and a
+clinical study; a <b>PRISMA 2020 flow diagram</b> from the counts of a
+systematic review, which works out the records screened, reports sought
+and reports assessed from the numbers you give (leave a count blank and
+its box says <code>(n = )</code>); a <b>CONSORT flow diagram</b> from the
+counts of a randomized trial with two arms; a <b>Signaling pathway</b>
+from a list of steps, where a line starting with <code>-|</code> is
+inhibited by the step before it; a <b>Graphical abstract</b> of three
+panels and two bold arrows; and <b>Diagram from text</b> (also
+<b>Add part &gt; Diagram from text...</b>), which lays out a circuit,
+pathway or flowchart from one connection per line: <code>VTA -&gt; NAc:
+DA</code> draws an arrow with a label, <code>NAc -| VP</code> an
+inhibition, <code>A -- B</code> a plain line, <code>A &lt;-&gt; B</code>
+both ways, <code>A ..&gt; B</code> a dashed arrow, and <code>A -&gt; B
+-&gt; C</code> a chain. Boxes go in layers so arrows run one way, an arrow
+that closes a loop runs around the outside, and several arrows into one
+box spread along its side. The PRISMA card in the New layout gallery is
+the same diagram with every count left blank.</p>
+<p><b>Scale bars and frames.</b> Select an image and the rail's
+<b>Image</b> section offers a <b>Frame</b> (none, thin or thick, in any
+color) drawn around the picture itself, and a <b>Scale bar</b> for a
+micrograph: enter the size of one pixel (nm, &micro;m or mm) and the bar
+length you want, pick a corner and a color (white by default, for dark
+fields), and the bar draws with its label, "50 &micro;m". The bar's length
+on the page follows the picture's size, so resizing the image keeps it
+true, and when the import made a smaller copy of a large file the size per
+pixel still refers to the original's pixels. A bar longer than the
+picture is held to the picture's width and the rail says so. Both ride
+into every export and copy.</p>
+<p><b>Shapes.</b> <b>Add part &gt; Shape</b> adds an ellipse, and the Box
+section's <b>Shape</b> row turns any box into one of nineteen outlines:
+rectangle, ellipse, rounded box, diamond, triangle, hexagon, octagon, star,
+parallelogram, trapezoid, chevron, block arrow, plus, callout, cylinder,
+cloud, cell, brace and bracket. A shape is still a box, so its fill,
+border, text, arrows and the wizards all work the same; its text keeps
+inside the outline, and a brace or bracket is a line that always draws.
+<b>Arrows attach to anything</b>: drag an end onto a chart panel, an image,
+a text item, a timeline or a shape as well as a box, or pick the item in
+the arrow's From and To lists, and the end follows it. <b>Route &gt;
+Curved</b> draws the arrow as a curve that leaves each attached end square
+to its side (two ends on the same side make a loop around the outside); a
+free end bows by the <b>Bend</b>.</p>
+<p><b>Layers, hiding, locking and opacity.</b> The rail's <b>Layers</b>
+list names every item front to back. Click a name to select it (Shift-click
+adds), double-click to rename it (the name is what the arrow lists and the
+accessible names then use), and use the arrows to step it forward or back.
+The eye hides an item: it draws nowhere and exports nowhere, but keeps its
+place and its arrows until you show it again. The lock makes an item ignore
+the pointer, the marquee and the nudge keys, so a background panel stays
+put while you work over it; the list still selects it, and unlocks it.
+<b>Opacity</b> in the Selection section fades any selected items, on the
+canvas and in every export.</p>
+<p><b>Checks, a legend, re-lettering, find and replace.</b> The export
+dialog runs a few journal checks on a layout before you export: type
+smaller than 6 pt, an image that would print below 300 dpi at its size, an
+item past the page edge, a chart panel with nothing to show, and a note on
+hidden items; <b>Show</b> selects what a finding is about. <b>Insert &gt;
+Legend from the figure</b> builds a legend from the arrow styles in use and
+from any fill that two or more labeled boxes share, as ordinary parts in one
+group. <b>Edit &gt; Re-letter panels</b> renumbers the bold single-letter
+panel labels in reading order (top row first, left to right), keeping the
+first label's style, (a) or A. <b>Edit &gt; Find and replace in layout</b>
+searches box and text items, arrow labels and timeline labels, with Match
+case and Whole words, and replaces every match in one undo step.</p>
+<p><b>Marks and symbols in text.</b> In a text item, a box or an arrow
+label, <code>**bold**</code> and <code>*italic*</code> style a run,
+<code>x^2</code> raises a character and <code>H_2O</code> lowers one
+(braces group several: <code>10^{-3}</code>), and a backslash name typed
+in the editor becomes its symbol when you finish editing:
+<code>\alpha</code>, <code>\beta</code>, <code>\micro</code>,
+<code>\to</code>, <code>\le</code>, <code>\pm</code>, <code>\degC</code>
+and about a hundred more. The Text section's <b>Symbols</b> row inserts
+the common ones at the caret. Marks and symbols survive the export, the
+PDF included.</p>
+<p><b>Turn, flip and gradients.</b> With a box, shape, image or timeline
+selected, the Selection section's <b>Turn</b> row rotates it about its
+centre; an image also has <b>Flip</b> buttons that mirror the picture
+(its frame and scale bar stay readable). The Box section's <b>Gradient</b>
+row fades a box or shape from its fill to a second color in one of four
+directions. All of it exports as drawn.</p>
+<p><b>Crop, mask and adjust an image.</b> The Image section's <b>Crop</b>
+fields cut a percentage from each side; the picture stays where it is on
+the page and the box shrinks to what stays visible, so a scale bar still
+measures the pixels you see. <b>Mask</b> shapes the window (and the frame)
+as a rectangle, a rounded one or an ellipse. <b>Brightness</b>,
+<b>Contrast</b> and <b>Saturation</b> sliders, <b>Grayscale</b> and
+<b>Invert</b>, a <b>Tint</b> that colors the picture by its brightness (the
+pseudocolor of a fluorescence channel) and <b>Clear</b>, which makes a white
+or black background transparent within a tolerance, all preview at once;
+the export waits for the adjusted pixels to bake, so the file holds the
+picture you see, never a filter a journal's software cannot apply.</p>
+<p><b>Magnified views.</b> Right-click a picture and choose <b>Magnify a
+region</b> (or <b>Insert &gt; Magnified view</b> with it selected): a red
+frame lands on the picture, a larger copy of what is inside the frame sits
+beside it, and two lines join them. Move or resize the frame to choose the
+region; resize the inset to change how much larger it is (its crop follows
+the frame on every redraw and in every export). Deleting the frame or the
+inset removes the view; the picture itself stays.</p>
+<p><b>Drawing: pen, pencil and brushes.</b> <b>Add part &gt; Pen</b> places
+a point at each click (Shift locks the angle); click the first point again
+to close a shape, or double-click, press Enter or Escape to finish a line.
+<b>Add part &gt; Pencil</b> draws as you drag and smooths the stroke when
+you let go; a stroke whose ends meet becomes a shape. A selected drawing
+shows a handle at every node: drag one to reshape, Alt-click one to remove
+it, double-click the line to add one, and the corner handle scales the
+whole drawing. The <b>Drawing</b> section sets straight or smooth, open or
+closed, the line's color, width, dashes and heads, a fill for shapes, and
+a <b>Brush</b>: a membrane of lipid heads, a DNA double helix, actin's
+beaded strands, a microtubule's rows, or plain beads, drawn along the line
+in place of its stroke, with a size and colors of their own.</p>
 <h3 id="app-saving">Saving and opening</h3>
 <p><b>Save</b> writes a <code>.pand</code> project: the data, every chart and
 its styling, layouts, and the Notebook, all in one file. The app also keeps a
@@ -2306,7 +2436,7 @@ workspaces, the data grid, saving); press <kbd>F1</kbd>, or choose
   <figcaption>Export plot: format, filename, and destination.</figcaption>
 </figure>
 <ul>
-<li><b>Format:</b> SVG, PDF, PNG, JPG. (SVG and PDF are vector, so they stay sharp at any size; use them for papers. PNG / JPG add a <b>DPI</b> choice: Screen (96) / 150 / Print (300, the default) / 600, plus Hi-res (1200) for JPG only.) An exported SVG is safe to insert into PowerPoint and Word: the chart's invisible click targets are written as no paint and any rgba color as a hex color plus opacity, the two values Office's SVG importer would otherwise paint solid black once the file is saved and reopened. Pattern fills (stripes, dots, hatching) leave as plain shapes rather than as repeating tiles, so every viewer and printer draws them without the hairline seams that tiled patterns can show in a PDF.</li>
+<li><b>Format:</b> SVG, PDF, PNG, JPG. (SVG and PDF are vector, so they stay sharp at any size; use them for papers. PNG / JPG add a <b>DPI</b> choice: Screen (96) / 150 / Print (300, the default) / 600, plus Hi-res (1200) for JPG only.) An exported SVG is safe to insert into PowerPoint and Word: the chart's invisible click targets are written as no paint and any rgba color as a hex color plus opacity, the two values Office's SVG importer would otherwise paint solid black once the file is saved and reopened. Pattern fills (stripes, dots, hatching) leave as plain shapes rather than as repeating tiles, so every viewer and printer draws them without the hairline seams that tiled patterns can show in a PDF. <span data-channel="app">The app adds TIFF; see Exporting from the app.</span></li>
 <li><b>Filename</b> and <b>Save to</b> (Downloads / Desktop / Documents) are remembered. Files are never overwritten; a duplicate name gets " (2)", " (3)"…</li>
 <li>After <b>Save</b>, the result appears in the small <b>Export Status</b> item under the chart: "Saved &lt;filename&gt; to &lt;folder&gt;".</li>
 </ul>
@@ -2324,10 +2454,28 @@ workspaces, the data grid, saving); press <kbd>F1</kbd>, or choose
 <h3 id="export-app">Exporting from the app</h3>
 <ul>
 <li><b>One blue Export button</b>, top right, exports whatever workspace you
-are in: the chart (SVG, PDF, PNG, JPG), the layout page, or the Notebook. Exporting the
+are in: the chart (SVG, PDF, PNG, JPG, TIFF), the layout page, or the Notebook. Exporting the
 Notebook asks for scope first (this page, this section when there are
 several, or the whole Notebook) and then offers the same formats as a chart:
-PDF, SVG, PNG, JPG.</li>
+PDF, SVG, PNG, JPG, TIFF. <b>TIFF</b> is the raster many journals ask for:
+8-bit RGB (RGBA when the background is transparent), losslessly compressed,
+with the resolution written into the file. On a layout, when the project
+has more than one, the PDF choice adds <b>Every layout in the project, one
+page each</b>: one document, a page per layout at its own page size.</li>
+<li><b>Greek letters and symbols in PDF.</b> The standard PDF fonts encode
+only Western text, so &Delta;F/F, IL-1&beta;, &micro;M, an arrow or a
+superscript used to come out garbled. Every PDF now sends Greek, arrows and
+math signs to the Symbol font every PDF reader has, marks such as a check
+mark to ZapfDingbats, and draws Unicode super- and subscripts as small
+raised or lowered runs, in charts, layouts and Notebook pages alike. A
+character no PDF font has is written out (the inhibition sign as
+<code>-|</code>) or becomes a question mark rather than upsetting its line.</li>
+<li><b>Copy as SVG</b> (Edit menu, and the chart's right-click menu) puts the
+export's own vector markup on the clipboard, so a chart or layout pastes into
+a vector editor still editable; <b>Copy as image</b> stays the way into
+slides and documents. On a layout, <b>Copy selection as image</b> (Edit
+menu, or right-click a selected item) copies just the selected items, in a
+box of their own at 2x.</li>
 <li><b>The Export chart dialog</b> asks for the format (SVG and PDF are
 vector, PNG lossless, JPG compact) and a filename, then offers a
 <b>Caption</b> that appears under the exported figure, with an <b>Add what

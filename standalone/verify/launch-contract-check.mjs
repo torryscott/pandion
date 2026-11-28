@@ -157,9 +157,12 @@ const releaseFormats = await page.evaluate(() => ({
     formats: Array.from(document.querySelectorAll(
         'input[name="ps-export-format"]')).map(n => n.value)
 }));
-ok(!/TIFF/i.test(releaseFormats.note) &&
-   releaseFormats.formats.join(',') === 'svg,pdf,png,jpg',
-   'release notes and exporter promise the same four formats');
+// TIFF joined the exporter in Oct 2026 (the layouts port), so a release
+// note may name it; the contract is that the notes never promise a format
+// the dialog does not offer.
+ok(releaseFormats.formats.join(',') === 'svg,pdf,png,jpg,tif' &&
+   (!/TIFF/i.test(releaseFormats.note) || releaseFormats.formats.indexOf('tif') !== -1),
+   'release notes and exporter promise the same five formats');
 await page.keyboard.press('Escape');
 
 console.log('case 3: layout status and action language stay synchronized');
