@@ -4296,7 +4296,7 @@ if (window.navigator.standalone === true) {
   .ps-wizard-check { display: flex; align-items: center; gap: 7px; font-size: 11.5px; }
   .ps-wizard-note { margin: 0; font-size: 10.5px; color: var(--ps-ink-4); line-height: 1.4; }
   .ps-wizard-preview {
-    min-height: 160px; max-height: min(380px, 42vh); overflow: auto; padding: 8px;
+    min-height: 160px; max-height: min(380px, calc(var(--ps-vh) * 0.42)); overflow: auto; padding: 8px;
     background: #fff; border: 1px solid var(--ps-l2b); border-radius: var(--ps-r-md);
   }
   .ps-wizard-preview svg { display: block; }

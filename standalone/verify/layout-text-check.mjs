@@ -219,6 +219,10 @@ ok(await page.evaluate((id) =>
    'the hex field commits an arbitrary color');
 const svPick = await page.evaluate(() => {
     const sv = document.getElementById('ps-ltx-sv');
+    // The rail has grown above the Text section (the page controls, the
+    // journal checks), so the square can sit below a 900 px window: bring
+    // it into view before reading where to press.
+    sv.scrollIntoView({ block: 'center' });
     const r = sv.getBoundingClientRect();
     return { x: r.left + r.width * 0.8, y: r.top + r.height * 0.3 };
 });
