@@ -302,6 +302,33 @@ contract(await page.evaluate(() =>
     document.getElementById('ps-lpath-brush-rows').style.display === ''),
     'the Drawing rail shows its brush rows for a brushed path');
 await audit('Drawing rail');
+// A timeline that keeps its table (Nov 2026): its rail with every list
+// filled (events, phases, a break in time, two groups), and its table
+// reopened in the wizard dialog.
+await page.evaluate(() => {
+    const c = window.PS_SHELL.chart();
+    c.items.push({ id: 'axeplan', kind: 'timeline', x: 60, y: 420, w: 520, h: 84, fontSize: 11,
+        color: '#22364d', width: 1.5, labels: 'above', ends: 'arrow', ticks: [], bands: [],
+        plan: { axis: { start: 0, end: 20, step: 2, unit: 'Day', format: 'prefix' }, rows: ['Drug', 'Vehicle'],
+                events: [{ name: 'Surgery', when: '0', marker: 'arrow' },
+                         { name: 'Doses', when: '4-10', row: 'Drug', color: '#902634' }],
+                phases: [{ name: 'Recovery', from: 0, to: 4, fill: '#d9e6f7' },
+                         { name: 'Treatment', from: 4, to: 10, fill: '#fbe9c0', row: 'Drug' }],
+                breaks: [{ from: 12, to: 18 }] } });
+    window.PS_SHELL.selectLayoutItems(['axeplan']);
+});
+await page.waitForTimeout(250);
+contract(await page.evaluate(() =>
+    document.getElementById('ps-ltl-plan').style.display === '' &&
+    document.getElementById('ps-ltl-free').style.display === 'none' &&
+    document.querySelectorAll('#ps-ltl-events .ps-ltl-item').length === 2 &&
+    document.querySelectorAll('#ps-ltl-phases .ps-ltl-item').length === 2 &&
+    document.querySelectorAll('#ps-ltl-breaks .ps-ltl-item').length === 1 &&
+    document.querySelectorAll('#ps-ltl-rows .ps-ltl-item').length === 2),
+    'the Timeline rail lists the events, phases, break and groups of a timeline that keeps its table');
+await audit('Planned timeline rail');
+await auditShellDialog('Edit timeline dialog', 'ps-wizard-dialog',
+    () => page.evaluate(() => window.PS_SHELL.editTimelineTable('axeplan')));
 await page.evaluate(() => {
     const c = window.PS_SHELL.chart();
     delete c.items.find(i => i.id === 'axeimg').hidden;

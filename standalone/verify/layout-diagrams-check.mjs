@@ -242,9 +242,11 @@ await page.click('#ps-wizard-add');
 await wait(600);
 list = await items();
 const tl = list.slice(before6).find(i => i.kind === 'timeline');
-ok(tl && tl.ticks.length === 14 && tl.bands.length === 3 && tl.ends === 'arrow' &&
-   tl.ticks.some(t => t.label === 'Randomization') && tl.bands.some(b => b.label === 'Treatment'),
-   'the inserted timeline has fourteen ticks, three phase bands and an arrowed end');
+ok(tl && tl.plan && tl.plan.events.length === 3 && tl.plan.phases.length === 4 && tl.plan.rows.length === 2 &&
+   tl.ends === 'arrow' && (!tl.ticks || !tl.ticks.length) &&
+   tl.plan.events.some(e => e.name === 'Randomization' && e.when === '0') &&
+   tl.plan.phases.some(p => p.name === 'Follow-up' && p.from === 12 && p.to === 24),
+   'the inserted timeline keeps its table: three events, four phases, two groups, an arrowed end');
 await page.evaluate(() => window.PS_SHELL.runCommand('insert-wizard'));
 await wait(300);
 await page.selectOption('#ps-wizard-form select', 'blank');

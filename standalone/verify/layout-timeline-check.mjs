@@ -89,20 +89,20 @@ await page.waitForTimeout(350);
 its = await items();
 ok(Math.abs(its[0].ticks[1].pos - 1 / 3) < 0.001, 'Undo puts the tick back');
 
-console.log('case 3: double-click on the line adds a tick and focuses its label field');
+console.log('case 3: double-click on the line adds a tick and opens a field on it');
 const lineHit = await center(itemNode(tl.id) + ' .ps-ltl-line-hit', 0.85, 0.5);
 await page.mouse.dblclick(lineHit.x, lineHit.y);
 await page.waitForTimeout(400);
 its = await items();
 ok(its[0].ticks.length === 5 && its[0].ticks[4].pos > 0.75 && its[0].ticks[4].pos < 0.95,
    'a fifth tick landed near where the line was double-clicked (pos ' + its[0].ticks[4].pos + ')');
-ok(await page.evaluate(() => document.activeElement && document.activeElement.id === 'ps-ltl-tick-label-4'),
-   'its label field in the rail has focus');
+ok(await page.evaluate(() => { const f = document.activeElement; return !!f && f.classList.contains('ps-ltl-edit') && !!f.closest('.ps-litem[data-kind="timeline"]'); }),
+   'a field opens on the new tick, on the figure (it used to send the pointer to the rail)');
 await page.keyboard.type('Test day');
 await page.evaluate(() => document.activeElement.blur());
 await page.waitForTimeout(300);
 its = await items();
-ok(its[0].ticks[4].label === 'Test day', 'typing in the rail names the tick');
+ok(its[0].ticks[4].label === 'Test day', 'typing there names the tick');
 ok(await page.evaluate(() => Array.from(document.querySelectorAll(
        '.ps-litem[data-kind="timeline"] [data-role="lay-tick-label"]')).some(t => t.textContent === 'Test day')),
    'the canvas draws the new label');

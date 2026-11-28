@@ -129,6 +129,29 @@ punch lists are maintainer-local and not published with this repo.
   stems, thinned sub-labels). The gallery's PRISMA card draws the wizard's
   diagram with blank counts. Verified by `layout-diagrams-check` (7 cases,
   control red against the tree before it).
+- Timelines that keep their table (Nov 27, 2026): the Experimental timeline
+  wizard used to turn its days into positions between 0 and 1 and forget the
+  days, so a made timeline could not be reopened, a dragged tick kept its old
+  day label, and a phase could only run from one tick to another. The item
+  it makes now carries a `plan` (the axis, each event with the times it
+  happens at, each phase with its start and end, breaks in time, groups) and
+  draws from it: positions and the numbers under the ticks are worked out
+  each time, a mark dragged on the page changes the event's time, and Edit
+  as a table reopens the wizard's form on the timeline's own table. Drawn
+  from the plan: phases as labelled blocks in a row above the axis (a name
+  that does not fit moves above its block), a bracket over an event that
+  happens more than once, a mark and a color per event (tick, arrow,
+  triangle, dot, diamond), a break in time (a short gap with a break mark
+  and no numbers inside), and a row per group above the shared axis. The
+  rail lists events, phases, breaks and groups in place of ticks and bands.
+  Names are edited where they stand in both kinds of timeline, and a
+  hand-built tick takes a typed position. A timeline without a plan (Add
+  part > Timeline, the three templates, any saved before this) draws exactly
+  as it did. Also fixed on the way: phase ranges with a decimal end were
+  read in whole steps, so the Fear conditioning preset drew one of its four
+  phases, and that one short. Nothing outside the timeline reads the times.
+  Verified by `layout-timeline-plan-check` (12 cases; control red at cases 1
+  and 2 against the tree before it) and the two existing timeline probes.
 
 - Figure parts (Sep 29, 2026): Layouts gains two item kinds, Box (the text
   item with fill, border and corners) and Arrow (two ends, each free or

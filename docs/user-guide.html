@@ -394,9 +394,10 @@ left as a field to fill in; each of its boxes and arrows is an ordinary part
 afterward. Boxes and arrows export with the page like everything else.</p>
 <p><b>Timelines.</b> <b>Add part &gt; Timeline</b> adds one line with named
 tick marks along it: the procedure of a study, the screens of a trial, the
-phases of a design. Drag a tick along the line to move it, double-click the
+phases of a design. Drag a tick along the line to move it, or type its
+place as a percent of the line in its row of the rail. Double-click the
 line to add a tick where you clicked, and double-click a label to edit it
-in the rail, where the <b>Timeline</b> section lists every tick with its
+where it stands. The <b>Timeline</b> section of the rail lists every tick with its
 label and an optional second label below the line, sets the text size and
 color, puts the labels above or below the line, gives the line a plain or
 arrowed end, and adds <b>phase bands</b>: a tinted stretch between two ticks
@@ -407,14 +408,38 @@ width and the width and length of every tick, and a tick's own row can give
 it a width of its own. Labels that would overlap take care of themselves:
 a tick label that would run into its neighbour moves up a row on a short
 stem, and sub-labels that crowd show every second, fifth or tenth one.
-A timeline holds labels and positions and nothing more; it never computes
-from dates.
+A timeline made this way holds labels and positions and nothing more.
 Three more templates sit under <b>Diagrams</b> in the New layout gallery:
 <b>Timeline over a chart</b> (a procedure timeline as wide as the chart
 beneath it, so its ticks can be lined up with the chart's occasions),
 <b>Study design</b> (groups down the side, phases across the top, a box per
 cell with arrows between phases), and <b>Trial sequence</b> (screens in a
 cascade over a timeline of their durations).</p>
+<p><b>Timelines that keep their table.</b> The <b>Experimental
+timeline</b> wizard (below) makes a different kind of timeline: one that
+remembers the table it was made from. Its axis has a start, an end and a
+unit, every event has the time it happens at, every phase has a start and
+an end, and the drawing is worked out from those each time it draws. So
+the number under a tick is always that tick's own time. Drag an event's
+mark along the line and its time changes with it (it lands on whole units;
+hold Alt to place it freely), drag the end of a phase to change where it
+stops, or type the times in the rail. Change the end of the axis and
+everything moves to make room while every time stays what it was.
+Phases are labelled blocks in a row of their own above the axis; a name
+too long for its block is drawn above it. An event that happens more than
+once (<code>5-18</code>, or <code>1, 8, 15</code>) gets a bracket over all
+its times, with its name on the bracket. Each event can carry a mark of
+its own (a tick, an arrow, a triangle, a dot or a diamond) and a color.
+A <b>break in time</b> closes up a long stretch where nothing happens: the
+axis shows a break mark, the stretch takes a short gap, and no numbers are
+printed inside it. <b>Groups</b> give each arm of a study a row of its own
+above the shared axis, with the group's name at the left. Double-click any
+name to edit it where it stands, or the line to add an event at that time;
+click a phase to change its color. The rail lists the events, phases,
+breaks and groups, and <b>Edit as a table</b> reopens the wizard's form on
+the timeline's own table, so a whole schedule can be retyped or pasted at
+once. The times belong to the drawing only: nothing else in the app
+computes from them.</p>
 <p><b>Diagram wizards.</b> <b>Add part &gt; Diagram wizards...</b> (also
 on the Insert menu) builds a whole diagram from a few answers and adds it
 to the open layout as ordinary boxes, arrows and text in one group, so
@@ -425,8 +450,12 @@ start, end and tick spacing, plus events (<code>Open field | 19</code>,
 a run <code>Daily injections | 5-18</code>, or a list
 <code>Assessments | 0, 4, 8, 12</code>) and phases
 (<code>Treatment | 5-19</code>), with presets for behavioral pharmacology,
-viral surgery and imaging, fear conditioning, self-administration and a
-clinical study; a <b>PRISMA 2020 flow diagram</b> from the counts of a
+viral surgery and imaging, fear conditioning, self-administration, a
+clinical study with two arms and an injury study with a break in time
+(on an event's line a third part names its mark and color,
+<code>Tissue | 22 | triangle red</code>, and <code>[Drug]</code> before a
+name draws it on that group's row; the timeline it makes keeps this table,
+as described above); a <b>PRISMA 2020 flow diagram</b> from the counts of a
 systematic review, which works out the records screened, reports sought
 and reports assessed from the numbers you give (leave a count blank and
 its box says <code>(n = )</code>); a <b>CONSORT flow diagram</b> from the

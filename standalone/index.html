@@ -1426,6 +1426,34 @@ if (window.navigator.standalone === true) {
     width: 52px; flex: 0 0 auto; height: 26px; padding: 2px 4px; font-size: 11px;
   }
   .ps-ltl-band { cursor: pointer; }
+  /* One event, phase, break or group in the rail: a row or two of fields,
+     ruled off from the next. */
+  .ps-ltl-item {
+    display: flex; flex-direction: column; gap: 3px; padding: 0 0 5px;
+    border-bottom: 1px solid var(--ps-l3);
+  }
+  .ps-ltl-item:last-child { border-bottom: 0; padding-bottom: 0; }
+  .ps-ltl-to { flex: 0 0 auto; font-size: 11px; color: var(--ps-muted); }
+  .ps-inspector-field .ps-ltl-row input.ps-ltl-when { flex: 1 1 0; }
+  .ps-inspector-field .ps-ltl-row input.ps-ltl-narrow { width: 44px; }
+  .ps-inspector-field .ps-ltl-item .ps-ltl-row input[type="number"] {
+    width: auto; flex: 1 1 0; min-width: 0;
+  }
+  .ps-inspector-field .ps-ltl-item .ps-ltl-row select { flex: 1 1 0; }
+  .ps-inspector-field .ps-ltl-row input[aria-invalid="true"] { border-color: var(--ps-danger); }
+  .ps-inspector-field.ps-ltl-axis input[type="number"] {
+    width: auto; flex: 1 1 0; min-width: 0; height: 26px; padding: 2px 4px; font-size: 11px;
+  }
+  .ps-inspector-field #ps-ltl-ax-unit {
+    width: auto; flex: 1 1 0; min-width: 0; height: 26px; padding: 2px 6px; font-size: 11.5px;
+  }
+  /* A name of a timeline, edited where it stands. */
+  .ps-ltl-edit {
+    position: absolute; z-index: 6; box-sizing: border-box; margin: 0; padding: 0 5px;
+    font-family: sans-serif; text-align: center; color: var(--ps-ink-2);
+    background: var(--ps-s0); border: 1px solid var(--ps-accent);
+    border-radius: var(--ps-r-sm); outline: none;
+  }
   /* The custom-color chip beside a swatch row and the popover it opens
      (slice three): the Text section's picker, floating. */
   .ps-lcp-open {
@@ -4266,6 +4294,9 @@ if (window.navigator.standalone === true) {
     align-items: start;
   }
   .ps-wizard-list { display: flex; flex-direction: column; gap: 6px; }
+  /* A timeline's table reopened: the form and its preview, no list. */
+  .ps-wizard-editing .ps-wizard-grid { grid-template-columns: minmax(0, 1fr); }
+  .ps-wizard-editing .ps-wizard-list { display: none; }
   .ps-wizard-option {
     display: flex; flex-direction: column; gap: 3px; text-align: left;
     padding: 9px 11px; color: var(--ps-ink-2); background: var(--ps-s0);
@@ -6846,7 +6877,7 @@ if (window.navigator.standalone === true) {
             <input id="ps-ltl-size-num" type="number" min="8" max="24"
                    step="1" aria-label="Timeline text size in pixels">
           </div>
-          <div class="ps-inspector-field ps-ltx-row">
+          <div class="ps-inspector-field ps-ltx-row" id="ps-ltl-labels-row">
             <span class="ps-layout-field-label" id="ps-ltl-labels-label">Labels</span>
             <div class="ps-lunit-seg" role="group" aria-labelledby="ps-ltl-labels-label">
               <button type="button" data-ltl-labels="above" aria-pressed="false">Above</button>
@@ -6888,6 +6919,7 @@ if (window.navigator.standalone === true) {
             <input id="ps-ltl-tickl-num" type="number" min="4" max="40"
                    step="1" aria-label="Tick length in pixels">
           </div>
+          <div id="ps-ltl-free">
           <div class="ps-inspector-field">
             <span class="ps-layout-field-label" id="ps-ltl-ticks-label">Ticks</span>
             <div id="ps-ltl-ticks" class="ps-ltl-list" role="group"
@@ -6901,8 +6933,65 @@ if (window.navigator.standalone === true) {
             <button type="button" class="ps-btn" id="ps-ltl-add-band">Add band</button>
           </div>
           <div class="ps-loader-hint">
-            Drag a tick along the line. Double-click the line to add a tick where
-            you clicked, or a label to edit it here.
+            Drag a tick along the line, or type its place as a percent. Double-click
+            the line to add a tick where you clicked, or a label to edit it there.
+          </div>
+          </div>
+          <!-- A timeline made by the wizard keeps its table (Nov 2026): the
+               axis, then one entry per event, phase, break in time and
+               group. Times are typed here or dragged on the figure, and
+               the whole table reopens from the last button. -->
+          <div id="ps-ltl-plan" style="display:none;">
+            <div class="ps-inspector-field ps-ltx-row">
+              <span class="ps-layout-field-label" id="ps-ltl-ax-unit-label">Unit</span>
+              <input id="ps-ltl-ax-unit" type="text" maxlength="24" spellcheck="false"
+                     autocomplete="off" aria-labelledby="ps-ltl-ax-unit-label">
+              <div class="ps-lunit-seg" role="group" aria-label="Numbers under the ticks">
+                <button type="button" data-ltl-format="prefix" aria-pressed="false">Day 7</button>
+                <button type="button" data-ltl-format="number" aria-pressed="false">7</button>
+                <button type="button" data-ltl-format="none" aria-pressed="false">None</button>
+              </div>
+            </div>
+            <div class="ps-inspector-field ps-ltx-row ps-ltl-axis">
+              <span class="ps-layout-field-label">Axis</span>
+              <input id="ps-ltl-ax-start" type="number" step="any" aria-label="Axis starts at">
+              <span class="ps-ltl-to">to</span>
+              <input id="ps-ltl-ax-end" type="number" step="any" aria-label="Axis ends at">
+              <span class="ps-ltl-to">every</span>
+              <input id="ps-ltl-ax-step" type="number" step="any" min="0"
+                     aria-label="A tick every">
+            </div>
+            <div class="ps-inspector-field">
+              <span class="ps-layout-field-label" id="ps-ltl-events-label">Events</span>
+              <div id="ps-ltl-events" class="ps-ltl-list" role="group"
+                   aria-labelledby="ps-ltl-events-label"></div>
+              <button type="button" class="ps-btn" id="ps-ltl-add-event">Add event</button>
+            </div>
+            <div class="ps-inspector-field">
+              <span class="ps-layout-field-label" id="ps-ltl-phases-label">Phases</span>
+              <div id="ps-ltl-phases" class="ps-ltl-list" role="group"
+                   aria-labelledby="ps-ltl-phases-label"></div>
+              <button type="button" class="ps-btn" id="ps-ltl-add-phase">Add phase</button>
+            </div>
+            <div class="ps-inspector-field">
+              <span class="ps-layout-field-label" id="ps-ltl-breaks-label">Breaks in time</span>
+              <div id="ps-ltl-breaks" class="ps-ltl-list" role="group"
+                   aria-labelledby="ps-ltl-breaks-label"></div>
+              <button type="button" class="ps-btn" id="ps-ltl-add-break">Add break</button>
+            </div>
+            <div class="ps-inspector-field">
+              <span class="ps-layout-field-label" id="ps-ltl-rows-label">Groups, a row each</span>
+              <div id="ps-ltl-rows" class="ps-ltl-list" role="group"
+                   aria-labelledby="ps-ltl-rows-label"></div>
+              <button type="button" class="ps-btn" id="ps-ltl-add-row">Add group</button>
+            </div>
+            <div class="ps-inspector-field">
+              <button type="button" class="ps-btn" id="ps-ltl-edit-table">Edit as a table&hellip;</button>
+            </div>
+            <div class="ps-loader-hint">
+              Drag a mark to change its time, or the end of a phase to change where
+              it stops. Double-click a name to edit it, or the line to add an event.
+            </div>
           </div>
         </div>
       </div>
@@ -7439,7 +7528,7 @@ if (window.navigator.standalone === true) {
     <div class="ps-dialog-head">
       <div>
         <h2 id="ps-wizard-title">Diagram wizards</h2>
-        <p>Build a whole diagram from a few answers. Everything it makes is
+        <p id="ps-wizard-lead">Build a whole diagram from a few answers. Everything it makes is
           ordinary boxes, arrows and text, grouped, and stays editable.</p>
       </div>
       <button type="button" class="ps-btn ps-dialog-close"

@@ -7092,6 +7092,7 @@
   function layoutExportSource(mode, only) {
     var ns = "http://www.w3.org/2000/svg";
     layLensSyncIn(layItems());
+    layTimelineSyncIn(layItems());
     var doc = document.implementation.createDocument(ns, "svg", null);
     var root = doc.documentElement, layer = root;
     root.setAttribute("xmlns", ns);
@@ -26027,6 +26028,22 @@
       else if (it.kind === "arrow")
         out.push({ item: it, get: function () { return String(it.label || ""); },
                    set: function (v) { it.label = v; } });
+      else if (layTimelineIsPlanned(it)) {
+        var evs = Array.isArray(it.plan.events) ? it.plan.events : [];
+        var phs = Array.isArray(it.plan.phases) ? it.plan.phases : [];
+        var named = evs.concat(phs);
+        for (k = 0; k < named.length; k++) (function (part) {
+          if (!part) return;
+          out.push({ item: it, get: function () { return String(part.name || ""); },
+                     set: function (v) { part.name = v; } });
+        })(named[k]);
+        var rws = layTimelinePlan(it).rows;
+        for (k = 0; k < rws.length; k++) (function (rowName) {
+          var cur = rowName;
+          out.push({ item: it, get: function () { return cur; },
+                     set: function (v) { if (layTlRenameRow(it.plan, cur, v)) cur = layTlClean(v); } });
+        })(rws[k]);
+      }
       else if (it.kind === "timeline") {
         var ticks = Array.isArray(it.ticks) ? it.ticks : [], bands = Array.isArray(it.bands) ? it.bands : [];
         for (k = 0; k < ticks.length; k++) (function (t) {
@@ -27856,8 +27873,16 @@
     return { row: row, showSub: showSub, rows: rowRight.length };
   }
   function layTimelineLabelsText(item) {
-    var ticks = layTimelineTicks(item), names = [];
-    for (var i = 0; i < ticks.length; i++) if (ticks[i].label) names.push(ticks[i].label);
+    var plan = layTimelinePlan(item), names = [], i;
+    if (plan) {
+      for (i = 0; i < plan.events.length; i++)
+        if (plan.events[i].name) names.push(plan.events[i].name);
+      for (i = 0; i < plan.phases.length; i++)
+        if (plan.phases[i].name) names.push(plan.phases[i].name);
+      return names.join(", ");
+    }
+    var ticks = layTimelineTicks(item);
+    for (i = 0; i < ticks.length; i++) if (ticks[i].label) names.push(ticks[i].label);
     return names.join(", ");
   }
   // One drawing routine for the canvas and the file: the canvas adds hit
@@ -27898,7 +27923,8 @@
       root.appendChild(mk("rect", bandAttrs));
       if (b.label)
         root.appendChild(txt((b.x0 + b.x1) / 2, g.bandLabelY, b.label,
-          Math.max(7, st.fs - 1), st.color, "600"));
+          Math.max(7, st.fs - 1), st.color, "600",
+          opts.canvas ? { "data-role": "lay-band-label", "data-idx": i } : null));
     }
     var lineEnd = g.x1 - g.headLen;
     // On the canvas the drawn strokes are pointer-inert: the hit strip
@@ -27943,7 +27969,8 @@
           opts.canvas ? { "data-role": "lay-tick-label", "data-idx": i } : null));
       }
       if (t.sub && fit.showSub[i]) root.appendChild(txt(t.x, g.subY, t.sub, Math.max(7, st.fs - 1),
-        "#5f6f80", "400", opts.canvas ? { "data-role": "lay-tick-label", "data-idx": i } : null));
+        "#5f6f80", "400", opts.canvas ? { "data-role": "lay-tick-label", "data-idx": i,
+                                          "data-part": "sub" } : null));
     }
     if (opts.canvas) {
       for (i = 0; i < g.ticks.length; i++)
@@ -27965,11 +27992,1401 @@
     // A raised label may sit above the item's box; the file draws it
     // unclipped, so the canvas does too.
     svg.style.overflow = "visible";
-    svg.appendChild(layTimelineDraw(document, item, { canvas: true }));
+    svg.appendChild(layTimelineIsPlanned(item)
+      ? layTimelinePlanDraw(document, item, { canvas: true })
+      : layTimelineDraw(document, item, { canvas: true }));
     return svg;
   }
   function layoutTimelineNode(doc, item) {
-    return layTimelineDraw(doc, item, { ox: Number(item.x) || 0, oy: Number(item.y) || 0 });
+    var at = { ox: Number(item.x) || 0, oy: Number(item.y) || 0 };
+    return layTimelineIsPlanned(item) ? layTimelinePlanDraw(doc, item, at)
+                                      : layTimelineDraw(doc, item, at);
+  }
+  // ---- Timelines that keep their table (Nov 2026). A timeline made by the
+  // wizard carries a PLAN: the axis (start, end, step, unit), each event
+  // with the times it happens at, each phase with its start and end, the
+  // breaks in time, and the groups that get a row each. Where things sit is
+  // worked out from the plan whenever the timeline draws, so the number
+  // under a tick is always that tick's own time, an event moves by typing a
+  // day, and the table can be reopened. Nothing outside the timeline reads
+  // the times (the figures-not-records line holds): they only keep the
+  // drawing true to itself. A timeline without a plan is the hand-built
+  // kind (ticks at positions, bands between ticks) and draws as it always
+  // did.
+  var LAY_TL_MARKERS = ["tick", "arrow", "triangle", "dot", "diamond"];
+  var LAY_TL_MARKER_NAMES = { tick: "Tick", arrow: "Arrow", triangle: "Triangle",
+                              dot: "Dot", diamond: "Diamond" };
+  var LAY_TL_INK_NAMES = { ink: "#22364d", muted: "#5f6f80", faint: "#94a3b1",
+                           blue: "#417499", red: "#902634", green: "#266741" };
+  var LAY_TL_PHASE_FILLS = ["#d9e6f7", "#fbe9c0", "#d6ecc6", "#f9d9d9",
+                            "#e3def5", "#dfe6ec"];
+  var LAY_TL_PHASE_NAMES = { blue: "#d9e6f7", amber: "#fbe9c0", yellow: "#fbe9c0",
+                             green: "#d6ecc6", red: "#f9d9d9", violet: "#e3def5",
+                             purple: "#e3def5", gray: "#dfe6ec", grey: "#dfe6ec" };
+  var LAY_TL_BREAK_PX = 18;
+  var LAY_TL_LABEL_ROWS = 6;
+  var LAY_TL_RANGE_RE = new RegExp("^(-?\\d+(?:\\.\\d+)?)\\s*(?:-|" +
+    String.fromCharCode(8211) + "|to)\\s*(-?\\d+(?:\\.\\d+)?)$");
+  function layTlFmt(t) { return String(Math.round(Number(t) * 1000) / 1000); }
+  function layTlClean(v) { return String(v == null ? "" : v).replace(/\s+/g, " ").trim(); }
+  // "3-5", "0.6-1.4", "-2-0", "3 to 5": the two ends of a phase or a break.
+  // Read as two numbers and nothing else, so a decimal end is kept (the
+  // event reader steps through a range in whole units, which is right for
+  // "every day from 5 to 18" and wrong for where a phase stops).
+  function layTlParseRange(spec) {
+    var m = String(spec == null ? "" : spec).trim().match(LAY_TL_RANGE_RE);
+    if (!m) return null;
+    var a = Number(m[1]), b = Number(m[2]);
+    if (!isFinite(a) || !isFinite(b) || a === b) return null;
+    return { from: Math.min(a, b), to: Math.max(a, b) };
+  }
+  // Every number of an event's times moved by d: "5-18" by 2 is "7-20",
+  // "1, 8, 15" by 1 is "2, 9, 16", "0-28/7" keeps its /7.
+  function layTlShiftSpec(spec, d) {
+    var parts = String(spec == null ? "" : spec).split(/[,;]+/), out = [];
+    for (var i = 0; i < parts.length; i++) {
+      var m = parts[i].trim().match(
+        /^(-?\d+(?:\.\d+)?)(?:\s*(?:-|to)\s*(-?\d+(?:\.\d+)?)(?:\s*\/\s*(\d+(?:\.\d+)?))?)?$/);
+      if (!m) {
+        var r = layTlParseRange(parts[i]);
+        if (r) out.push(layTlFmt(r.from + d) + "-" + layTlFmt(r.to + d));
+        continue;
+      }
+      if (m[2] === undefined) out.push(layTlFmt(Number(m[1]) + d));
+      else out.push(layTlFmt(Number(m[1]) + d) + "-" + layTlFmt(Number(m[2]) + d) +
+                    (m[3] != null ? "/" + m[3] : ""));
+    }
+    return out.join(", ");
+  }
+  // The plan as the drawing reads it: every field given a safe value, the
+  // events' times worked out, the breaks sorted and merged (cuts). Entries
+  // keep their place in the stored lists as .i, which the rail and the
+  // canvas use to say which one they mean.
+  function layTimelinePlan(item) {
+    var p = item && item.plan;
+    if (!p || typeof p !== "object") return null;
+    var ax = p.axis && typeof p.axis === "object" ? p.axis : {};
+    var start = Number(ax.start), end = Number(ax.end), step = Number(ax.step), i, k;
+    if (!isFinite(start)) start = 0;
+    if (!isFinite(end) || !(end > start)) end = start + 10;
+    if (!(step > 0)) step = (end - start) / 10;
+    if ((end - start) / step > 400) step = (end - start) / 400;
+    var out = { axis: { start: start, end: end, step: step, unit: layTlClean(ax.unit),
+                        format: ax.format === "number" || ax.format === "none"
+                          ? ax.format : "prefix" },
+                rows: [], events: [], phases: [], breaks: [], cuts: [] };
+    var rows = Array.isArray(p.rows) ? p.rows : [];
+    for (i = 0; i < rows.length; i++) {
+      var rn = layTlClean(rows[i]);
+      if (rn && out.rows.indexOf(rn) === -1) out.rows.push(rn);
+    }
+    function rowOf(v) {
+      var r = layTlClean(v);
+      return out.rows.indexOf(r) === -1 ? "" : r;
+    }
+    var evs = Array.isArray(p.events) ? p.events : [];
+    for (i = 0; i < evs.length; i++) {
+      var e = evs[i] || {}, all = layTlParseTimes(e.when), times = [];
+      for (k = 0; k < all.length; k++)
+        if (all[k] >= start - 1e-9 && all[k] <= end + 1e-9) times.push(all[k]);
+      out.events.push({ i: i, name: String(e.name == null ? "" : e.name),
+        when: String(e.when == null ? "" : e.when), times: times,
+        marker: LAY_TL_MARKERS.indexOf(e.marker) === -1 ? "tick" : e.marker,
+        color: e.color ? (layHexOr(e.color, "") || null) : null, row: rowOf(e.row) });
+    }
+    var phs = Array.isArray(p.phases) ? p.phases : [];
+    for (i = 0; i < phs.length; i++) {
+      var ph = phs[i] || {}, a = Number(ph.from), b = Number(ph.to);
+      var ok = isFinite(a) && isFinite(b) && b > a;
+      var ca = ok ? Math.max(start, a) : NaN, cb = ok ? Math.min(end, b) : NaN;
+      out.phases.push({ i: i, name: String(ph.name == null ? "" : ph.name),
+        from: a, to: b, a: ca, b: cb, shown: ok && cb > ca,
+        fill: layHexOr(ph.fill, LAY_TL_PHASE_FILLS[i % LAY_TL_PHASE_FILLS.length]),
+        row: rowOf(ph.row) });
+    }
+    var brs = Array.isArray(p.breaks) ? p.breaks : [], cuts = [];
+    for (i = 0; i < brs.length; i++) {
+      var br = brs[i] || {}, f = Number(br.from), t = Number(br.to);
+      out.breaks.push({ i: i, from: f, to: t });
+      if (!isFinite(f) || !isFinite(t) || !(t > f)) continue;
+      f = Math.max(start, f); t = Math.min(end, t);
+      if (t > f) cuts.push({ from: f, to: t });
+    }
+    cuts.sort(function (x, y) { return x.from - y.from; });
+    for (i = 0; i < cuts.length; i++) {
+      var last = out.cuts[out.cuts.length - 1];
+      if (last && cuts[i].from <= last.to + 1e-9) last.to = Math.max(last.to, cuts[i].to);
+      else out.cuts.push({ from: cuts[i].from, to: cuts[i].to });
+    }
+    // A break never swallows the whole axis.
+    var hidden = 0;
+    for (i = 0; i < out.cuts.length; i++) hidden += out.cuts[i].to - out.cuts[i].from;
+    if (hidden >= (end - start) - 1e-9) out.cuts = [];
+    return out;
+  }
+  // Time to pixels and back. A break takes a short fixed gap whatever its
+  // length; a time inside one lands inside the gap, so nothing jumps.
+  function layTlScale(plan, x0, x1) {
+    var start = plan.axis.start, end = plan.axis.end, cuts = plan.cuts, i;
+    var hidden = 0;
+    for (i = 0; i < cuts.length; i++) hidden += cuts[i].to - cuts[i].from;
+    var vis = Math.max(1e-9, (end - start) - hidden);
+    var gapPx = LAY_TL_BREAK_PX;
+    if ((x1 - x0) - cuts.length * gapPx < 20)
+      gapPx = Math.max(4, ((x1 - x0) - 20) / Math.max(1, cuts.length));
+    var k = Math.max(1e-9, (x1 - x0) - cuts.length * gapPx) / vis;
+    function X(t) {
+      t = Math.max(start, Math.min(end, t));
+      var x = x0, prev = start;
+      for (var j = 0; j < cuts.length; j++) {
+        var c = cuts[j];
+        if (t <= c.from) return x + (t - prev) * k;
+        x += (c.from - prev) * k;
+        if (t < c.to) return x + gapPx * (t - c.from) / (c.to - c.from);
+        x += gapPx; prev = c.to;
+      }
+      return x + (t - prev) * k;
+    }
+    function T(px) {
+      var x = x0, prev = start;
+      if (px <= x0) return start;
+      for (var j = 0; j < cuts.length; j++) {
+        var c = cuts[j], seg = (c.from - prev) * k;
+        if (px <= x + seg) return prev + (px - x) / k;
+        x += seg;
+        if (px < x + gapPx) return px - x < gapPx / 2 ? c.from : c.to;
+        x += gapPx; prev = c.to;
+      }
+      return Math.min(end, prev + (px - x) / k);
+    }
+    var gaps = [];
+    for (i = 0; i < cuts.length; i++) gaps.push({ x0: X(cuts[i].from), x1: X(cuts[i].to) });
+    return { X: X, T: T, gaps: gaps, k: k };
+  }
+  // What a drag snaps to: whole units on an axis that counts in them, half
+  // a step on one that does not.
+  function layTlSnapUnit(plan) {
+    var s = plan.axis.step;
+    if (Math.abs(s - Math.round(s)) < 1e-9 && s >= 1 &&
+        Math.abs(plan.axis.start - Math.round(plan.axis.start)) < 1e-9) return 1;
+    return s / 2;
+  }
+  // The axis ticks and the numbers under them, as many as fit side by side:
+  // the unit on every one, then once, then every second or fifth step.
+  function layTlAxisTicks(plan, sc, subFs) {
+    var ax = plan.axis, ticks = [], n = 0, i;
+    for (var t = Math.ceil(ax.start / ax.step - 1e-9) * ax.step;
+         t <= ax.end + 1e-9 && n < 401; t += ax.step, n++) {
+      var tv = Math.round(t * 1e6) / 1e6, inside = false;
+      for (i = 0; i < plan.cuts.length; i++)
+        if (tv > plan.cuts[i].from + 1e-9 && tv < plan.cuts[i].to - 1e-9) inside = true;
+      if (!inside) ticks.push({ t: tv, x: sc.X(tv), label: "" });
+    }
+    if (ax.format === "none" || !ticks.length) return ticks;
+    var unit = ax.format !== "number" && ax.unit ? ax.unit + " " : "", gap = 6;
+    function attempt(show, once) {
+      var first = true, out = [];
+      for (var q = 0; q < ticks.length; q++) {
+        if (!show(ticks[q], q)) { out.push(""); continue; }
+        out.push((once && !first ? "" : unit) + layTlFmt(ticks[q].t));
+        first = false;
+      }
+      return out;
+    }
+    function clear(labels) {
+      var edge = -Infinity;
+      for (var q = 0; q < labels.length; q++) {
+        if (!labels[q]) continue;
+        var half = layWizTextW(labels[q], subFs) / 2;
+        if (ticks[q].x - half < edge + gap) return false;
+        edge = ticks[q].x + half;
+      }
+      return true;
+    }
+    function every() { return true; }
+    var tries = [attempt(every, false)];
+    if (unit) tries.push(attempt(every, true));
+    var mults = [2, 5, 10, 20, 50, 100, 200, 500];
+    for (i = 0; i < mults.length; i++) (function (mm) {
+      var on = function (tk) {
+        return Math.abs(tk.t / (ax.step * mm) - Math.round(tk.t / (ax.step * mm))) < 1e-6;
+      };
+      var any = false;
+      for (var q = 0; q < ticks.length; q++) if (on(ticks[q])) any = true;
+      tries.push(attempt(any ? on : function (tk, q2) { return q2 % mm === 0; }, true));
+    })(mults[i]);
+    var picked = tries[tries.length - 1];
+    for (i = 0; i < tries.length; i++) if (clear(tries[i])) { picked = tries[i]; break; }
+    for (i = 0; i < ticks.length; i++) ticks[i].label = picked[i];
+    return ticks;
+  }
+  // The whole drawing of a planned timeline as a list of plain shapes, so
+  // the page, the file and the height the item needs all come from one
+  // place. From the top down: one row per group (its name at the left, its
+  // phases as blocks on a faint line, its events above them), then the
+  // axis with every phase and event that belongs to no group, and the
+  // numbers under it. Marks and brackets sit above the phases, labels above
+  // those; a label that would run into its neighbour climbs a row.
+  function layTimelinePlanLayout(item) {
+    var plan = layTimelinePlan(item);
+    if (!plan) return null;
+    var st = layTimelineStyle(item), fs = st.fs, subFs = Math.max(7, fs - 1), i, j, k;
+    var W = Math.max(120, Number(item.w) || 360);
+    var pad = 14, m = Math.max(6, Math.round(fs * 0.7));
+    var tickHalf = st.tickLen / 2;
+    var phaseH = Math.max(16, Math.round(fs * 1.7)), phaseGap = 2;
+    var muted = "#5f6f80";
+    var gutter = 0;
+    for (i = 0; i < plan.rows.length; i++)
+      gutter = Math.max(gutter, layWizTextW(plan.rows[i], fs, true));
+    if (gutter) gutter = Math.min(Math.round(W * 0.3), Math.ceil(gutter) + 12);
+    var unitText = plan.axis.format === "number" && plan.axis.unit ? plan.axis.unit + "s" : "";
+    var unitW = unitText ? Math.ceil(layWizTextW(unitText, fs)) + 8 : 0;
+    var headLen = st.ends === "arrow" ? 8 + st.width * 2 : 0;
+    var x0 = pad + gutter, lineEnd = W - pad - unitW;
+    var x1 = lineEnd - (headLen ? headLen + 8 : 0);
+    if (x1 - x0 < 40) { x1 = x0 + 40; lineEnd = x1 + (headLen ? headLen + 8 : 0); }
+    var sc = layTlScale(plan, x0, x1);
+    var back = [], lines = [], marks = [], texts = [], hits = [], under = [];
+    // A stretch of line or block, cut where a break in time crosses it.
+    function cutSegs(a, b) {
+      var segs = [[a, b]], out = [];
+      for (var g = 0; g < sc.gaps.length; g++) {
+        var lo = sc.gaps[g].x0 + 4, hi = sc.gaps[g].x1 - 4, next = [];
+        if (!(hi > lo)) continue;
+        for (var s = 0; s < segs.length; s++) {
+          var p0 = segs[s][0], p1 = segs[s][1];
+          if (p1 <= lo || p0 >= hi) { next.push([p0, p1]); continue; }
+          if (p0 < lo) next.push([p0, lo]);
+          if (p1 > hi) next.push([hi, p1]);
+        }
+        segs = next;
+      }
+      for (var q = 0; q < segs.length; q++) if (segs[q][1] - segs[q][0] > 0.5) out.push(segs[q]);
+      return out;
+    }
+    var tracks = [], main = { name: "", main: true, phases: [], events: [] };
+    for (i = 0; i < plan.rows.length; i++)
+      tracks.push({ name: plan.rows[i], main: false, phases: [], events: [] });
+    tracks.push(main);
+    function trackOf(row) {
+      var at = row ? plan.rows.indexOf(row) : -1;
+      return at === -1 ? main : tracks[at];
+    }
+    for (i = 0; i < plan.phases.length; i++)
+      if (plan.phases[i].shown) trackOf(plan.phases[i].row).phases.push(plan.phases[i]);
+    for (i = 0; i < plan.events.length; i++)
+      if (plan.events[i].times.length) trackOf(plan.events[i].row).events.push(plan.events[i]);
+    var y = 4;
+    for (i = 0; i < tracks.length; i++) {
+      var T = tracks[i];
+      // Phases that overlap in time stack in rows of their own.
+      var ph = T.phases.slice().sort(function (a, b) { return a.a - b.a || a.i - b.i; });
+      var subEnd = [];
+      for (j = 0; j < ph.length; j++) {
+        var r = 0;
+        while (r < subEnd.length && ph[j].a < subEnd[r] - 1e-9) r++;
+        ph[j].sub = r; subEnd[r] = ph[j].b;
+      }
+      T.nPh = subEnd.length;
+      T.base0 = T.main ? tickHalf + 3 : 3;
+      T.phTop = T.nPh ? T.base0 + T.nPh * phaseH + (T.nPh - 1) * phaseGap : 0;
+      T.markTop = (T.nPh ? T.phTop + 2 : (T.main ? tickHalf : 2)) + m;
+      T.labelBase = T.markTop + 5;
+      var spans = [], hasRun = false;
+      for (j = 0; j < T.events.length; j++) {
+        var ev = T.events[j], xs = [];
+        for (k = 0; k < ev.times.length; k++) xs.push(sc.X(ev.times[k]));
+        var run = xs.length > 1;
+        var tw = ev.name ? layWizTextW(ev.name, fs) : 0;
+        var cx = run ? (xs[0] + xs[xs.length - 1]) / 2 : xs[0];
+        var tx = Math.max(2 + tw / 2, Math.min(W - 2 - tw / 2, cx));
+        ev.geo = { xs: xs, run: run, tx: tx, tw: tw, row: -1 };
+        if (!ev.name && !run) continue;
+        if (run) hasRun = true;
+        spans.push({ left: Math.min(tx - tw / 2, xs[0]),
+                     right: Math.max(tx + tw / 2, xs[xs.length - 1]),
+                     tl: tx - tw / 2, tr: tx + tw / 2, ax: run ? null : xs[0],
+                     key: xs[0], ev: ev });
+      }
+      for (j = 0; j < ph.length; j++) {
+        var P = ph[j], px0 = sc.X(P.a), px1 = sc.X(P.b);
+        var pw = P.name ? layWizTextW(P.name, subFs, true) : 0;
+        P.geo = { x0: px0, x1: px1, tw: pw, inside: !P.name || pw + 8 <= px1 - px0, row: -1 };
+        if (!P.geo.inside) {
+          P.geo.tx = Math.max(2 + pw / 2, Math.min(W - 2 - pw / 2, (px0 + px1) / 2));
+          spans.push({ left: P.geo.tx - pw / 2, right: P.geo.tx + pw / 2,
+                       tl: P.geo.tx - pw / 2, tr: P.geo.tx + pw / 2,
+                       ax: (px0 + px1) / 2, key: (px0 + px1) / 2, ph: P });
+        }
+      }
+      // In time order, each name takes the lowest row where it is clear of
+      // its neighbours AND no stem runs through a name: not its own stem
+      // through a name below, not the stem of a name above through it.
+      // When no row is that clean, the lowest row clear of neighbours.
+      spans.sort(function (a, b) { return a.key - b.key || a.left - b.left; });
+      var placed = [], gap = 6, nRows = 0;
+      for (j = 0; j < spans.length; j++) {
+        var sp = spans[j], pick = -1, loose = -1, rr, q;
+        for (rr = 0; rr < LAY_TL_LABEL_ROWS && pick === -1; rr++) {
+          var free = true, clean = true;
+          for (q = 0; q < placed.length; q++) {
+            var o = placed[q];
+            if (o.row === rr) {
+              if (sp.left < o.right + gap && o.left < sp.right + gap) free = false;
+            } else if (o.row < rr) {
+              if (sp.ax != null && sp.ax > o.tl - 3 && sp.ax < o.tr + 3) clean = false;
+            } else if (o.ax != null && o.ax > sp.tl - 3 && o.ax < sp.tr + 3) clean = false;
+          }
+          if (free && loose === -1) loose = rr;
+          if (free && clean) pick = rr;
+        }
+        if (pick === -1) pick = loose === -1 ? LAY_TL_LABEL_ROWS - 1 : loose;
+        sp.row = pick;
+        placed.push(sp);
+        nRows = Math.max(nRows, pick + 1);
+        if (sp.ev) sp.ev.geo.row = pick; else sp.ph.geo.row = pick;
+      }
+      T.nLab = nRows;
+      T.rowStep = Math.round(fs * 1.3) + (hasRun ? 7 : 0);
+      T.above = T.nLab
+        ? T.labelBase + (T.nLab - 1) * T.rowStep + (hasRun ? 4 : 0) + Math.ceil(fs * 0.85) + 2
+        : T.events.length ? T.markTop + 3
+        : T.nPh ? T.phTop + 3
+        : T.main ? tickHalf + 3 : 9;
+      T.below = T.main
+        ? tickHalf + (plan.axis.format !== "none" ? 4 + subFs + 3 : 3) : 7;
+      T.y = Math.round(y + T.above);
+      y = T.y + T.below;
+      T.ph = ph;
+    }
+    var H = Math.ceil(y + 4);
+    function mark(T, x, kind, color, small) {
+      var yb = T.y, s = small ? Math.max(5, m - 2) : m, over = !!T.nPh;
+      var a = over ? T.phTop + 2 : 0;
+      var floor = over ? a : (T.main ? tickHalf : 2);
+      if (kind === "tick") {
+        // On a bare line the tick crosses it, a little taller than the
+        // axis ticks. Over a row of phases it stands on the blocks: a line
+        // down through them would cut their names.
+        marks.push({ k: "line", x1: x, y1: over ? yb - (a - 2) : yb + (T.main ? tickHalf : 0),
+                     x2: x, y2: yb - (floor + s), stroke: color,
+                     w: Math.max(1, layTickWidth(st, null)) });
+        return;
+      }
+      var tip = over ? a - 1 : st.width / 2 + 1;
+      if (kind === "arrow") {
+        var top = floor + s, hh = Math.max(3, Math.min(s * 0.7, top - tip - 1)), hw = hh * 0.6;
+        marks.push({ k: "line", x1: x, y1: yb - top, x2: x, y2: yb - (tip + hh * 0.7),
+                     stroke: color, w: 1.25 });
+        marks.push({ k: "poly", fill: color, pts: [[x, yb - tip], [x - hw, yb - (tip + hh)],
+                                                   [x + hw, yb - (tip + hh)]] });
+      } else if (kind === "triangle") {
+        var th = s * 0.9, tw2 = s * 0.5;
+        marks.push({ k: "poly", fill: color, pts: [[x, yb - tip], [x - tw2, yb - (tip + th)],
+                                                   [x + tw2, yb - (tip + th)]] });
+      } else {
+        var cy = yb - (over ? a + s / 2 : 0), rad = s / 2;
+        if (kind === "dot") marks.push({ k: "circle", cx: x, cy: cy, r: rad, fill: color });
+        else marks.push({ k: "poly", fill: color, pts: [[x, cy - rad - 0.5], [x + rad + 0.5, cy],
+                                                        [x, cy + rad + 0.5], [x - rad - 0.5, cy]] });
+      }
+    }
+    var axisTicks = layTlAxisTicks(plan, sc, subFs);
+    for (i = 0; i < tracks.length; i++) {
+      var R = tracks[i], yb = R.y, segs, q;
+      // The line of the row, cut at every break, and the break marks on it.
+      segs = cutSegs(x0, R.main ? lineEnd - headLen : x1);
+      for (q = 0; q < segs.length; q++)
+        lines.push({ k: "line", x1: segs[q][0], y1: yb, x2: segs[q][1], y2: yb,
+                     stroke: st.color, w: R.main ? st.width : 1, op: R.main ? null : 0.3 });
+      for (q = 0; q < sc.gaps.length; q++) {
+        var gx = (sc.gaps[q].x0 + sc.gaps[q].x1) / 2;
+        lines.push({ k: "line", x1: gx - 4.5, y1: yb + 5, x2: gx - 0.5, y2: yb - 5,
+                     stroke: st.color, w: 1, op: R.main ? null : 0.5, role: "lay-break" });
+        lines.push({ k: "line", x1: gx + 0.5, y1: yb + 5, x2: gx + 4.5, y2: yb - 5,
+                     stroke: st.color, w: 1, op: R.main ? null : 0.5 });
+      }
+      under.push({ x: x0, y: yb - 8, w: x1 - x0, h: 16, role: "lay-axis",
+                   cls: "ps-ltl-line-hit", row: R.name });
+      if (R.main) {
+        if (headLen) {
+          var hw2 = headLen * 0.45;
+          lines.push({ k: "poly", fill: st.color, pts: [[lineEnd, yb], [lineEnd - headLen, yb - hw2],
+                                                        [lineEnd - headLen, yb + hw2]] });
+        }
+        for (q = 0; q < axisTicks.length; q++) {
+          lines.push({ k: "line", x1: axisTicks[q].x, y1: yb - tickHalf, x2: axisTicks[q].x,
+                       y2: yb + tickHalf, stroke: st.color, w: layTickWidth(st, null),
+                       role: "lay-axis-tick" });
+          if (axisTicks[q].label)
+            texts.push({ x: axisTicks[q].x, y: yb + tickHalf + 3 + subFs * 0.8,
+                         s: axisTicks[q].label, size: subFs, fill: muted, role: "lay-axis-label" });
+        }
+        if (unitText)
+          texts.push({ x: lineEnd + 6, y: yb + fs * 0.35, s: unitText, size: fs, fill: muted,
+                       anchor: "start", italic: true, role: "lay-axis-unit" });
+      } else {
+        texts.push({ x: x0 - 8, y: yb - (R.nPh ? R.base0 + phaseH / 2 : 4) + fs * 0.35,
+                     s: R.name, size: fs, fill: st.color, weight: "600", anchor: "end",
+                     role: "lay-row-label", row: R.name });
+      }
+      // Phases: a block each, its name inside when it fits and above when
+      // it does not.
+      for (j = 0; j < R.ph.length; j++) {
+        var B = R.ph[j], G = B.geo;
+        var topOff = R.base0 + (B.sub + 1) * phaseH + B.sub * phaseGap;
+        var bs = cutSegs(G.x0, G.x1), widest = null;
+        for (q = 0; q < bs.length; q++) {
+          back.push({ k: "rect", x: bs[q][0], y: yb - topOff, w: Math.max(1, bs[q][1] - bs[q][0]),
+                      h: phaseH, fill: B.fill, rx: 2, role: "lay-phase", idx: B.i,
+                      cls: "ps-ltl-band" });
+          if (!widest || bs[q][1] - bs[q][0] > widest[1] - widest[0]) widest = bs[q];
+        }
+        if (B.name && G.inside && widest)
+          texts.push({ x: Math.max(widest[0] + G.tw / 2 + 3,
+                                   Math.min(widest[1] - G.tw / 2 - 3, (G.x0 + G.x1) / 2)),
+                       y: yb - topOff + phaseH / 2 + subFs * 0.36, s: B.name, size: subFs,
+                       fill: st.color, weight: "600", inert: true, role: "lay-phase-name",
+                       idx: B.i });
+        else if (B.name && G.row >= 0) {
+          var pb = R.labelBase + G.row * R.rowStep;
+          lines.push({ k: "line", x1: (G.x0 + G.x1) / 2, y1: yb - topOff - 1, x2: (G.x0 + G.x1) / 2,
+                       y2: yb - (pb - 2), stroke: st.color, w: 0.75, op: 0.55 });
+          texts.push({ x: G.tx, y: yb - pb, s: B.name, size: subFs, fill: st.color,
+                       weight: "600", role: "lay-phase-label", idx: B.i });
+        }
+        hits.push({ x: G.x0 - 3, y: yb - topOff, w: 7, h: phaseH, role: "lay-phase-edge",
+                    idx: B.i, edge: "from", cls: "ps-ltl-tick-hit" });
+        hits.push({ x: G.x1 - 4, y: yb - topOff, w: 7, h: phaseH, role: "lay-phase-edge",
+                    idx: B.i, edge: "to", cls: "ps-ltl-tick-hit" });
+      }
+      // Events: a mark at every time; one that happens more than once gets
+      // a bracket over all its times, with its name on the bracket.
+      for (j = 0; j < R.events.length; j++) {
+        var E = R.events[j], Eg = E.geo, col = E.color || st.color;
+        var n = Eg.xs.length, dense = Eg.run && (Eg.xs[n - 1] - Eg.xs[0]) / (n - 1) < 4;
+        if (dense) {
+          var dOff = (R.nPh ? R.phTop + 2 : (R.main ? tickHalf : 2)) + 1;
+          marks.push({ k: "rect", x: Eg.xs[0], y: yb - dOff - 3, w: Eg.xs[n - 1] - Eg.xs[0],
+                       h: 3, fill: col, role: "lay-ev-bar", idx: E.i });
+        } else {
+          for (k = 0; k < n; k++) mark(R, Eg.xs[k], E.marker, col, Eg.run);
+        }
+        // The grab area of a mark is the mark: over a row of phases it
+        // stops at their top, so the blocks stay free to press.
+        for (k = 0; k < n; k++)
+          hits.push({ x: Eg.xs[k] - 6, y: yb - (R.markTop + 2), w: 12,
+                      h: R.nPh ? R.markTop + 2 - R.phTop
+                               : R.markTop + 2 + (R.main ? tickHalf + 2 : 4),
+                      role: "lay-ev", idx: E.i, occ: k, cls: "ps-ltl-tick-hit" });
+        if (Eg.row < 0) continue;
+        var rowOff = Eg.row * R.rowStep;
+        if (Eg.run) {
+          var bl = R.markTop + 4 + rowOff;
+          lines.push({ k: "path", d: "M" + layNum2(Eg.xs[0]) + " " + layNum2(yb - bl + 4) +
+                       " V" + layNum2(yb - bl) + " H" + layNum2(Eg.xs[n - 1]) +
+                       " V" + layNum2(yb - bl + 4), stroke: col, w: 1, role: "lay-ev-bracket",
+                       idx: E.i, ax: Eg.xs[0], ay: yb - bl });
+          hits.push({ x: Eg.xs[0], y: yb - bl - 4, w: Math.max(1, Eg.xs[n - 1] - Eg.xs[0]), h: 8,
+                      role: "lay-ev", idx: E.i, occ: -1, cls: "ps-ltl-tick-hit" });
+          if (E.name)
+            texts.push({ x: Eg.tx, y: yb - (bl + 4), s: E.name, size: fs, fill: st.color,
+                         role: "lay-ev-label", idx: E.i });
+        } else {
+          var tb = R.labelBase + rowOff;
+          if (Eg.row > 0)
+            lines.push({ k: "line", x1: Eg.xs[0], y1: yb - (R.markTop + 1), x2: Eg.xs[0],
+                         y2: yb - (tb - 2), stroke: st.color, w: 0.75, op: 0.55 });
+          texts.push({ x: Eg.tx, y: yb - tb, s: E.name, size: fs, fill: st.color,
+                       role: "lay-ev-label", idx: E.i });
+        }
+      }
+    }
+    return { W: W, H: H, st: st, plan: plan, sc: sc, tracks: tracks, x0: x0, x1: x1,
+             prims: back.concat(lines, marks, texts), under: under, hits: hits };
+  }
+  // The shapes as SVG, for the page (hit areas and roles added) and for the
+  // file (offset to the item's place, nothing but the drawing).
+  function layTimelinePlanDraw(doc, item, opts) {
+    var ns = "http://www.w3.org/2000/svg", L = layTimelinePlanLayout(item);
+    var ox = opts.ox || 0, oy = opts.oy || 0, canvas = !!opts.canvas, i, k;
+    var root = doc.createElementNS(ns, "g");
+    if (!L) return root;
+    function mk(tag, attrs) {
+      var node = doc.createElementNS(ns, tag);
+      for (var a in attrs)
+        if (attrs.hasOwnProperty(a) && attrs[a] != null) node.setAttribute(a, String(attrs[a]));
+      return node;
+    }
+    function hit(h) {
+      var a = { x: layNum2(h.x), y: layNum2(h.y), width: layNum2(Math.max(1, h.w)),
+                height: layNum2(Math.max(1, h.h)), fill: "transparent",
+                "class": h.cls, "data-role": h.role };
+      if (h.idx != null) a["data-idx"] = h.idx;
+      if (h.edge) a["data-edge"] = h.edge;
+      if (h.occ != null) a["data-occ"] = h.occ;
+      if (h.row != null) a["data-row"] = h.row;
+      return mk("rect", a);
+    }
+    if (canvas) for (i = 0; i < L.under.length; i++) root.appendChild(hit(L.under[i]));
+    for (i = 0; i < L.prims.length; i++) {
+      var p = L.prims[i], a, node;
+      if (p.k === "line") {
+        a = { x1: layNum2(p.x1 + ox), y1: layNum2(p.y1 + oy), x2: layNum2(p.x2 + ox),
+              y2: layNum2(p.y2 + oy), stroke: p.stroke, "stroke-width": p.w };
+        if (p.op != null) a["stroke-opacity"] = p.op;
+        if (canvas) a["pointer-events"] = "none";
+        node = mk("line", a);
+      } else if (p.k === "path") {
+        a = { d: p.d, fill: "none", stroke: p.stroke, "stroke-width": p.w };
+        if (ox || oy) a.transform = "translate(" + layNum2(ox) + " " + layNum2(oy) + ")";
+        if (canvas) a["pointer-events"] = "none";
+        node = mk("path", a);
+      } else if (p.k === "rect") {
+        a = { x: layNum2(p.x + ox), y: layNum2(p.y + oy), width: layNum2(p.w),
+              height: layNum2(p.h), fill: p.fill };
+        if (p.rx) a.rx = p.rx;
+        if (canvas && p.cls) a["class"] = p.cls;
+        node = mk("rect", a);
+      } else if (p.k === "poly") {
+        var pts = [];
+        for (k = 0; k < p.pts.length; k++)
+          pts.push(layNum2(p.pts[k][0] + ox) + "," + layNum2(p.pts[k][1] + oy));
+        a = { points: pts.join(" "), fill: p.fill };
+        if (canvas) a["pointer-events"] = "none";
+        node = mk("polygon", a);
+      } else if (p.k === "circle") {
+        a = { cx: layNum2(p.cx + ox), cy: layNum2(p.cy + oy), r: layNum2(p.r), fill: p.fill };
+        if (canvas) a["pointer-events"] = "none";
+        node = mk("circle", a);
+      } else {
+        a = { x: layNum2(p.x + ox), y: layNum2(p.y + oy), "text-anchor": p.anchor || "middle",
+              fill: p.fill, "font-size": layNum2(p.size), "font-family": "sans-serif",
+              "font-weight": p.weight || "400" };
+        if (p.italic) a["font-style"] = "italic";
+        if (canvas && p.inert) a["pointer-events"] = "none";
+        node = mk("text", a);
+        node.textContent = p.s;
+      }
+      if (canvas && p.role) {
+        node.setAttribute("data-role", p.role);
+        if (p.idx != null) node.setAttribute("data-idx", String(p.idx));
+        if (p.row != null) node.setAttribute("data-row", p.row);
+      }
+      root.appendChild(node);
+    }
+    if (canvas) for (i = 0; i < L.hits.length; i++) root.appendChild(hit(L.hits[i]));
+    return root;
+  }
+  // A planned timeline is as tall as its drawing: rows, phases and label
+  // rows decide the height, the user decides the width.
+  function layTimelineHug(item) {
+    var L = layTimelinePlanLayout(item);
+    if (!L) return false;
+    var was = Number(item.h) || 0;
+    item.w = L.W; item.h = L.H;
+    return Math.abs(was - L.H) > 0.5;
+  }
+  function layTimelineSyncIn(items) {
+    for (var i = 0; i < (items || []).length; i++)
+      if (items[i] && items[i].kind === "timeline" && items[i].plan) layTimelineHug(items[i]);
+  }
+  // The typed table. One line each:
+  //   events   [Group] Name | when | marker color     (when: 7, 1-5, 1, 8, 15 or 0-28/7)
+  //   phases   [Group] Name | from-to | color
+  // The group, the marker and the color are optional. A colon serves for
+  // the first bar when a line has none.
+  function layTlSplitLine(line) {
+    var row = "", m = String(line).match(/^\[([^\]]*)\]\s*(.*)$/);
+    if (m) { row = layTlClean(m[1]); line = m[2]; }
+    var parts = String(line).split("|"), name, spec, opt = "";
+    if (parts.length >= 2) {
+      name = parts[0]; spec = parts[1]; opt = parts.slice(2).join(" ");
+    } else {
+      var at = line.lastIndexOf(":");
+      if (at < 0) return null;
+      name = line.slice(0, at); spec = line.slice(at + 1);
+    }
+    name = layTlClean(name); spec = layTlClean(spec);
+    if (!spec) return null;
+    return { row: row, name: name, spec: spec, opt: layTlClean(opt) };
+  }
+  function layTlOptions(opt, palette) {
+    var out = { marker: null, color: null };
+    var toks = String(opt || "").toLowerCase().split(/[\s,]+/);
+    for (var i = 0; i < toks.length; i++) {
+      var t = toks[i];
+      if (!t) continue;
+      if (LAY_TL_MARKERS.indexOf(t) !== -1) out.marker = t;
+      else if (palette.hasOwnProperty(t)) out.color = palette[t];
+      else if (/^#[0-9a-f]{6}$/.test(t)) out.color = t;
+    }
+    return out;
+  }
+  function layTlColorWord(palette, hex) {
+    var h = String(hex || "").toLowerCase();
+    for (var k in palette) if (palette.hasOwnProperty(k) && palette[k] === h) return k;
+    return h;
+  }
+  // The wizard's answers as a plan. Throws when the axis has no length.
+  function layTlPlanFromValues(v) {
+    var start = Number(v.start), end = Number(v.end), step = Number(v.step), i, L, o, r;
+    if (v.start === "" || v.end === "" || !isFinite(start) || !isFinite(end) || !(end > start))
+      throw new Error("range");
+    if (!(step > 0)) step = (end - start) / 10;
+    var plan = { axis: { start: start, end: end, step: step, unit: layTlClean(v.unit),
+                         format: v.format === "number" || v.format === "none"
+                           ? v.format : "prefix" },
+                 rows: [], events: [], phases: [], breaks: [] };
+    function addRow(name) {
+      name = layTlClean(name);
+      if (name && plan.rows.indexOf(name) === -1) plan.rows.push(name);
+      return name;
+    }
+    var groups = String(v.groups == null ? "" : v.groups).split(/[,;\n]+/);
+    for (i = 0; i < groups.length; i++) addRow(groups[i]);
+    var lines = layWizLines(v.events);
+    for (i = 0; i < lines.length; i++) {
+      L = layTlSplitLine(lines[i]);
+      if (!L || !layTlParseTimes(L.spec).length) continue;
+      o = layTlOptions(L.opt, LAY_TL_INK_NAMES);
+      var ev = { name: L.name, when: L.spec };
+      if (o.marker && o.marker !== "tick") ev.marker = o.marker;
+      if (o.color) ev.color = o.color;
+      if (L.row) ev.row = addRow(L.row);
+      plan.events.push(ev);
+    }
+    lines = layWizLines(v.phases);
+    for (i = 0; i < lines.length; i++) {
+      L = layTlSplitLine(lines[i]);
+      r = L ? layTlParseRange(L.spec) : null;
+      if (!r) continue;
+      o = layTlOptions(L.opt, LAY_TL_PHASE_NAMES);
+      var ph = { name: L.name, from: r.from, to: r.to,
+                 fill: o.color || LAY_TL_PHASE_FILLS[plan.phases.length % LAY_TL_PHASE_FILLS.length] };
+      if (L.row) ph.row = addRow(L.row);
+      plan.phases.push(ph);
+    }
+    var br = String(v.breaks == null ? "" : v.breaks).split(/[,;\n]+/);
+    for (i = 0; i < br.length; i++) {
+      r = layTlParseRange(br[i]);
+      if (r) plan.breaks.push({ from: r.from, to: r.to });
+    }
+    return plan;
+  }
+  // And back: a timeline's plan as the answers the form shows, so the
+  // table of a timeline already on the page can be reopened and changed.
+  function layTlValuesFromPlan(item) {
+    var plan = layTimelinePlan(item), v = {}, i, out = [], line, opts;
+    if (!plan) return v;
+    v.unit = plan.axis.unit; v.start = plan.axis.start; v.end = plan.axis.end;
+    v.step = plan.axis.step; v.format = plan.axis.format;
+    v.groups = plan.rows.join(", ");
+    for (i = 0; i < plan.events.length; i++) {
+      var e = plan.events[i];
+      line = (e.row ? "[" + e.row + "] " : "") + layTlClean(e.name) + " | " + layTlClean(e.when);
+      opts = [];
+      if (e.marker !== "tick") opts.push(e.marker);
+      if (e.color) opts.push(layTlColorWord(LAY_TL_INK_NAMES, e.color));
+      if (opts.length) line += " | " + opts.join(" ");
+      out.push(line);
+    }
+    v.events = out.join("\n");
+    out = [];
+    for (i = 0; i < plan.phases.length; i++) {
+      var p = plan.phases[i];
+      if (!isFinite(p.from) || !isFinite(p.to)) continue;
+      line = (p.row ? "[" + p.row + "] " : "") + layTlClean(p.name) + " | " +
+        layTlFmt(p.from) + "-" + layTlFmt(p.to);
+      if (p.fill.toLowerCase() !== LAY_TL_PHASE_FILLS[out.length % LAY_TL_PHASE_FILLS.length])
+        line += " | " + layTlColorWord(LAY_TL_PHASE_NAMES, p.fill);
+      out.push(line);
+    }
+    v.phases = out.join("\n");
+    out = [];
+    for (i = 0; i < plan.breaks.length; i++)
+      if (isFinite(plan.breaks[i].from) && isFinite(plan.breaks[i].to))
+        out.push(layTlFmt(plan.breaks[i].from) + "-" + layTlFmt(plan.breaks[i].to));
+    v.breaks = out.join(", ");
+    v.arrow = layTimelineStyle(item).ends === "arrow";
+    return v;
+  }
+  // ---- A planned timeline on the page: its names are edited where they
+  // stand, a mark dragged along the line changes its time, the end of a
+  // phase dragged changes where it stops, and the rail lists events,
+  // phases, breaks and groups, the way the table that made it does.
+  function layTimelineIsPlanned(item) {
+    return !!(item && item.kind === "timeline" && item.plan && typeof item.plan === "object");
+  }
+  // A click on a part of a planned timeline acts a moment later, so the
+  // first click of a double-click (which edits the name where it stands)
+  // opens nothing: no color card flashing up, no field in the rail taking
+  // the focus on the way.
+  var LAY_TL_SOON = null;
+  function layTimelineSoon(fn) {
+    window.clearTimeout(LAY_TL_SOON);
+    LAY_TL_SOON = window.setTimeout(function () { LAY_TL_SOON = null; fn(); }, 280);
+  }
+  function layTimelineSoonCancel() {
+    window.clearTimeout(LAY_TL_SOON);
+    LAY_TL_SOON = null;
+  }
+  function layTimelineItemNode(id) {
+    var cv = el("ps-lcanvas");
+    return cv ? cv.querySelector('.ps-litem[data-item-id="' + id + '"]') : null;
+  }
+  // The drawn part with this role and this value of attr (names are data,
+  // so they are compared, never put into a selector).
+  function layTimelineFindNode(id, role, attr, value, attr2, value2) {
+    var itemEl = layTimelineItemNode(id);
+    if (!itemEl) return null;
+    var nodes = itemEl.querySelectorAll('[data-role="' + role + '"]');
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].getAttribute(attr) !== String(value)) continue;
+      if (attr2 && (nodes[i].getAttribute(attr2) || "") !== String(value2)) continue;
+      return nodes[i];
+    }
+    return null;
+  }
+  // A word of a timeline, edited where it stands: a field over the word.
+  // Enter or a press elsewhere keeps it, Escape leaves it as it was.
+  function layTimelineEditInPlace(id, node, value, what, apply) {
+    var itemEl = layTimelineItemNode(id), item = layItemById(id);
+    if (!itemEl || !node || !item) return false;
+    var z = layZoom() || 1, fs = layTimelineStyle(item).fs;
+    var r = node.getBoundingClientRect(), ir = itemEl.getBoundingClientRect();
+    var w = Math.max(84, r.width / z + 30), h = Math.max(20, Math.round(fs * 1.75));
+    var inp = document.createElement("input");
+    inp.type = "text";
+    inp.className = "ps-ltl-edit";
+    inp.value = value;
+    inp.setAttribute("aria-label", "Edit " + what);
+    inp.setAttribute("spellcheck", "false");
+    inp.setAttribute("autocomplete", "off");
+    inp.style.width = layNum2(w) + "px";
+    inp.style.height = h + "px";
+    inp.style.left = layNum2((r.left + r.width / 2 - ir.left) / z - w / 2) + "px";
+    inp.style.top = layNum2((r.top + r.height / 2 - ir.top) / z - h / 2) + "px";
+    inp.style.fontSize = fs + "px";
+    var returnFocus = document.activeElement === el("ps-lviewport");
+    itemEl.removeAttribute("aria-hidden");
+    itemEl.appendChild(inp);
+    // The same rule as a box being typed in: while a field is open inside
+    // it, the viewport is a plain group, not an option list.
+    layComposeEditingAria(true);
+    inp.focus(); inp.select();
+    var done = false;
+    function commit(cancel) {
+      if (done) return;
+      done = true;
+      var v = laySymbolize(inp.value).replace(/\s+/g, " ").trim();
+      layComposeEditingAria(false);
+      if (!cancel && v !== value) apply(v);
+      else renderLayout();
+      var msg = cancel ? "Text edit canceled." : "Text saved.";
+      if (returnFocus) {
+        layFocusViewport();
+        window.setTimeout(function () { layAnnounce(msg); }, 25);
+      } else layAnnounce(msg);
+    }
+    inp.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") { ev.preventDefault(); commit(false); }
+      else if (ev.key === "Escape") commit(true);
+      ev.stopPropagation();
+    });
+    inp.addEventListener("pointerdown", function (ev) { ev.stopPropagation(); });
+    inp.addEventListener("dblclick", function (ev) { ev.stopPropagation(); });
+    inp.addEventListener("blur", function () { commit(false); });
+    return true;
+  }
+  // A group renamed takes its events and phases with it; renamed to the
+  // name of another group, the two become one.
+  function layTlRenameRow(plan, from, to) {
+    to = layTlClean(to);
+    var rows = Array.isArray(plan.rows) ? plan.rows : [], at = -1, other = -1, i;
+    for (i = 0; i < rows.length; i++) {
+      if (layTlClean(rows[i]) === from && at === -1) at = i;
+      else if (layTlClean(rows[i]) === to) other = i;
+    }
+    if (at === -1 || !to) return false;
+    if (other !== -1) rows.splice(at, 1);
+    else rows[at] = to;
+    var lists = [plan.events, plan.phases];
+    for (var k = 0; k < lists.length; k++)
+      for (i = 0; i < (lists[k] || []).length; i++)
+        if (lists[k][i] && layTlClean(lists[k][i].row) === from) lists[k][i].row = to;
+    return true;
+  }
+  function layTlRemoveRow(plan, name) {
+    var rows = Array.isArray(plan.rows) ? plan.rows : [], i;
+    for (i = rows.length - 1; i >= 0; i--) if (layTlClean(rows[i]) === name) rows.splice(i, 1);
+    var lists = [plan.events, plan.phases];
+    for (var k = 0; k < lists.length; k++)
+      for (i = 0; i < (lists[k] || []).length; i++)
+        if (lists[k][i] && layTlClean(lists[k][i].row) === name) delete lists[k][i].row;
+  }
+  // Open the field over one part: an event's name, a phase's, a group's.
+  function layTimelineEditPart(id, kind, key) {
+    var item = layItemById(id);
+    if (!layTimelineIsPlanned(item)) return false;
+    laySetSelection([id]);
+    renderLayout();
+    var raw = item.plan, node = null, value = "", what = "", apply = null;
+    if (kind === "event") {
+      if (!Array.isArray(raw.events) || !raw.events[key]) return false;
+      node = layTimelineFindNode(id, "lay-ev-label", "data-idx", key) ||
+             layTimelineFindNode(id, "lay-ev", "data-idx", key);
+      value = String(raw.events[key].name || "");
+      what = "event name";
+      apply = function (v) {
+        layPartApply([item], "event name", null, function (t) {
+          if (t.plan.events[key]) t.plan.events[key].name = v;
+        });
+      };
+    } else if (kind === "phase") {
+      if (!Array.isArray(raw.phases) || !raw.phases[key]) return false;
+      node = layTimelineFindNode(id, "lay-phase-name", "data-idx", key) ||
+             layTimelineFindNode(id, "lay-phase-label", "data-idx", key) ||
+             layTimelineFindNode(id, "lay-phase", "data-idx", key);
+      value = String(raw.phases[key].name || "");
+      what = "phase name";
+      apply = function (v) {
+        layPartApply([item], "phase name", null, function (t) {
+          if (t.plan.phases[key]) t.plan.phases[key].name = v;
+        });
+      };
+    } else if (kind === "row") {
+      node = layTimelineFindNode(id, "lay-row-label", "data-row", key);
+      value = String(key);
+      what = "group name";
+      apply = function (v) {
+        if (!v) { renderLayout(); return; }
+        layPartApply([item], "group name", null, function (t) {
+          layTlRenameRow(t.plan, String(key), v);
+        });
+      };
+    }
+    return layTimelineEditInPlace(id, node, value, what, apply);
+  }
+  // The hand-built kind: a tick's label, the line under it, a band's name.
+  function layTimelineEditTick(id, idx, part) {
+    var item = layItemById(id);
+    if (!item || item.kind !== "timeline" || !Array.isArray(item.ticks) || !item.ticks[idx])
+      return false;
+    laySetSelection([id]);
+    renderLayout();
+    var node = layTimelineFindNode(id, "lay-tick-label", "data-idx", idx, "data-part",
+                                   part === "sub" ? "sub" : "") ||
+               layTimelineFindNode(id, "lay-tick", "data-idx", idx);
+    return layTimelineEditInPlace(id, node, String(item.ticks[idx][part] || ""),
+      part === "sub" ? "the line under the tick" : "tick label", function (v) {
+        layPartApply([item], "tick text", null, function (t) {
+          if (t.ticks && t.ticks[idx]) t.ticks[idx][part] = v;
+        });
+      });
+  }
+  function layTimelineEditBand(id, idx) {
+    var item = layItemById(id);
+    if (!item || item.kind !== "timeline" || !Array.isArray(item.bands) || !item.bands[idx])
+      return false;
+    laySetSelection([id]);
+    renderLayout();
+    var node = layTimelineFindNode(id, "lay-band-label", "data-idx", idx);
+    return layTimelineEditInPlace(id, node, String(item.bands[idx].label || ""),
+      "phase band name", function (v) {
+        layPartApply([item], "band text", null, function (t) {
+          if (t.bands && t.bands[idx]) t.bands[idx].label = v;
+        });
+      });
+  }
+  function layTimelinePlanDblClick(item, e) {
+    var id = item.id;
+    function tg(sel) { return e.target.closest ? e.target.closest(sel) : null; }
+    var n = tg('[data-role="lay-ev-label"],[data-role="lay-ev"]');
+    if (n) { layTimelineEditPart(id, "event", Number(n.getAttribute("data-idx"))); return; }
+    n = tg('[data-role="lay-phase"],[data-role="lay-phase-label"],[data-role="lay-phase-edge"]');
+    if (n) { layTimelineEditPart(id, "phase", Number(n.getAttribute("data-idx"))); return; }
+    n = tg('[data-role="lay-row-label"]');
+    if (n) { layTimelineEditPart(id, "row", n.getAttribute("data-row")); return; }
+    n = tg('[data-role="lay-axis"]');
+    var node = layTimelineItemNode(id), L = layTimelinePlanLayout(item);
+    if (!n || !node || !L) return;
+    // The line: a new event at the time under the pointer.
+    var r = node.getBoundingClientRect(), z = layZoom() || 1;
+    var u = layTlSnapUnit(L.plan), ax = L.plan.axis;
+    var t = Math.round(L.sc.T((e.clientX - r.left) / z) / u) * u;
+    t = Math.round(Math.max(ax.start, Math.min(ax.end, t)) * 1e6) / 1e6;
+    var row = n.getAttribute("data-row") || "";
+    laySnapshot("add event");
+    if (!Array.isArray(item.plan.events)) item.plan.events = [];
+    var ev = { name: "Event", when: layTlFmt(t) };
+    if (row) ev.row = row;
+    item.plan.events.push(ev);
+    laySetSelection([id]);
+    persist();
+    renderLayout();
+    layAnnounce("Added an event at " + (ax.unit ? ax.unit + " " : "") + layTlFmt(t) +
+      ". Type its name.");
+    layTimelineEditPart(id, "event", item.plan.events.length - 1);
+  }
+  // A mark or the end of a phase in hand. The scale is the one the press
+  // found (the axis does not change while an event moves), so a mark stays
+  // under the pointer; times land on whole units, or anywhere with Alt.
+  function layPlanDragStart(item, handle) {
+    var L = layTimelinePlanLayout(item);
+    if (!L) return null;
+    var pd = { role: handle.getAttribute("data-role"),
+               idx: Number(handle.getAttribute("data-idx")),
+               edge: handle.getAttribute("data-edge") || "",
+               plan0: JSON.stringify(item.plan), L0: L, grab: null };
+    if (pd.role === "lay-ev") {
+      var occ = Number(handle.getAttribute("data-occ"));
+      var ev = L.plan.events[pd.idx];
+      if (ev && occ >= 0 && ev.times[occ] != null) pd.grab = ev.times[occ];
+    }
+    return pd;
+  }
+  function layPlanDrag(d, e) {
+    var it = d.timeline, pd = d.planDrag, node = layTimelineItemNode(it.id);
+    if (!node || !pd || !layTimelineIsPlanned(it)) return;
+    var base = JSON.parse(pd.plan0), ax = pd.L0.plan.axis;
+    var u = e.altKey ? (ax.end - ax.start) / 1000 : layTlSnapUnit(pd.L0.plan);
+    function snap(x) { return Math.round(Math.round(x / u) * u * 1e6) / 1e6; }
+    var r = node.getBoundingClientRect();
+    var t = pd.L0.sc.T((e.clientX - r.left) / d.zoom);
+    if (pd.role === "lay-ev") {
+      var ev0 = base.events && base.events[pd.idx];
+      if (!ev0 || !it.plan.events || !it.plan.events[pd.idx]) return;
+      var times = layTlParseTimes(ev0.when);
+      if (!times.length) return;
+      if (pd.grab == null) pd.grab = snap(pd.L0.sc.T((d.sx - r.left) / d.zoom));
+      var by = snap(t) - pd.grab;
+      by = Math.max(ax.start - times[0], Math.min(ax.end - times[times.length - 1], by));
+      by = Math.round(by * 1e6) / 1e6;
+      it.plan.events[pd.idx].when = by ? layTlShiftSpec(ev0.when, by) : ev0.when;
+    } else {
+      var p0 = base.phases && base.phases[pd.idx];
+      if (!p0 || !it.plan.phases || !it.plan.phases[pd.idx]) return;
+      var v = Math.max(ax.start, Math.min(ax.end, snap(t)));
+      if (pd.edge === "from")
+        it.plan.phases[pd.idx].from = Math.round(Math.min(v, Number(p0.to) - u) * 1e6) / 1e6;
+      else
+        it.plan.phases[pd.idx].to = Math.round(Math.max(v, Number(p0.from) + u) * 1e6) / 1e6;
+    }
+    layTimelineHug(it);
+    layItemRefresh(it);
+  }
+  // A press on a mark that never travelled: its row in the rail.
+  function layTimelineFocusPart(item, pd) {
+    laySetSelection([item.id]);
+    renderLayout();
+    var inp = el((pd.role === "lay-ev" ? "ps-ltl-ev-name-" : "ps-ltl-ph-name-") + pd.idx);
+    if (inp) { inp.focus(); inp.select(); }
+  }
+  function layTlRowSelect(plan, value, label) {
+    var sel = document.createElement("select"), o = document.createElement("option");
+    sel.setAttribute("aria-label", label);
+    o.value = ""; o.textContent = "On the axis";
+    sel.appendChild(o);
+    for (var i = 0; i < plan.rows.length; i++) {
+      o = document.createElement("option");
+      o.value = plan.rows[i]; o.textContent = plan.rows[i];
+      sel.appendChild(o);
+    }
+    sel.value = value || "";
+    return sel;
+  }
+  function layTlField(type, value, attr, what, label, placeholder) {
+    var inp = document.createElement("input");
+    inp.type = type;
+    if (type === "number") inp.step = "any";
+    inp.value = value;
+    if (placeholder) inp.placeholder = placeholder;
+    inp.setAttribute(attr, what);
+    inp.setAttribute("aria-label", label);
+    if (type === "text") { inp.setAttribute("spellcheck", "false"); inp.setAttribute("autocomplete", "off"); }
+    return inp;
+  }
+  // The rail for one planned timeline: the axis, then one entry per event,
+  // phase, break and group. The lists are rebuilt on every sync except
+  // while one of their fields is being typed in (force rebuilds anyway).
+  function layTimelinePlanSync(item, force) {
+    var box = el("ps-ltl-plan");
+    if (!box) return;
+    var plan = layTimelinePlan(item), st = layTimelineStyle(item), i, act = document.activeElement;
+    if (!plan) return;
+    function setv(id, v) { var n = el(id); if (n && n !== act) n.value = v; }
+    setv("ps-ltl-ax-unit", plan.axis.unit);
+    setv("ps-ltl-ax-start", layTlFmt(plan.axis.start));
+    setv("ps-ltl-ax-end", layTlFmt(plan.axis.end));
+    setv("ps-ltl-ax-step", layTlFmt(plan.axis.step));
+    var segs = box.querySelectorAll("[data-ltl-format]");
+    for (i = 0; i < segs.length; i++) {
+      var fmt = segs[i].getAttribute("data-ltl-format");
+      segs[i].setAttribute("aria-pressed", fmt === plan.axis.format ? "true" : "false");
+      if (fmt === "prefix") segs[i].textContent = (plan.axis.unit || "Day") + " 7";
+    }
+    if (!force && act && act.tagName === "INPUT" && box.contains(act) &&
+        act.closest && act.closest(".ps-ltl-list")) return;
+    var evBox = el("ps-ltl-events"), phBox = el("ps-ltl-phases");
+    var brBox = el("ps-ltl-breaks"), rwBox = el("ps-ltl-rows");
+    if (!evBox || !phBox || !brBox || !rwBox) return;
+    evBox.innerHTML = ""; phBox.innerHTML = ""; brBox.innerHTML = ""; rwBox.innerHTML = "";
+    var X = String.fromCharCode(215), hasRows = plan.rows.length > 0;
+    function entry(boxEl, idx) {
+      var wrap = mkEl("div", "ps-ltl-item");
+      wrap.setAttribute("data-idx", String(idx));
+      boxEl.appendChild(wrap);
+      return wrap;
+    }
+    function line(wrap) { var r = mkEl("div", "ps-ltl-row"); wrap.appendChild(r); return r; }
+    function remove(attr, label, tip) {
+      var b = mkEl("button", "ps-ltl-x", X);
+      b.type = "button";
+      b.setAttribute(attr, "remove");
+      b.setAttribute("aria-label", label);
+      setTip(b, tip);
+      return b;
+    }
+    function swatch(attr, id, hex, label, tip) {
+      var b = mkEl("button", "ps-ltl-sw", "");
+      b.type = "button";
+      b.id = id;
+      b.setAttribute(attr, "color");
+      b.style.background = hex;
+      b.setAttribute("aria-label", label);
+      setTip(b, tip);
+      return b;
+    }
+    function word(text) { return mkEl("span", "ps-ltl-to", text); }
+    for (i = 0; i < plan.events.length; i++) {
+      var e = plan.events[i], n = i + 1, w = entry(evBox, i), r1 = line(w), r2 = line(w);
+      var nm = layTlField("text", e.name, "data-ltl-ev", "name", "Event " + n + " name", "Name");
+      nm.id = "ps-ltl-ev-name-" + i;
+      r1.appendChild(nm);
+      r1.appendChild(remove("data-ltl-ev", "Remove event " + n, "Remove this event"));
+      var wh = layTlField("text", e.when, "data-ltl-ev", "when",
+        "Event " + n + ": when it happens", "7, 1-5 or 1, 8, 15");
+      wh.className = "ps-ltl-when";
+      if (!e.times.length) wh.setAttribute("aria-invalid", "true");
+      r2.appendChild(wh);
+      var mk = document.createElement("select");
+      mk.setAttribute("data-ltl-ev", "marker");
+      mk.setAttribute("aria-label", "Event " + n + " mark");
+      for (var q = 0; q < LAY_TL_MARKERS.length; q++) {
+        var mo = document.createElement("option");
+        mo.value = LAY_TL_MARKERS[q]; mo.textContent = LAY_TL_MARKER_NAMES[LAY_TL_MARKERS[q]];
+        mk.appendChild(mo);
+      }
+      mk.value = e.marker;
+      r2.appendChild(mk);
+      r2.appendChild(swatch("data-ltl-ev", "ps-ltl-ev-color-" + i, e.color || st.color,
+        "Event " + n + " color", "Choose this event's color"));
+      if (hasRows) {
+        var es = layTlRowSelect(plan, e.row, "Event " + n + " group");
+        es.setAttribute("data-ltl-ev", "row");
+        line(w).appendChild(es);
+      }
+    }
+    if (!plan.events.length) evBox.appendChild(mkEl("div", "ps-loader-hint", "No events yet."));
+    for (i = 0; i < plan.phases.length; i++) {
+      var p = plan.phases[i], pn = i + 1, pw = entry(phBox, i), p1 = line(pw), p2 = line(pw);
+      var pm = layTlField("text", p.name, "data-ltl-ph", "name", "Phase " + pn + " name", "Name");
+      pm.id = "ps-ltl-ph-name-" + i;
+      p1.appendChild(pm);
+      p1.appendChild(remove("data-ltl-ph", "Remove phase " + pn, "Remove this phase"));
+      p2.appendChild(layTlField("number", isFinite(p.from) ? layTlFmt(p.from) : "",
+        "data-ltl-ph", "from", "Phase " + pn + " starts at"));
+      p2.appendChild(word("to"));
+      p2.appendChild(layTlField("number", isFinite(p.to) ? layTlFmt(p.to) : "",
+        "data-ltl-ph", "to", "Phase " + pn + " ends at"));
+      p2.appendChild(swatch("data-ltl-ph", "ps-ltl-ph-color-" + i, p.fill,
+        "Phase " + pn + " color", "Choose this phase's color"));
+      if (hasRows) {
+        var ps = layTlRowSelect(plan, p.row, "Phase " + pn + " group");
+        ps.setAttribute("data-ltl-ph", "row");
+        line(pw).appendChild(ps);
+      }
+    }
+    if (!plan.phases.length) phBox.appendChild(mkEl("div", "ps-loader-hint", "No phases yet."));
+    for (i = 0; i < plan.breaks.length; i++) {
+      var b = plan.breaks[i], bn = i + 1, b1 = line(entry(brBox, i));
+      b1.appendChild(layTlField("number", isFinite(b.from) ? layTlFmt(b.from) : "",
+        "data-ltl-br", "from", "Break " + bn + " starts at"));
+      b1.appendChild(word("to"));
+      b1.appendChild(layTlField("number", isFinite(b.to) ? layTlFmt(b.to) : "",
+        "data-ltl-br", "to", "Break " + bn + " ends at"));
+      b1.appendChild(remove("data-ltl-br", "Remove break " + bn, "Remove this break"));
+    }
+    for (i = 0; i < plan.rows.length; i++) {
+      var g1 = line(entry(rwBox, i));
+      var gm = layTlField("text", plan.rows[i], "data-ltl-rw", "name",
+        "Group " + (i + 1) + " name", "Name");
+      gm.id = "ps-ltl-rw-name-" + i;
+      g1.appendChild(gm);
+      g1.appendChild(remove("data-ltl-rw", "Remove group " + (i + 1),
+        "Remove this group; its events and phases go back to the axis"));
+    }
+  }
+  function wireLayoutTimelinePlan() {
+    var box = el("ps-ltl-plan");
+    if (!box) return;
+    var ATTRS = ["data-ltl-ev", "data-ltl-ph", "data-ltl-br", "data-ltl-rw"];
+    function one() {
+      var t = layTimelineTargets();
+      return t.length === 1 && layTimelineIsPlanned(t[0]) ? t[0] : null;
+    }
+    function idxOf(t) {
+      var w = t.closest ? t.closest(".ps-ltl-item") : null;
+      return w ? Number(w.getAttribute("data-idx")) : -1;
+    }
+    function list(t, key) {
+      if (!Array.isArray(t.plan[key])) t.plan[key] = [];
+      return t.plan[key];
+    }
+    function numOf(v) {
+      var n = Number(v);
+      return v === "" || v == null || !isFinite(n) ? null : n;
+    }
+    // After a number or a time lands, the lists are rebuilt so every field
+    // shows what was kept, and the field in hand keeps the focus.
+    function refresh(it) {
+      var act = document.activeElement, key = null, k;
+      if (act && box.contains(act) && act.closest && act.closest(".ps-ltl-list")) {
+        var w = act.closest(".ps-ltl-item");
+        for (k = 0; k < ATTRS.length; k++)
+          if (act.hasAttribute(ATTRS[k]))
+            key = { list: act.closest(".ps-ltl-list").id, attr: ATTRS[k],
+                    what: act.getAttribute(ATTRS[k]), idx: w ? w.getAttribute("data-idx") : "" };
+      }
+      layTimelinePlanSync(it, true);
+      if (!key) return;
+      var listEl = el(key.list), items = listEl ? listEl.querySelectorAll(".ps-ltl-item") : [];
+      for (k = 0; k < items.length; k++) {
+        if (items[k].getAttribute("data-idx") !== key.idx) continue;
+        var f = items[k].querySelector("[" + key.attr + '="' + key.what + '"]');
+        if (f) f.focus();
+      }
+    }
+    function focusNew(id) {
+      var it = one();
+      if (it) layTimelinePlanSync(it, true);
+      var inp = el(id);
+      if (inp) { inp.focus(); inp.select(); }
+    }
+    // Names follow every keystroke; numbers and times land when the field
+    // is left or Enter is pressed.
+    box.addEventListener("input", function (e) {
+      var it = one(), t = e.target, idx = idxOf(t), v = t.value;
+      if (!it) return;
+      if (t.id === "ps-ltl-ax-unit") {
+        layPartApply([it], "timeline unit", "ltl-unit", function (x) {
+          if (!x.plan.axis || typeof x.plan.axis !== "object") x.plan.axis = {};
+          x.plan.axis.unit = v;
+        }, true);
+        return;
+      }
+      if (idx < 0) return;
+      if (t.getAttribute("data-ltl-ev") === "name")
+        layPartApply([it], "event name", "ltl-ev:" + idx, function (x) {
+          if (list(x, "events")[idx]) x.plan.events[idx].name = v;
+        }, true);
+      else if (t.getAttribute("data-ltl-ph") === "name")
+        layPartApply([it], "phase name", "ltl-ph:" + idx, function (x) {
+          if (list(x, "phases")[idx]) x.plan.phases[idx].name = v;
+        }, true);
+    });
+    box.addEventListener("change", function (e) {
+      var it = one(), t = e.target, idx = idxOf(t), what, v, n;
+      if (!it) return;
+      var plan = layTimelinePlan(it);
+      if (t.id === "ps-ltl-ax-unit") { persist(); return; }
+      if (t.id === "ps-ltl-ax-start" || t.id === "ps-ltl-ax-end" || t.id === "ps-ltl-ax-step") {
+        n = numOf(t.value);
+        var key = t.id.slice("ps-ltl-ax-".length);
+        var next = { start: plan.axis.start, end: plan.axis.end, step: plan.axis.step };
+        if (n != null) next[key] = n;
+        if (n == null || !(next.end > next.start) || !(next.step > 0)) {
+          t.value = layTlFmt(plan.axis[key]);
+          layAnnounce(key === "step" ? "The step has to be more than zero."
+            : "The axis has to end after it starts.");
+          return;
+        }
+        layPartApply([it], "timeline axis", null, function (x) {
+          if (!x.plan.axis || typeof x.plan.axis !== "object") x.plan.axis = {};
+          x.plan.axis.start = next.start; x.plan.axis.end = next.end; x.plan.axis.step = next.step;
+        });
+        return;
+      }
+      what = t.getAttribute("data-ltl-ev");
+      if (what) {
+        if (what === "name") { persist(); return; }
+        if (idx < 0 || !list(it, "events")[idx]) return;
+        if (what === "when") {
+          v = layTlClean(t.value);
+          if (!layTlParseTimes(v).length) {
+            t.value = String(it.plan.events[idx].when || "");
+            layAnnounce("That is not a time. Type one number, a run such as 1-5, " +
+              "or a list such as 1, 8, 15.");
+            return;
+          }
+          layPartApply([it], "event time", null, function (x) { x.plan.events[idx].when = v; });
+        } else if (what === "marker") {
+          v = t.value;
+          layPartApply([it], "event mark", null, function (x) {
+            if (v === "tick") delete x.plan.events[idx].marker;
+            else x.plan.events[idx].marker = v;
+          });
+        } else if (what === "row") {
+          v = t.value;
+          layPartApply([it], "event group", null, function (x) {
+            if (v) x.plan.events[idx].row = v; else delete x.plan.events[idx].row;
+          });
+        }
+        refresh(it);
+        return;
+      }
+      what = t.getAttribute("data-ltl-ph");
+      if (what) {
+        if (what === "name") { persist(); return; }
+        if (idx < 0 || !list(it, "phases")[idx]) return;
+        if (what === "row") {
+          v = t.value;
+          layPartApply([it], "phase group", null, function (x) {
+            if (v) x.plan.phases[idx].row = v; else delete x.plan.phases[idx].row;
+          });
+        } else {
+          n = numOf(t.value);
+          var p0 = it.plan.phases[idx];
+          var from = what === "from" ? n : Number(p0.from), to = what === "to" ? n : Number(p0.to);
+          if (n == null || !(to > from)) {
+            t.value = isFinite(Number(p0[what])) ? layTlFmt(p0[what]) : "";
+            layAnnounce("A phase has to end after it starts.");
+            return;
+          }
+          layPartApply([it], "phase time", null, function (x) { x.plan.phases[idx][what] = n; });
+        }
+        refresh(it);
+        return;
+      }
+      what = t.getAttribute("data-ltl-br");
+      if (what) {
+        if (idx < 0 || !list(it, "breaks")[idx]) return;
+        n = numOf(t.value);
+        var b0 = it.plan.breaks[idx];
+        var bf = what === "from" ? n : Number(b0.from), bt = what === "to" ? n : Number(b0.to);
+        if (n == null || !(bt > bf)) {
+          t.value = isFinite(Number(b0[what])) ? layTlFmt(b0[what]) : "";
+          layAnnounce("A break has to end after it starts.");
+          return;
+        }
+        layPartApply([it], "break in time", null, function (x) { x.plan.breaks[idx][what] = n; });
+        refresh(it);
+        return;
+      }
+      if (t.getAttribute("data-ltl-rw") === "name") {
+        if (idx < 0 || !plan.rows[idx]) return;
+        v = layTlClean(t.value);
+        if (!v) { t.value = plan.rows[idx]; return; }
+        if (v === plan.rows[idx]) return;
+        var was = plan.rows[idx];
+        layPartApply([it], "group name", null, function (x) { layTlRenameRow(x.plan, was, v); });
+        refresh(it);
+      }
+    });
+    box.addEventListener("click", function (e) {
+      var b = e.target.closest ? e.target.closest("button") : null, it = one();
+      if (!b || !it) return;
+      var idx = idxOf(b), plan = layTimelinePlan(it), ax = plan.axis, span = ax.end - ax.start;
+      var u = layTlSnapUnit(plan), i;
+      function snap(x) {
+        return Math.round(Math.max(ax.start, Math.min(ax.end, Math.round(x / u) * u)) * 1e6) / 1e6;
+      }
+      var fmt = b.getAttribute("data-ltl-format");
+      if (fmt) {
+        layPartApply([it], "tick numbers", null, function (x) {
+          if (!x.plan.axis || typeof x.plan.axis !== "object") x.plan.axis = {};
+          x.plan.axis.format = fmt;
+        });
+        return;
+      }
+      if (b.id === "ps-ltl-edit-table") { showLayoutWizards("timeline", it.id); return; }
+      if (b.id === "ps-ltl-add-event") {
+        // Halfway into the widest stretch with nothing in it.
+        var times = [ax.start, ax.end], best = -1, at = ax.start + span / 2;
+        for (i = 0; i < plan.events.length; i++) times = times.concat(plan.events[i].times);
+        times.sort(function (p, q) { return p - q; });
+        for (i = 1; i < times.length; i++)
+          if (times[i] - times[i - 1] > best) {
+            best = times[i] - times[i - 1]; at = (times[i] + times[i - 1]) / 2;
+          }
+        at = snap(at);
+        layPartApply([it], "add event", null, function (x) {
+          list(x, "events").push({ name: "Event", when: layTlFmt(at) });
+        });
+        focusNew("ps-ltl-ev-name-" + (it.plan.events.length - 1));
+        return;
+      }
+      if (b.id === "ps-ltl-add-phase") {
+        var last = ax.start;
+        for (i = 0; i < plan.phases.length; i++)
+          if (plan.phases[i].shown && !plan.phases[i].row) last = Math.max(last, plan.phases[i].b);
+        if (last >= ax.end - 1e-9) last = ax.start;
+        var end2 = snap(Math.min(ax.end, last + Math.max(u, span / 5)));
+        if (!(end2 > last)) end2 = ax.end;
+        layPartApply([it], "add phase", null, function (x) {
+          var ls = list(x, "phases");
+          ls.push({ name: "Phase", from: last, to: end2,
+                    fill: LAY_TL_PHASE_FILLS[ls.length % LAY_TL_PHASE_FILLS.length] });
+        });
+        focusNew("ps-ltl-ph-name-" + (it.plan.phases.length - 1));
+        return;
+      }
+      if (b.id === "ps-ltl-add-break") {
+        var bf = snap(ax.start + span * 0.4), bt = snap(ax.start + span * 0.6);
+        if (!(bt > bf)) { bf = ax.start + span * 0.4; bt = ax.start + span * 0.6; }
+        layPartApply([it], "add break", null, function (x) {
+          list(x, "breaks").push({ from: bf, to: bt });
+        });
+        layTimelinePlanSync(it, true);
+        layAnnounce("Added a break in time from " + layTlFmt(bf) + " to " + layTlFmt(bt) + ".");
+        return;
+      }
+      if (b.id === "ps-ltl-add-row") {
+        var k = plan.rows.length + 1, name = "Group " + k;
+        while (plan.rows.indexOf(name) !== -1) name = "Group " + (++k);
+        layPartApply([it], "add group", null, function (x) { list(x, "rows").push(name); });
+        focusNew("ps-ltl-rw-name-" + (layTimelinePlan(it).rows.length - 1));
+        return;
+      }
+      if (idx < 0) return;
+      if (b.getAttribute("data-ltl-ev") === "remove") {
+        layPartApply([it], "remove event", null, function (x) { list(x, "events").splice(idx, 1); });
+        layTimelinePlanSync(it, true);
+      } else if (b.getAttribute("data-ltl-ph") === "remove") {
+        layPartApply([it], "remove phase", null, function (x) { list(x, "phases").splice(idx, 1); });
+        layTimelinePlanSync(it, true);
+      } else if (b.getAttribute("data-ltl-br") === "remove") {
+        layPartApply([it], "remove break", null, function (x) { list(x, "breaks").splice(idx, 1); });
+        layTimelinePlanSync(it, true);
+      } else if (b.getAttribute("data-ltl-rw") === "remove") {
+        var gone = plan.rows[idx];
+        if (gone == null) return;
+        layPartApply([it], "remove group", null, function (x) { layTlRemoveRow(x.plan, gone); });
+        layTimelinePlanSync(it, true);
+      } else if (b.getAttribute("data-ltl-ev") === "color") {
+        if (!list(it, "events")[idx]) return;
+        layOpenColorPop(b, plan.events[idx] ? (plan.events[idx].color || layTimelineStyle(it).color)
+                                            : "#22364d", function (hex, live) {
+          layPartApply([it], "event color", "cpop:ev:" + it.id + ":" + idx, function (x) {
+            if (x.plan.events[idx]) x.plan.events[idx].color = hex;
+          }, live);
+        });
+      } else if (b.getAttribute("data-ltl-ph") === "color") {
+        layOpenBandColor(it, idx);
+      }
+    });
   }
   function layTimelineTargets() {
     var ids = laySelectedIds(), out = [];
@@ -28011,11 +29428,19 @@
   function layTimelineDblClick(id, e) {
     var item = layItemById(id);
     if (!item || item.kind !== "timeline") return;
+    layTimelineSoonCancel();
+    if (layTimelineIsPlanned(item)) { layTimelinePlanDblClick(item, e); return; }
+    // A label is edited where it stands (Nov 2026; it used to send the
+    // pointer to a field in the rail).
     var label = e.target.closest && e.target.closest('[data-role="lay-tick-label"]');
     if (label) {
-      laySetSelection([id]); renderLayout();
-      var inp = el("ps-ltl-tick-label-" + label.getAttribute("data-idx"));
-      if (inp) { inp.focus(); inp.select(); }
+      layTimelineEditTick(id, Number(label.getAttribute("data-idx")),
+        label.getAttribute("data-part") === "sub" ? "sub" : "label");
+      return;
+    }
+    var bandLabel = e.target.closest && e.target.closest('[data-role="lay-band-label"]');
+    if (bandLabel) {
+      layTimelineEditBand(id, Number(bandLabel.getAttribute("data-idx")));
       return;
     }
     if (!(e.target.closest &&
@@ -28030,9 +29455,8 @@
     item.ticks.push({ pos: Math.round(pos * 100) / 100, label: "Tick", sub: "" });
     laySetSelection([id]);
     persist(); renderLayout();
-    var inp2 = el("ps-ltl-tick-label-" + (item.ticks.length - 1));
-    if (inp2) { inp2.focus(); inp2.select(); }
-    layAnnounce("Added a tick at " + Math.round(pos * 100) + " percent of the line.");
+    layAnnounce("Added a tick at " + Math.round(pos * 100) + " percent of the line. Type its name.");
+    layTimelineEditTick(id, item.ticks.length - 1, "label");
   }
   function layTimelineSyncControls(items) {
     var item = items[0], st = layTimelineStyle(item), i;
@@ -28081,6 +29505,16 @@
       chips[i].setAttribute("aria-pressed", on ? "true" : "false");
     }
     layPaintCustomChip("ps-ltl-custom", st.color, !colMixed && !colHit);
+    // A timeline that keeps its table lists events and phases; the
+    // hand-built kind lists ticks and bands. Labels above or below is a
+    // choice of the hand-built kind only.
+    var planned = items.length === 1 && layTimelineIsPlanned(items[0]), anyFree = false;
+    for (i = 0; i < items.length; i++) if (!layTimelineIsPlanned(items[i])) anyFree = true;
+    var freeBox = el("ps-ltl-free"), planBox = el("ps-ltl-plan"), labRow = el("ps-ltl-labels-row");
+    if (freeBox) freeBox.style.display = planned ? "none" : "";
+    if (planBox) planBox.style.display = planned ? "" : "none";
+    if (labRow) labRow.style.display = anyFree ? "" : "none";
+    if (planned) { layTimelinePlanSync(items[0]); return; }
     // The tick and band lists edit ONE timeline. While a field in them has
     // focus the list is not rebuilt (typing would lose the field); the
     // model already holds what was typed.
@@ -28114,13 +29548,23 @@
       wd.value = ticks[i].width == null ? "" : String(ticks[i].width);
       wd.placeholder = String(layTickWidth(st, null));
       wd.setAttribute("data-ltl-tick", "width");
+      wd.className = "ps-ltl-narrow";
+      // Where the tick sits, typed: a percent of the line.
+      var ps = document.createElement("input");
+      ps.type = "number"; ps.min = "0"; ps.max = "100"; ps.step = "1";
+      ps.value = String(Math.round(ticks[i].pos * 100));
+      ps.className = "ps-ltl-narrow";
+      ps.setAttribute("data-ltl-tick", "pos");
+      ps.setAttribute("aria-label", "Tick " + (i + 1) + " position, percent of the line");
+      setTip(ps, "Where this tick sits, as a percent of the line");
       wd.setAttribute("aria-label", "Tick " + (i + 1) + " width in pixels (blank = all ticks)");
       setTip(wd, "This tick's width; blank follows the Ticks width above");
       var x = mkEl("button", "ps-ltl-x", "×");
       x.type = "button"; x.setAttribute("data-ltl-tick", "remove");
       x.setAttribute("aria-label", "Remove tick " + (i + 1));
       setTip(x, "Remove this tick");
-      row.appendChild(lab); row.appendChild(sub); row.appendChild(wd); row.appendChild(x);
+      row.appendChild(lab); row.appendChild(sub); row.appendChild(ps);
+      row.appendChild(wd); row.appendChild(x);
       tl.appendChild(row);
     }
     if (addB) {
@@ -28165,6 +29609,7 @@
   function wireLayoutTimelineControls() {
     var colors = el("ps-ltl-colors");
     if (!colors) return;
+    wireLayoutTimelinePlan();
     var i;
     var colorNames = { "#22364d": "Ink", "#5f6f80": "Muted", "#94a3b1": "Faint",
       "#417499": "Blue", "#902634": "Red", "#266741": "Green" };
@@ -28295,7 +29740,16 @@
       }, true);
     });
     tl.addEventListener("change", function (e) {
-      if (e.target.getAttribute("data-ltl-tick")) persist();
+      var what = e.target.getAttribute("data-ltl-tick");
+      if (what === "pos") {
+        var it = one(), idx = rowIdx(e.target), pv = Number(e.target.value);
+        if (!it || idx < 0 || e.target.value === "" || !isFinite(pv)) return;
+        layPartApply([it], "move tick", null, function (t) {
+          if (t.ticks && t.ticks[idx]) t.ticks[idx].pos = layClamp(pv / 100, 0, 1);
+        });
+        return;
+      }
+      if (what) persist();
     });
     tl.addEventListener("click", function (e) {
       var btn = e.target.closest && e.target.closest('[data-ltl-tick="remove"]');
@@ -28617,8 +30071,9 @@
     layScrollItemIntoView(made[0]);
     layFocusViewport();
     layGrewNote(grew, spot.capped);
-    layAnnounce("Added " + (what || "the diagram") + ": " + made.length +
-      " items in one group. Ungroup them to move the parts separately.");
+    layAnnounce(made.length === 1 ? "Added " + (what || "the diagram") + "."
+      : "Added " + (what || "the diagram") + ": " + made.length +
+        " items in one group. Ungroup them to move the parts separately.");
     return made;
   }
 
@@ -29127,23 +30582,29 @@
     { id: "pharmacology", title: "Behavioral pharmacology",
       axis: { start: 0, end: 22, step: 2, unit: "Day", format: "prefix" },
       phases: "Habituation | 0-3\nBaseline | 3-5\nDrug treatment | 5-19\nTesting | 19-22",
-      events: "Daily injections | 5-18\nOpen field | 19\nElevated plus maze | 20\nTissue | 22" },
+      events: "Daily injections | 5-18 | arrow\nOpen field | 19\nElevated plus maze | 20\nTissue | 22 | triangle" },
     { id: "viral", title: "Viral surgery and imaging",
       axis: { start: 0, end: 8, step: 1, unit: "Week", format: "prefix" },
       phases: "Expression | 0-4\nImaging | 4-7.5",
-      events: "AAV injection | 0\nWindow implant | 2\nImaging | 4-7\nPerfusion | 8" },
+      events: "AAV injection | 0 | arrow\nWindow implant | 2 | arrow\nImaging sessions | 4-7 | dot\nPerfusion | 8 | triangle" },
     { id: "fear", title: "Fear conditioning",
-      axis: { start: 1, end: 6, step: 1, unit: "Day", format: "prefix" },
+      axis: { start: 0.5, end: 6.5, step: 1, unit: "Day", format: "prefix" },
       phases: "Conditioning | 0.6-1.4\nContext test | 1.6-2.4\nExtinction | 2.6-5.4\nRecall | 5.6-6.4",
-      events: "Tone + shock | 1\nContext | 2\nTone alone | 3-5\nTone | 6" },
+      events: "Tone + shock | 1 | triangle red\nContext | 2\nTone alone | 3-5\nTone | 6" },
     { id: "self-admin", title: "Drug self-administration",
       axis: { start: 0, end: 30, step: 5, unit: "Day", format: "prefix" },
       phases: "Recovery | 0-7\nAcquisition (FR1) | 7-17\nExtinction | 17-27\nReinstatement | 27-30",
-      events: "Catheter surgery | 0\nDaily sessions | 7-27\nCue / drug prime | 28" },
-    { id: "clinical", title: "Clinical study",
+      events: "Catheter surgery | 0 | arrow\nDaily sessions | 7-27\nCue / drug prime | 28 | triangle" },
+    { id: "clinical", title: "Clinical study, two arms",
       axis: { start: -2, end: 24, step: 2, unit: "Week", format: "prefix" },
-      phases: "Screening | -2-0\nTreatment | 0-12\nFollow-up | 12-24",
-      events: "Randomization | 0\nAssessments | 0, 4, 8, 12\nFollow-up visit | 24" },
+      groups: "Drug, Placebo",
+      phases: "Screening | -2-0\n[Drug] Active drug | 0-12\n[Placebo] Placebo | 0-12 | gray\nFollow-up | 12-24",
+      events: "Randomization | 0 | arrow\nAssessments | 0, 4, 8, 12 | dot\nFollow-up visit | 24" },
+    { id: "recovery", title: "Injury and recovery, with a break in time",
+      axis: { start: 0, end: 30, step: 1, unit: "Day", format: "prefix" },
+      breaks: "4-27",
+      phases: "Acute | 0-4\nChronic | 27-30",
+      events: "Injury | 0 | arrow red\nBehavior | 1-3 | dot\nBehavior | 28-30 | dot\nHistology | 30 | triangle" },
     { id: "blank", title: "Blank axis",
       axis: { start: 0, end: 10, step: 1, unit: "Day", format: "prefix" },
       phases: "", events: "" }
@@ -29159,6 +30620,7 @@
     values.start = p.axis.start; values.end = p.axis.end; values.step = p.axis.step;
     values.unit = p.axis.unit; values.format = p.axis.format;
     values.phases = p.phases; values.events = p.events;
+    values.groups = p.groups || ""; values.breaks = p.breaks || "";
   }
   // "7", "1-5", "1, 8, 15", "0-28/7", "1-3, 7": every time an event happens.
   function layTlParseTimes(text) {
@@ -29180,118 +30642,25 @@
     out.sort(function (x, y) { return x - y; });
     return out;
   }
-  // "Name | 5-18" lines (a colon serves when there is no bar).
-  function layTlPairs(text) {
-    var out = [], lines = layWizLines(text);
-    for (var i = 0; i < lines.length; i++) {
-      var at = lines[i].indexOf("|");
-      if (at < 0) at = lines[i].lastIndexOf(":");
-      if (at < 0) continue;
-      var name = lines[i].slice(0, at).trim(), spec = lines[i].slice(at + 1).trim();
-      if (name && spec) out.push({ name: name, spec: spec });
-    }
-    return out;
-  }
+  // An experimental timeline from its table. The item it makes keeps the
+  // table as its plan (see "Timelines that keep their table"), so the form
+  // can be reopened on it; with like, it takes the look and the width of a
+  // timeline already on the page (the preview of an edit).
   function layWizTimeline(v) {
     var s = layWizSheet(), p = layPage();
-    var start = Number(v.start), end = Number(v.end), step = Number(v.step);
-    if (!isFinite(start) || !isFinite(end) || !(end > start)) throw new Error("range");
-    if (!(step > 0)) step = (end - start) / 10;
-    var fs = LAY_WIZ_FS, pad = 14;
-    var W = Math.max(240, Math.min(700, (Number(p.w) || 1008) - (Number(p.margin) || 0) * 2));
-    var x0 = pad, x1 = W - pad, span = end - start, i, j;
-    function xOf(t) { return x0 + (t - start) / span * (x1 - x0); }
-    function r6(t) { return Math.round(t * 1e6) / 1e6; }
-    var ticks = [], n = 0;
-    for (var t = Math.ceil(start / step - 1e-9) * step; t <= end + 1e-9 && n < 400; t += step, n++)
-      ticks.push({ t: r6(t), label: "", sub: "", axis: true });
-    // The axis numbers, as they fit side by side at this width.
-    if (v.format !== "none" && ticks.length) {
-      var unit = v.format !== "number" && v.unit ? String(v.unit).trim() + " " : "";
-      var subFs = Math.max(7, fs - 1), gap = 6;
-      function number(t) { return String(Math.round(t * 1000) / 1000); }
-      function attempt(show, once) {
-        var first = true, out = [];
-        for (var k = 0; k < ticks.length; k++) {
-          if (!show(ticks[k], k)) { out.push(""); continue; }
-          out.push((once && !first ? "" : unit) + number(ticks[k].t));
-          first = false;
-        }
-        return out;
-      }
-      function clear(labels) {
-        var edge = -Infinity;
-        for (var k = 0; k < labels.length; k++) {
-          if (!labels[k]) continue;
-          var half = layWizTextW(labels[k], subFs) / 2;
-          if (xOf(ticks[k].t) - half < edge + gap) return false;
-          edge = xOf(ticks[k].t) + half;
-        }
-        return true;
-      }
-      function every() { return true; }
-      var tries = [attempt(every, false)];
-      if (unit) tries.push(attempt(every, true));
-      var mults = [2, 5, 10, 20, 50, 100, 200, 500];
-      for (i = 0; i < mults.length; i++) (function (m) {
-        var on = function (tk) {
-          return Math.abs(tk.t / (step * m) - Math.round(tk.t / (step * m))) < 1e-6;
-        };
-        var any = false;
-        for (var k = 0; k < ticks.length; k++) if (on(ticks[k])) any = true;
-        tries.push(attempt(any ? on : function (tk, k) { return k % m === 0; }, true));
-      })(mults[i]);
-      var picked = tries[tries.length - 1];
-      for (i = 0; i < tries.length; i++) if (clear(tries[i])) { picked = tries[i]; break; }
-      for (i = 0; i < ticks.length; i++) ticks[i].sub = picked[i];
-    }
-    function tickAt(time, make) {
-      for (var k = 0; k < ticks.length; k++)
-        if (Math.abs(ticks[k].t - time) < 1e-6) return ticks[k];
-      if (!make) return null;
-      var tk = { t: r6(time), label: "", sub: "", axis: false };
-      ticks.push(tk);
-      return tk;
-    }
-    var events = layTlPairs(v.events);
-    for (i = 0; i < events.length; i++) {
-      var times = layTlParseTimes(events[i].spec), inside = [];
-      for (j = 0; j < times.length; j++)
-        if (times[j] >= start - 1e-9 && times[j] <= end + 1e-9) inside.push(times[j]);
-      if (!inside.length) continue;
-      var mid = inside[Math.floor((inside.length - 1) / 2)];
-      for (j = 0; j < inside.length; j++) {
-        var tk = tickAt(inside[j], true);
-        if (inside[j] === mid)
-          tk.label = tk.label ? tk.label + ", " + events[i].name : events[i].name;
-      }
-    }
-    var phases = layTlPairs(v.phases), bands = [];
-    for (i = 0; i < phases.length; i++) {
-      var range = layTlParseTimes(phases[i].spec);
-      if (range.length < 2) continue;
-      var a = Math.max(start, range[0]), b = Math.min(end, range[range.length - 1]);
-      if (!(b > a)) continue;
-      bands.push({ ta: tickAt(a, true), tb: tickAt(b, true), label: phases[i].name,
-                   fill: LAY_TL_BAND_FILLS[i % LAY_TL_BAND_FILLS.length] });
-    }
-    ticks.sort(function (x, y) { return x.t - y.t; });
+    var plan = layTlPlanFromValues(v);
+    var like = v.like && v.like.kind === "timeline" ? v.like : null;
+    var W = like ? Math.max(120, Number(like.w) || 360)
+      : Math.max(240, Math.min(700, (Number(p.w) || 1008) - (Number(p.margin) || 0) * 2));
     var item = { id: s.id(), kind: "timeline", x: 0, y: 0, w: W, h: 84,
-      fontSize: fs, color: "#22364d", width: 1.5, labels: "above",
-      ends: v.arrow ? "arrow" : "plain", ticks: [], bands: [] };
-    for (i = 0; i < ticks.length; i++)
-      item.ticks.push({ pos: Math.round((ticks[i].t - start) / span * 10000) / 10000,
-                        label: ticks[i].label, sub: ticks[i].sub });
-    for (i = 0; i < bands.length; i++)
-      item.bands.push({ a: ticks.indexOf(bands[i].ta), b: ticks.indexOf(bands[i].tb),
-                        label: bands[i].label, fill: bands[i].fill });
-    // Room above the line for the rows the event labels need.
-    var rows = layTimelineFit(layTimelineGeom(item)).rows;
-    if (rows > 1) item.h = 84 + (rows - 1) * Math.round(fs * 1.3) * 2;
+      fontSize: like && like.fontSize != null ? like.fontSize : LAY_WIZ_FS,
+      color: like && like.color ? like.color : "#22364d",
+      width: like && like.width != null ? like.width : 1.5, labels: "above",
+      ends: v.arrow ? "arrow" : "plain", ticks: [], bands: [], plan: plan };
+    if (like && like.tickWidth != null) item.tickWidth = like.tickWidth;
+    if (like && like.tickLen != null) item.tickLen = like.tickLen;
+    layTimelineHug(item);
     s.items.push(item);
-    if (v.format === "number" && v.unit)
-      s.text(W + 6, Math.round(item.h / 2) - 9, String(v.unit).trim() + "s",
-        { italic: true, fontSize: fs, color: "#5f6f80" });
     return s.items;
   }
 
@@ -29305,9 +30674,14 @@
         { key: "preset", label: "Start from", type: "select", dflt: "pharmacology",
           options: [["pharmacology", "Behavioral pharmacology"],
                     ["viral", "Viral surgery and imaging"], ["fear", "Fear conditioning"],
-                    ["self-admin", "Drug self-administration"], ["clinical", "Clinical study"],
+                    ["self-admin", "Drug self-administration"],
+                    ["clinical", "Clinical study, two arms"],
+                    ["recovery", "Injury and recovery, with a break in time"],
                     ["blank", "Blank axis"]],
-          apply: layTlApplyPreset },
+          apply: layTlApplyPreset,
+          // Reopened on a timeline already made, the form shows that
+          // timeline's own table: there is nothing to start from.
+          when: function (v) { return !v.editing; } },
         { key: "unit", label: "Unit (Day, Week, Session)", type: "text", dflt: "Day" },
         { key: "start", label: "Start", type: "number", dflt: 0 },
         { key: "end", label: "End", type: "number", dflt: 22 },
@@ -29316,13 +30690,16 @@
           options: [["prefix", "Day 7"], ["number", "7"], ["none", "None"]], dflt: "prefix" },
         { key: "events", label: "Events, one per line: name | when (7, 1-5, or 1, 8, 15)",
           type: "textarea", rows: 5,
-          dflt: "Daily injections | 5-18\nOpen field | 19\nElevated plus maze | 20\nTissue | 22" },
+          dflt: "Daily injections | 5-18 | arrow\nOpen field | 19\nElevated plus maze | 20\nTissue | 22 | triangle" },
         { key: "phases", label: "Phases, one per line: name | from-to", type: "textarea", rows: 4,
           dflt: "Habituation | 0-3\nBaseline | 3-5\nDrug treatment | 5-19\nTesting | 19-22" },
+        { key: "groups", label: "Groups, a row each (optional): Drug, Placebo",
+          type: "text", dflt: "" },
+        { key: "breaks", label: "Breaks in time (optional): 8-20", type: "text", dflt: "" },
         { key: "arrow", label: "Arrow at the end", type: "boolean", dflt: true }
       ],
       build: layWizTimeline,
-      note: "A run of times (5-18) marks each one and names the middle. Afterward, drag a tick to move it, double-click the line to add one, and edit the labels and phases in the rail." },
+      note: "An event that happens more than once (5-18, or 1, 8, 15) gets a bracket over all its times. After the when, a third part may name a mark (arrow, triangle, dot, diamond) and a color (red, blue, green): Tissue | 22 | triangle red. A phase may end with a color too. Put [Drug] before a name to draw it on that group's row. The timeline keeps this table: select it and choose Edit as a table to change it later." },
     { id: "prisma", title: "PRISMA 2020 flow diagram",
       detail: "Records identified, screened and included, for a systematic review",
       fields: [
@@ -29542,6 +30919,14 @@
     var st = LAY_WIZ, w = layWizById(id) || LAY_WIZARDS[0];
     st.pick = w;
     st.values = layWizDefaults(w.id, false);
+    // Reopened on a timeline: its own table, and its look for the preview.
+    var editing = st.editId ? layItemById(st.editId) : null;
+    if (editing && w.id === "timeline" && layTimelineIsPlanned(editing)) {
+      var own = layTlValuesFromPlan(editing);
+      for (var key in own) if (own.hasOwnProperty(key)) st.values[key] = own[key];
+      st.values.editing = true;
+      st.values.like = editing;
+    }
     var opts = el("ps-wizard-list").querySelectorAll("[data-wizard]");
     for (var i = 0; i < opts.length; i++)
       opts[i].setAttribute("aria-selected",
@@ -29551,10 +30936,17 @@
     layWizRenderForm();
     layWizDraw();
   }
-  function showLayoutWizards(startId) {
+  // With editId (a timeline that keeps its table) the dialog is that
+  // timeline's table, reopened: no list of wizards, Update where Add was.
+  function showLayoutWizards(startId, editId) {
     var list = el("ps-wizard-list");
     if (!list || !isLayoutTab(activeChart())) return;
-    LAY_WIZ = { pick: null, values: {}, built: [], timer: null };
+    var editing = editId ? layItemById(editId) : null;
+    if (!layTimelineIsPlanned(editing)) editing = null;
+    if (editing) startId = "timeline";
+    LAY_WIZ = { pick: null, values: {}, built: [], timer: null,
+                editId: editing ? editing.id : null };
+    layWizDialogMode(!!editing);
     list.innerHTML = "";
     for (var i = 0; i < LAY_WIZARDS.length; i++) (function (w) {
       var b = mkEl("button", "ps-wizard-option");
@@ -29570,15 +30962,44 @@
     layWizPick(startId && layWizById(startId) ? startId : LAY_WIZARDS[0].id);
     openShellDialog("ps-wizard-dialog");
   }
+  function layWizDialogMode(editing) {
+    var dlg = el("ps-wizard-dialog"), title = el("ps-wizard-title");
+    var lead = el("ps-wizard-lead"), add = el("ps-wizard-add");
+    if (dlg) {
+      if (editing) dlg.classList.add("ps-wizard-editing");
+      else dlg.classList.remove("ps-wizard-editing");
+    }
+    if (title) title.textContent = editing ? "Edit timeline" : "Diagram wizards";
+    if (lead) lead.textContent = editing
+      ? "The table this timeline was made from. Change it and the timeline follows; its place, width and look stay as they are."
+      : "Build a whole diagram from a few answers. Everything it makes is ordinary boxes, arrows and text, grouped, and stays editable.";
+    if (add) add.textContent = editing ? "Update timeline" : "Add to layout";
+  }
   function hideLayoutWizards() {
     if (LAY_WIZ) window.clearTimeout(LAY_WIZ.timer);
     LAY_WIZ = null;
     closeShellDialog("ps-wizard-dialog");
+    layWizDialogMode(false);
   }
   function layWizAdd() {
     var st = LAY_WIZ;
     if (!st) return;
-    var items, what = st.pick.title;
+    var items, what = st.pick.title, k;
+    if (st.editId) {
+      var target = layItemById(st.editId), vals = {}, plan = null;
+      for (k in st.values) if (st.values.hasOwnProperty(k)) vals[k] = st.values[k];
+      hideLayoutWizards();
+      if (!layTimelineIsPlanned(target)) return;
+      try { plan = layTlPlanFromValues(vals); } catch (e) { plan = null; }
+      if (!plan) return;
+      layPartApply([target], "edit timeline", null, function (t) {
+        t.plan = plan;
+        t.ends = vals.arrow ? "arrow" : "plain";
+      });
+      layFocusViewport();
+      layAnnounce("Timeline updated.");
+      return;
+    }
     try { items = layWizBuild(); } catch (e) { items = []; }
     hideLayoutWizards();
     if (items.length) layInsertItems(items, what);
@@ -29761,6 +31182,16 @@
   function layOpenBandColor(item, idx) {
     laySetSelection([item.id]);
     renderLayout();
+    if (layTimelineIsPlanned(item)) {
+      var pchip = el("ps-ltl-ph-color-" + idx), phs = item.plan.phases;
+      if (!pchip || !Array.isArray(phs) || !phs[idx]) return;
+      layOpenColorPop(pchip, layHexOr(phs[idx].fill,
+        LAY_TL_PHASE_FILLS[idx % LAY_TL_PHASE_FILLS.length]), function (hex, live) {
+        layPartApply([item], "phase color", "cpop:phase:" + item.id + ":" + idx,
+          function (t) { if (t.plan.phases[idx]) t.plan.phases[idx].fill = hex; }, live);
+      });
+      return;
+    }
     var chip = el("ps-ltl-band-fill-" + idx);
     if (!chip || !item.bands || !item.bands[idx]) return;
     layOpenColorPop(chip, layHexOr(item.bands[idx].fill, "#e8f0fb"), function (hex, live) {
@@ -29976,6 +31407,7 @@
     if (LAY_NODE_POOL.docId !== activeChart().id) layPoolReset(activeChart().id);
     layNormalizeLayout(activeChart());
     layLensSync();
+    layTimelineSync();
     laySelectedIds();
     var canvas = el("ps-lcanvas"), stage = el("ps-lstage");
     var p = layPage(), v = layView(), z = layZoom();
@@ -30307,7 +31739,9 @@
         tlSvg.style.transformOrigin = "center center";
       }
       elI.appendChild(tlSvg);
-      setTip(elI, "Timeline. Drag a tick along the line; double-click the line to add one.");
+      setTip(elI, layTimelineIsPlanned(item)
+        ? "Timeline. Drag a mark to change its time; double-click a name to edit it, or the line to add an event."
+        : "Timeline. Drag a tick along the line; double-click the line to add one, or a label to edit it.");
     } else if (item.kind === "path") {
       elI.style.width = layNum2(Math.max(1, Number(item.w) || 1)) + "px";
       elI.style.height = layNum2(Math.max(1, Number(item.h) || 1)) + "px";
@@ -30665,6 +32099,11 @@
     var doc = activeChart();
     if (!doc || !isLayoutTab(doc) || !Array.isArray(doc.items)) return;
     layLensSyncIn(doc.items);
+  }
+  function layTimelineSync() {
+    var doc = activeChart();
+    if (!doc || !isLayoutTab(doc) || !Array.isArray(doc.items)) return;
+    layTimelineSyncIn(doc.items);
   }
   // Copies of a view link among themselves; a frame copied without its
   // picture or inset becomes a plain box, a line copied without its frame
@@ -33172,6 +34611,22 @@
       } else if (!layIsSelected(id)) {
         laySetSelection([id]); renderLayout();
       }
+      var planHandle = layTimelineIsPlanned(item) && e.target.closest &&
+        e.target.closest('[data-role="lay-ev"],[data-role="lay-phase-edge"]');
+      var planDrag = planHandle ? layPlanDragStart(item, planHandle) : null;
+      if (planDrag) {
+        // A mark, or the end of a phase, in hand: it moves in time
+        // (layPlanDrag); the timeline itself stays put.
+        LAY_DRAG = { planDrag: planDrag, timeline: item, ids: [id], primary: item,
+                     origins: [], bounds: laySelectionBounds([id]), resizing: false,
+                     collapseTo: null, sx: e.clientX, sy: e.clientY,
+                     altCopy: false, zoom: layZoom(), moved: false,
+                     before: laySnapState(activeChart()) };
+        document.addEventListener("pointermove", layPointerMove);
+        document.addEventListener("pointerup", layPointerUp);
+        e.preventDefault();
+        return;
+      }
       var tickHandle = e.target.closest &&
         e.target.closest('[data-role="lay-tick"]');
       if (tickHandle && item.kind === "timeline") {
@@ -33231,7 +34686,8 @@
                    // A press on a phase band that never travels opens that
                    // band's color (click-to-edit, like the chart's parts).
                    bandHit: (function () {
-                     var bd = e.target.closest && e.target.closest('[data-role="lay-band"]');
+                     var bd = e.target.closest &&
+                       e.target.closest('[data-role="lay-band"],[data-role="lay-phase"]');
                      return bd && item.kind === "timeline" ? Number(bd.getAttribute("data-idx")) : null;
                    })(),
                    zoom: layZoom(), moved: false,
@@ -33770,6 +35226,13 @@
       e.preventDefault();
       return;
     }
+    if (d.planDrag) {
+      layPlanDrag(d, e);
+      layHideGuides();
+      laySyncInspector();
+      e.preventDefault();
+      return;
+    }
     if (d.resizing && laySizedKind(d.primary)) {
       // The grabbed panel follows the pointer exactly, the existing math.
       // Every OTHER selected sized item follows by RATIO, so two same-size
@@ -33863,7 +35326,7 @@
     layHideGuides();
     // An end drag rewrote attachments, not positions: put the whole
     // state back from the press-time snapshot.
-    if ((d.arrowEnd || d.tickDrag != null) && d.before) {
+    if ((d.arrowEnd || d.tickDrag != null || d.planDrag) && d.before) {
       layRestoreState(d.before);
       return true;
     }
@@ -33910,16 +35373,26 @@
       if (h && d.before) {
         h.undo.push({ label: d.arrowEnd ? "attach arrow"
                                : d.tickDrag != null ? "move tick"
+                               : d.planDrag ? (d.planDrag.role === "lay-ev"
+                                               ? "move event" : "resize phase")
                                : d.resizing ? "resize" : "move", state: d.before });
         if (h.undo.length > LAYOUT_HIST_LIMIT) h.undo.shift();
         h.redo.length = 0;
         LAY_COALESCE = null;
       }
       persist(); renderLayout();
+    } else if (d && d.planDrag && d.timeline) {
+      layTimelineSoon(function () {
+        if (layItemById(d.timeline.id)) layTimelineFocusPart(d.timeline, d.planDrag);
+      });
     } else if (d && d.tickDrag != null && d.timeline) {
       layFocusTickRow(d.timeline, d.tickDrag);
     } else if (d && d.bandHit != null && d.primary && d.primary.kind === "timeline") {
-      layOpenBandColor(d.primary, d.bandHit);
+      if (layTimelineIsPlanned(d.primary))
+        layTimelineSoon(function () {
+          if (layItemById(d.primary.id)) layOpenBandColor(d.primary, d.bandHit);
+        });
+      else layOpenBandColor(d.primary, d.bandHit);
     } else if (d && d.collapseTo) {
       // The press kept the multi-selection so a drag could move it; a press
       // that never travelled is a CLICK, and a click on one item means that
@@ -45323,6 +46796,8 @@
     layFinishDraw: layFinishDraw,
     layMagnify: layMagnify,
     layRemoveMagnifier: layRemoveMagnifier,
+    // A timeline that keeps its table: the table reopened.
+    editTimelineTable: function (id) { showLayoutWizards("timeline", id); },
     render: render
   };
 
