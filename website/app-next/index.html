@@ -20,7 +20,7 @@ if (window.navigator.standalone === true) {
      and website/build.sh from scripts/build-stamp.sh (commit date + sha of
      the last commit that touched the shipped sources). ps-shell reads it
      into APP_BUILD for exports, saved projects, and the About dialog. -->
-<meta name="pandion-build" content="2026-11-28T18:14Z c7debe6">
+<meta name="pandion-build" content="2026-11-28T22:23Z 8d3a12c">
 <title>Pandion Plots (next build)</title>
 <!-- PREVIEW COPY. The work queued for the next release, shown here before
      it ships (Nov 28 2026): the Sphericity choice on the Repeated Measures Omnibus
@@ -28,7 +28,9 @@ if (window.navigator.standalone === true) {
      shapes, layers, drawing tools, magnified views, more export formats)
      with timelines that keep their table, and a Layouts side panel that
      shows only what is selected (a click on a part of a timeline opens
-     that part alone). Projects saved here are format 4,
+     that part alone), where every color is chosen the way it is on a
+     chart, a phase and an event have a text color, and a mark has a length
+     and a width. Projects saved here are format 4,
      which the released app cannot open until this ships. Not linked from
      the site, not indexed, refreshed or removed as the queue moves. The app
      at /app/ is the released one. -->
@@ -1589,35 +1591,163 @@ if (window.navigator.standalone === true) {
   }
   .ps-lcp-open[aria-pressed="true"] { outline: 2px solid var(--ps-accent); outline-offset: 1px; }
   #ps-lcolorpop {
-    position: fixed; display: none; z-index: 12600; width: 236px;
+    position: fixed; display: none; z-index: 12600; width: 312px;
     padding: 10px; background: var(--ps-s0); border: 1px solid var(--ps-l4);
     border-radius: var(--ps-r-md); box-shadow: var(--ps-e-2);
   }
-  #ps-lcolorpop .ps-lcp-sv {
-    position: relative; height: 110px; margin-bottom: 8px;
+  /* The color picker of the Layouts panel (Nov 2026), the charts' own
+     piece for piece: HSV (the square, hue, lightness, the hex, the
+     dropper) and Swatches (recent, the standard twelve, twelve hues in
+     eight shades). It floats in the card above and docks in the side
+     panel under a color row (.ps-cc-dock). */
+  .ps-lcp { display: grid; gap: 7px; min-width: 0; container-type: inline-size; }
+  .ps-lcp-tabs { display: flex; gap: 0; }
+  .ps-lcp-tabs button { flex: 1 1 0; min-width: 0; border-radius: 0; }
+  .ps-lcp-tabs button:first-child { border-radius: var(--ps-r-md) 0 0 var(--ps-r-md); }
+  .ps-lcp-tabs button:last-child {
+    margin-left: -1px; border-radius: 0 var(--ps-r-md) var(--ps-r-md) 0;
+  }
+  .ps-lcp-tabs button[aria-pressed="true"] { position: relative; z-index: 1; }
+  .ps-lcp-pane { display: grid; gap: 7px; min-width: 0; }
+  /* The two strips are 24px tall to the pointer and 12px to the eye. */
+  .ps-lcp-pane[data-lcp-pane="hsv"] { gap: 1px; }
+  .ps-lcp-pane[data-lcp-pane="hsv"] > .ps-lcp-sv { margin-bottom: 2px; }
+  .ps-lcp-pane[data-lcp-pane="hsv"] > .ps-lcp-bottom { margin-top: 2px; }
+  .ps-lcp-sv {
+    position: relative; height: 110px;
     border: 1px solid var(--ps-l3); border-radius: var(--ps-r-sm);
     cursor: crosshair; touch-action: none;
   }
-  #ps-lcolorpop .ps-lcp-hue {
-    -webkit-appearance: none; appearance: none; width: 100%; height: 12px;
-    margin: 0 0 8px; border-radius: 6px; outline-offset: 3px;
-    background: linear-gradient(to right, #f00 0%, #ff0 17%, #0f0 33%,
+  .ps-lcp input.ps-lcp-hue, .ps-lcp input.ps-lcp-light {
+    -webkit-appearance: none; appearance: none; box-sizing: border-box;
+    width: 100%; height: 24px; margin: 0; padding: 0; border: 0;
+    background: transparent; border-radius: 6px; cursor: ew-resize;
+    --ps-lcp-track: linear-gradient(to right, #f00 0%, #ff0 17%, #0f0 33%,
       #0ff 50%, #00f 67%, #f0f 83%, #f00 100%);
   }
-  #ps-lcolorpop .ps-lcp-hue::-webkit-slider-thumb {
-    -webkit-appearance: none; width: 15px; height: 15px; border-radius: 50%;
+  .ps-lcp input.ps-lcp-light {
+    --ps-lcp-track: linear-gradient(to right, #000, var(--ps-lcp-pure, #888888) 50%, #fff);
+  }
+  .ps-lcp input.ps-lcp-hue::-webkit-slider-runnable-track,
+  .ps-lcp input.ps-lcp-light::-webkit-slider-runnable-track {
+    height: 12px; border-radius: 6px; background: var(--ps-lcp-track);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+  }
+  .ps-lcp input.ps-lcp-hue::-moz-range-track,
+  .ps-lcp input.ps-lcp-light::-moz-range-track {
+    height: 12px; border-radius: 6px; background: var(--ps-lcp-track);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+  }
+  .ps-lcp input.ps-lcp-hue::-webkit-slider-thumb,
+  .ps-lcp input.ps-lcp-light::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 15px; height: 15px; margin-top: -1.5px;
+    border-radius: 50%; background: #ffffff; border: 1px solid #888888;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  }
+  .ps-lcp input.ps-lcp-hue::-moz-range-thumb,
+  .ps-lcp input.ps-lcp-light::-moz-range-thumb {
+    width: 13px; height: 13px; border-radius: 50%;
     background: #ffffff; border: 1px solid #888888;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
   }
-  #ps-lcolorpop .ps-lcp-hex {
-    width: 76px; height: 26px; padding: 2px 6px; font-size: 11.5px;
+  .ps-lcp-bottom { display: flex; align-items: center; gap: 6px; }
+  .ps-lcp .ps-lcp-cur {
+    flex: 0 0 auto; display: inline-block; width: 24px; height: 24px;
+    border: 1px solid #888888; border-radius: var(--ps-r-sm);
+  }
+  .ps-lcp input.ps-lcp-hex {
+    flex: 1 1 auto; min-width: 0; width: auto; height: 26px; padding: 2px 6px;
+    font-size: 11.5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--ps-ink-2); background: var(--ps-s0);
     border: 1px solid var(--ps-l3); border-radius: var(--ps-r-sm);
   }
-  #ps-lcolorpop .ps-lcp-cur {
-    display: inline-block; width: 22px; height: 22px;
-    border: 1px solid var(--ps-l3); border-radius: var(--ps-r-sm);
+  .ps-lcp-drop {
+    flex: 0 0 auto; width: 26px; height: 26px; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    color: var(--ps-ink-3); background: var(--ps-s0);
+    border: 1px solid var(--ps-l3); border-radius: var(--ps-r-sm); cursor: pointer;
   }
-  #ps-lcolorpop .ps-lcp-done { margin-left: auto; padding: 3px 9px; font-size: 11.5px; }
+  .ps-lcp-drop:hover { color: var(--ps-accent-ink); border-color: var(--ps-accent); }
+  /* The swatches sit 24px apart, centre to centre, in both directions, so
+     each one can be hit. Where the picker is wide enough the hues stand in
+     twelve columns, light at the top, as they do on a chart; in a narrow
+     panel each hue takes a row of its own. The cells are in the page hue
+     by hue, so the same list fills columns here and rows there. */
+  .ps-lcp-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; }
+  .ps-lcp-hues { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  @container (min-width: 286px) {
+    .ps-lcp-grid { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+    .ps-lcp-hues { grid-auto-flow: column; grid-template-rows: repeat(8, 22px); }
+  }
+  .ps-lcp-recent, .ps-lcp-std { padding-bottom: 7px; border-bottom: 1px solid var(--ps-l2); }
+  .ps-lcp-cell {
+    height: 22px; min-width: 0; padding: 0; cursor: pointer;
+    border: 1px solid rgba(0, 0, 0, 0.22); border-radius: 2px;
+  }
+  .ps-lcp-cell[aria-pressed="true"] {
+    position: relative; z-index: 1; border-color: #1a5fb4;
+    box-shadow: 0 0 0 1px #1a5fb4, inset 0 0 0 1px #ffffff;
+  }
+  .ps-lcp-foot { display: flex; justify-content: flex-end; }
+  .ps-lcp-foot .ps-lcp-done { padding: 3px 9px; font-size: 11.5px; }
+  /* A color in the side panel, the charts' way (Nov 2026; Torry: the
+     colors of a timeline's parts "consistent with the way that we do it in
+     the charts workspace"): the chip that shows the color and opens the
+     picker under the row, and beside it the colors one click away. The
+     chips are the charts' own size, 22px at a 3px gap; the one in use
+     wears the charts' blue border. A part with two colors shows them as
+     two buttons above the row, each with its color on it. */
+  .ps-inspector-field.ps-cc { gap: 6px; }
+  .ps-cc-head { display: flex; align-items: center; gap: 8px; }
+  .ps-cc-tabs button { display: inline-flex; align-items: center; gap: 5px; }
+  .ps-cc-dot {
+    flex: 0 0 auto; width: 10px; height: 10px; border-radius: 2px;
+    border: 1px solid rgba(0, 0, 0, 0.35);
+  }
+  .ps-cc-line { display: flex; align-items: flex-start; gap: 6px; }
+  .ps-cc-cur {
+    flex: 0 0 auto; width: 28px; height: 28px; padding: 0; cursor: pointer;
+    border: 1px solid #888888; border-radius: 4px;
+  }
+  .ps-cc-cur.ps-cc-mixed {
+    background: repeating-linear-gradient(45deg, #ffffff 0 5px, #d5dde6 5px 10px);
+  }
+  .ps-cc-cur.ps-cc-editing { box-shadow: 0 0 0 1px #ffffff, 0 0 0 3px #4a90e2; }
+  .ps-cc-quick {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 3px;
+    flex: 1 1 0; min-width: 0; padding-top: 3px;
+  }
+  .ps-cc-chip {
+    flex: 0 0 auto; width: 22px; height: 22px; padding: 0; cursor: pointer;
+    border: 1px solid #888888; border-radius: 3px;
+  }
+  .ps-cc-chip[data-color="#ffffff"] { border-color: #cccccc; }
+  .ps-cc-chip[aria-pressed="true"] {
+    border: 2px solid #1a5fb4; box-shadow: inset 0 0 0 1px #ffffff;
+  }
+  .ps-cc-auto {
+    flex: 0 0 auto; height: 22px; padding: 0 7px; cursor: pointer;
+    font-size: 10.5px; font-weight: 600; color: var(--ps-ink-3);
+    background: var(--ps-s0); border: 1px solid var(--ps-l3); border-radius: 3px;
+  }
+  .ps-cc-auto[aria-pressed="true"] {
+    color: var(--ps-accent-ink); border-color: var(--ps-accent);
+    background: var(--ps-tint-2);
+  }
+  .ps-cc-dock { margin-top: 2px; }
+  .ps-cc-dock:empty { display: none; }
+  .ps-ltl-partbox [data-ltl-size] .ps-layout-field-label { min-width: 40px; }
+  body.ps-touch .ps-cc-chip { width: 28px; height: 28px; }
+  body.ps-touch .ps-cc-auto { height: 28px; padding: 0 10px; }
+  body.ps-touch .ps-cc-quick { gap: 4px; }
+  body.ps-touch .ps-cc-cur { width: 36px; height: 36px; }
+  body.ps-touch .ps-cc-tabs button, body.ps-touch .ps-lcp-tabs button { min-height: 36px; }
+  body.ps-touch .ps-lcp-cell { height: 28px; }
+  @container (min-width: 286px) {
+    body.ps-touch .ps-lcp-hues { grid-template-rows: repeat(8, 28px); }
+  }
+  body.ps-touch .ps-lcp-sv { height: 140px; }
+  body.ps-touch .ps-lcp-drop { width: 40px; height: 40px; }
   .ps-layout-template-heading {
     grid-column: 1 / -1; margin: 6px 0 -2px; color: var(--ps-muted);
     font-size: 10px; font-weight: 700; letter-spacing: 0.45px;
@@ -7033,13 +7163,9 @@ if (window.navigator.standalone === true) {
               <input id="ps-ltl-size-num" type="number" min="8" max="24"
                      step="1" aria-label="Timeline text size in pixels">
             </div>
-            <div class="ps-inspector-field ps-ltx-row">
-              <span class="ps-layout-field-label">Color</span>
-              <div id="ps-ltl-colors" class="ps-ltx-swatches"></div>
-              <button type="button" class="ps-lcp-open" id="ps-ltl-custom"
-                      aria-pressed="false" aria-label="Choose any timeline color"
-                      data-tip="Choose any color"></button>
-            </div>
+            <!-- The color of the line and of every name with none of its
+                 own: the charts' color row, built by the shell. -->
+            <div class="ps-inspector-field ps-cc" id="ps-ltl-cc"></div>
             <div class="ps-inspector-field ps-ltx-row" id="ps-ltl-labels-row">
               <span class="ps-layout-field-label" id="ps-ltl-labels-label">Labels</span>
               <div class="ps-lunit-seg" role="group" aria-labelledby="ps-ltl-labels-label">
@@ -8751,6 +8877,6 @@ if (window.navigator.standalone === true) {
 <script src="lib/svg2pdf.umd.min.4ada250f50.js"></script>
 <script src="lib/graphbuilder2.min.98cee416c0.js"></script>
 <script src="lib/ps-tours.9fc7ad2e97.js"></script>
-<script src="lib/ps-shell.eb4ad5d716.js"></script>
+<script src="lib/ps-shell.251e206311.js"></script>
 </body>
 </html>
