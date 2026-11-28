@@ -24747,7 +24747,7 @@
     // anything but that timeline.
     if (LAY_TL_PART) {
       var soloTl = layTimelineSolo();
-      if (!soloTl || soloTl.id !== LAY_TL_PART.id) LAY_TL_PART = null;
+      if (!soloTl || soloTl.id !== LAY_TL_PART.id) { LAY_TL_PART = null; layCcRemember(); }
     }
   }
   function layActiveId() {
@@ -28081,6 +28081,12 @@
                         format: ax.format === "number" || ax.format === "none"
                           ? ax.format : "prefix" },
                 rows: [], events: [], phases: [], breaks: [], cuts: [] };
+    // A size or a color of its own, or null for the timeline's usual.
+    function own(v, lo, hi) {
+      var n = Number(v);
+      return v == null || v === "" || !isFinite(n) ? null : Math.max(lo, Math.min(hi, n));
+    }
+    function ink(v) { return v ? (layHexOr(v, "") || null) : null; }
     var rows = Array.isArray(p.rows) ? p.rows : [];
     for (i = 0; i < rows.length; i++) {
       var rn = layTlClean(rows[i]);
@@ -28098,7 +28104,8 @@
       out.events.push({ i: i, name: String(e.name == null ? "" : e.name),
         when: String(e.when == null ? "" : e.when), times: times,
         marker: LAY_TL_MARKERS.indexOf(e.marker) === -1 ? "tick" : e.marker,
-        color: e.color ? (layHexOr(e.color, "") || null) : null, row: rowOf(e.row) });
+        color: ink(e.color), text: ink(e.text), len: own(e.len, 3, 60),
+        w: own(e.w, 0.5, 40), lineW: own(e.lineW, 0.5, 6), row: rowOf(e.row) });
     }
     var phs = Array.isArray(p.phases) ? p.phases : [];
     for (i = 0; i < phs.length; i++) {
@@ -28108,7 +28115,7 @@
       out.phases.push({ i: i, name: String(ph.name == null ? "" : ph.name),
         from: a, to: b, a: ca, b: cb, shown: ok && cb > ca,
         fill: layHexOr(ph.fill, LAY_TL_PHASE_FILLS[i % LAY_TL_PHASE_FILLS.length]),
-        row: rowOf(ph.row) });
+        text: ink(ph.text), row: rowOf(ph.row) });
     }
     var brs = Array.isArray(p.breaks) ? p.breaks : [], cuts = [];
     for (i = 0; i < brs.length; i++) {
@@ -28129,6 +28136,56 @@
     for (i = 0; i < out.cuts.length; i++) hidden += out.cuts[i].to - out.cuts[i].from;
     if (hidden >= (end - start) - 1e-9) out.cuts = [];
     return out;
+  }
+  // What a mark measures. Its length is how far it stands off the line (a
+  // dot's size). Its width is the thickness of a tick or of an arrow's
+  // stem, the base of a triangle, the width of a diamond. lineW is the
+  // thickness of the bracket over an event that happens more than once.
+  // Each is the event's own when it has one and the timeline's usual when
+  // not: marks follow the text size, a repeated event's are a little
+  // smaller.
+  function layTlMarkBase(st) { return Math.max(6, Math.round(st.fs * 0.7)); }
+  function layTlMarkLook(ev, st) {
+    var m = layTlMarkBase(st), run = ev.times.length > 1;
+    var aLen = run ? Math.max(5, m - 2) : m;
+    var len = ev.len != null ? ev.len : aLen;
+    var aW = ev.marker === "tick" ? Math.max(1, layTickWidth(st, null))
+      : ev.marker === "arrow" ? 1.25 : ev.marker === "diamond" ? len + 1 : len;
+    return { len: len, w: ev.w != null ? ev.w : aW,
+             lineW: ev.lineW != null ? ev.lineW : 1, autoLen: aLen, autoW: aW };
+  }
+  // A table typed again keeps what the table has no column for: the size
+  // of a mark, the width of its line, the color of a name. An event or a
+  // phase is the one of the same name, or failing that the one at the same
+  // place in the list. A width does not follow a change of mark: it means
+  // a different thing on each.
+  function layTlCarryLook(from, to) {
+    function carry(olds, news, fields) {
+      olds = Array.isArray(olds) ? olds : [];
+      news = Array.isArray(news) ? news : [];
+      var used = [], got = [], i, j;
+      function take(n, o) {
+        for (var k = 0; k < fields.length; k++) {
+          var f = fields[k];
+          if (o[f] == null || n[f] != null) continue;
+          if (f === "w" && (o.marker || "tick") !== (n.marker || "tick")) continue;
+          n[f] = o[f];
+        }
+      }
+      for (i = 0; i < news.length; i++)
+        for (j = 0; j < olds.length; j++)
+          if (!used[j] && olds[j] && news[i] &&
+              String(olds[j].name || "") === String(news[i].name || "")) {
+            take(news[i], olds[j]); used[j] = true; got[i] = true;
+            break;
+          }
+      for (i = 0; i < news.length; i++)
+        if (!got[i] && news[i] && olds[i] && !used[i]) { take(news[i], olds[i]); used[i] = true; }
+    }
+    if (!from || !to) return to;
+    carry(from.events, to.events, ["len", "w", "lineW", "text"]);
+    carry(from.phases, to.phases, ["text"]);
+    return to;
   }
   // Time to pixels and back. A break takes a short fixed gap whatever its
   // length; a time inside one lands inside the gap, so nothing jumps.
@@ -28238,7 +28295,7 @@
     if (!plan) return null;
     var st = layTimelineStyle(item), fs = st.fs, subFs = Math.max(7, fs - 1), i, j, k;
     var W = Math.max(120, Number(item.w) || 360);
-    var pad = 14, m = Math.max(6, Math.round(fs * 0.7));
+    var pad = 14, m = layTlMarkBase(st);
     var tickHalf = st.tickLen / 2;
     var phaseH = Math.max(16, Math.round(fs * 1.7)), phaseGap = 2;
     var muted = "#5f6f80";
@@ -28281,8 +28338,10 @@
     }
     for (i = 0; i < plan.phases.length; i++)
       if (plan.phases[i].shown) trackOf(plan.phases[i].row).phases.push(plan.phases[i]);
-    for (i = 0; i < plan.events.length; i++)
+    for (i = 0; i < plan.events.length; i++) {
+      plan.events[i].look = layTlMarkLook(plan.events[i], st);
       if (plan.events[i].times.length) trackOf(plan.events[i].row).events.push(plan.events[i]);
+    }
     var y = 4;
     for (i = 0; i < tracks.length; i++) {
       var T = tracks[i];
@@ -28297,7 +28356,10 @@
       T.nPh = subEnd.length;
       T.base0 = T.main ? tickHalf + 3 : 3;
       T.phTop = T.nPh ? T.base0 + T.nPh * phaseH + (T.nPh - 1) * phaseGap : 0;
-      T.markTop = (T.nPh ? T.phTop + 2 : (T.main ? tickHalf : 2)) + m;
+      // Names clear the tallest mark of their row.
+      var mTop = m;
+      for (j = 0; j < T.events.length; j++) mTop = Math.max(mTop, T.events[j].look.len);
+      T.markTop = (T.nPh ? T.phTop + 2 : (T.main ? tickHalf : 2)) + mTop;
       T.labelBase = T.markTop + 5;
       var spans = [], hasRun = false;
       for (j = 0; j < T.events.length; j++) {
@@ -28367,8 +28429,9 @@
       T.ph = ph;
     }
     var H = Math.ceil(y + 4);
-    function mark(T, x, kind, color, small) {
-      var yb = T.y, s = small ? Math.max(5, m - 2) : m, over = !!T.nPh;
+    function mark(T, x, E) {
+      var yb = T.y, K = E.look, s = K.len, kind = E.marker, color = E.color || st.color;
+      var over = !!T.nPh;
       var a = over ? T.phTop + 2 : 0;
       var floor = over ? a : (T.main ? tickHalf : 2);
       if (kind === "tick") {
@@ -28376,26 +28439,36 @@
         // axis ticks. Over a row of phases it stands on the blocks: a line
         // down through them would cut their names.
         marks.push({ k: "line", x1: x, y1: over ? yb - (a - 2) : yb + (T.main ? tickHalf : 0),
-                     x2: x, y2: yb - (floor + s), stroke: color,
-                     w: Math.max(1, layTickWidth(st, null)) });
+                     x2: x, y2: yb - (floor + s), stroke: color, w: K.w,
+                     role: "lay-ev-mark", idx: E.i });
         return;
       }
       var tip = over ? a - 1 : st.width / 2 + 1;
       if (kind === "arrow") {
         var top = floor + s, hh = Math.max(3, Math.min(s * 0.7, top - tip - 1)), hw = hh * 0.6;
+        // A stem made thicker than usual takes a head to match.
+        if (E.w != null) {
+          hw = Math.max(hw, K.w * 1.6);
+          hh = Math.max(hh, Math.min(top - tip - 1, K.w * 2.2));
+        }
         marks.push({ k: "line", x1: x, y1: yb - top, x2: x, y2: yb - (tip + hh * 0.7),
-                     stroke: color, w: 1.25 });
+                     stroke: color, w: K.w, role: "lay-ev-mark", idx: E.i });
         marks.push({ k: "poly", fill: color, pts: [[x, yb - tip], [x - hw, yb - (tip + hh)],
-                                                   [x + hw, yb - (tip + hh)]] });
+                                                   [x + hw, yb - (tip + hh)]],
+                     role: "lay-ev-mark", idx: E.i });
       } else if (kind === "triangle") {
-        var th = s * 0.9, tw2 = s * 0.5;
+        var th = s * 0.9, tw2 = K.w / 2;
         marks.push({ k: "poly", fill: color, pts: [[x, yb - tip], [x - tw2, yb - (tip + th)],
-                                                   [x + tw2, yb - (tip + th)]] });
+                                                   [x + tw2, yb - (tip + th)]],
+                     role: "lay-ev-mark", idx: E.i });
       } else {
-        var cy = yb - (over ? a + s / 2 : 0), rad = s / 2;
-        if (kind === "dot") marks.push({ k: "circle", cx: x, cy: cy, r: rad, fill: color });
-        else marks.push({ k: "poly", fill: color, pts: [[x, cy - rad - 0.5], [x + rad + 0.5, cy],
-                                                        [x, cy + rad + 0.5], [x - rad - 0.5, cy]] });
+        var cy = yb - (over ? a + s / 2 : 0), rad = s / 2, rw = K.w / 2;
+        if (kind === "dot")
+          marks.push({ k: "circle", cx: x, cy: cy, r: rad, fill: color,
+                       role: "lay-ev-mark", idx: E.i });
+        else marks.push({ k: "poly", fill: color, pts: [[x, cy - rad - 0.5], [x + rw, cy],
+                                                        [x, cy + rad + 0.5], [x - rw, cy]],
+                          role: "lay-ev-mark", idx: E.i });
       }
     }
     var axisTicks = layTlAxisTicks(plan, sc, subFs);
@@ -28453,13 +28526,13 @@
           texts.push({ x: Math.max(widest[0] + G.tw / 2 + 3,
                                    Math.min(widest[1] - G.tw / 2 - 3, (G.x0 + G.x1) / 2)),
                        y: yb - topOff + phaseH / 2 + subFs * 0.36, s: B.name, size: subFs,
-                       fill: st.color, weight: "600", inert: true, role: "lay-phase-name",
-                       idx: B.i });
+                       fill: B.text || layInkOn(B.fill, st.color), weight: "600", inert: true,
+                       role: "lay-phase-name", idx: B.i });
         else if (B.name && G.row >= 0) {
           var pb = R.labelBase + G.row * R.rowStep;
           lines.push({ k: "line", x1: (G.x0 + G.x1) / 2, y1: yb - topOff - 1, x2: (G.x0 + G.x1) / 2,
                        y2: yb - (pb - 2), stroke: st.color, w: 0.75, op: 0.55 });
-          texts.push({ x: G.tx, y: yb - pb, s: B.name, size: subFs, fill: st.color,
+          texts.push({ x: G.tx, y: yb - pb, s: B.name, size: subFs, fill: B.text || st.color,
                        weight: "600", role: "lay-phase-label", idx: B.i });
         }
         hits.push({ x: G.x0 - 3, y: yb - topOff, w: 7, h: phaseH, role: "lay-phase-edge",
@@ -28477,12 +28550,13 @@
           marks.push({ k: "rect", x: Eg.xs[0], y: yb - dOff - 3, w: Eg.xs[n - 1] - Eg.xs[0],
                        h: 3, fill: col, role: "lay-ev-bar", idx: E.i });
         } else {
-          for (k = 0; k < n; k++) mark(R, Eg.xs[k], E.marker, col, Eg.run);
+          for (k = 0; k < n; k++) mark(R, Eg.xs[k], E);
         }
         // The grab area of a mark is the mark: over a row of phases it
         // stops at their top, so the blocks stay free to press.
+        var grab = Math.max(12, E.look.w + 2);
         for (k = 0; k < n; k++)
-          evHits.push({ x: Eg.xs[k] - 6, y: yb - (R.markTop + 2), w: 12,
+          evHits.push({ x: Eg.xs[k] - grab / 2, y: yb - (R.markTop + 2), w: grab,
                         h: R.nPh ? R.markTop + 2 - R.phTop
                                  : R.markTop + 2 + (R.main ? tickHalf + 2 : 4),
                         role: "lay-ev", idx: E.i, occ: k, cls: "ps-ltl-tick-hit",
@@ -28493,20 +28567,21 @@
           var bl = R.markTop + 4 + rowOff;
           lines.push({ k: "path", d: "M" + layNum2(Eg.xs[0]) + " " + layNum2(yb - bl + 4) +
                        " V" + layNum2(yb - bl) + " H" + layNum2(Eg.xs[n - 1]) +
-                       " V" + layNum2(yb - bl + 4), stroke: col, w: 1, role: "lay-ev-bracket",
+                       " V" + layNum2(yb - bl + 4), stroke: col, w: E.look.lineW,
+                       role: "lay-ev-bracket",
                        idx: E.i, ax: Eg.xs[0], ay: yb - bl });
           evHits.push({ x: Eg.xs[0], y: yb - bl - 4, w: Math.max(1, Eg.xs[n - 1] - Eg.xs[0]), h: 8,
                         role: "lay-ev", idx: E.i, occ: -1, cls: "ps-ltl-tick-hit",
                         many: n, seq: evHits.length });
           if (E.name)
-            texts.push({ x: Eg.tx, y: yb - (bl + 4), s: E.name, size: fs, fill: st.color,
-                         role: "lay-ev-label", idx: E.i });
+            texts.push({ x: Eg.tx, y: yb - (bl + 4), s: E.name, size: fs,
+                         fill: E.text || st.color, role: "lay-ev-label", idx: E.i });
         } else {
           var tb = R.labelBase + rowOff;
           if (Eg.row > 0)
             lines.push({ k: "line", x1: Eg.xs[0], y1: yb - (R.markTop + 1), x2: Eg.xs[0],
                          y2: yb - (tb - 2), stroke: st.color, w: 0.75, op: 0.55 });
-          texts.push({ x: Eg.tx, y: yb - tb, s: E.name, size: fs, fill: st.color,
+          texts.push({ x: Eg.tx, y: yb - tb, s: E.name, size: fs, fill: E.text || st.color,
                        role: "lay-ev-label", idx: E.i });
         }
       }
@@ -28745,10 +28820,13 @@
   var LAY_FOLD = { parts: false, pos: false, line: false };
   var LAY_TL_PART_WORDS = { event: "Event", phase: "Phase", row: "Group", axis: "Time axis",
                             tick: "Tick", band: "Phase band", line: "Line" };
-  var LAY_TL_INK_LIST = ["#22364d", "#5f6f80", "#94a3b1", "#417499", "#902634", "#266741"];
-  var LAY_TL_INK_WORDS = ["Ink", "Muted", "Faint", "Blue", "Red", "Green"];
-  var LAY_TL_PHASE_WORDS = ["Blue", "Amber", "Green", "Red", "Violet", "Gray"];
-  var LAY_TL_BAND_WORDS = ["Blue", "Cream", "Green", "Rose", "Pale blue", "Gray"];
+  // The colors a part leads its row with, before the charts' standard
+  // twelve: a timeline's three inks, and the light fills a name reads on.
+  var LAY_TL_INKS = ["#22364d", "#5f6f80", "#94a3b1"];
+  var LAY_TL_INK_WORDS = ["Ink", "Muted", "Faint"];
+  var LAY_TL_PHASE_WORDS = ["Light blue", "Light amber", "Light green", "Light red",
+                            "Light violet", "Light gray"];
+  var LAY_TL_BAND_WORDS = ["Pale blue", "Cream", "Pale green", "Rose", "Ice blue", "Pale gray"];
   // The one timeline the selection is: a timeline alone, or the only
   // timeline of a single group.
   function layTimelineSolo() {
@@ -28839,6 +28917,7 @@
     if (p.kind === "event") {
       take("lay-ev", "data-idx", p.idx); take("lay-ev-label", "data-idx", p.idx);
       take("lay-ev-bracket", "data-idx", p.idx); take("lay-ev-bar", "data-idx", p.idx);
+      take("lay-ev-mark", "data-idx", p.idx);
     } else if (p.kind === "phase") {
       take("lay-phase", "data-idx", p.idx); take("lay-phase-name", "data-idx", p.idx);
       take("lay-phase-label", "data-idx", p.idx);
@@ -29423,32 +29502,50 @@
       f.appendChild(r);
       wrap.appendChild(f);
     }
-    function swatches(text, colors, words, attr, what, noun, chipId, chipWhat, chipLabel) {
+    // A color row the charts' way (layCc*). The closures look the item up
+    // again every time: an undo puts a new object in its place.
+    var id = item.id, idx = p.idx;
+    function colors(spec) {
+      var host = document.createElement("div");
+      wrap.appendChild(host);
+      spec.sig = id + ":" + idx;
+      spec.prefix = "ps-ltl-cc";
+      layCcBuild(host, spec);
+    }
+    function planNow() {
+      var it = layItemById(id), pl = it && layTimelineIsPlanned(it) ? layTimelinePlan(it) : null;
+      return pl ? { st: layTimelineStyle(it), plan: pl } : null;
+    }
+    function setIn(key, field, label) {
+      return function (hex, live, fromPicker) {
+        var it = layItemById(id);
+        if (!it || !layTimelineIsPlanned(it)) return;
+        layPartApply([it], label, fromPicker ? "cc:" + key + ":" + field + ":" + idx : null,
+          function (x) {
+            var one = Array.isArray(x.plan[key]) ? x.plan[key][idx] : null;
+            if (!one) return;
+            if (hex) one[field] = hex; else delete one[field];
+          }, live);
+      };
+    }
+    // A size of a mark: a slider and the number beside it, blank for the
+    // timeline's usual.
+    function sizeRow(text, what, say) {
       var row = mkEl("div", "ps-inspector-field ps-ltx-row");
-      var sws = mkEl("div", "ps-ltx-swatches"), k;
-      row.appendChild(mkEl("span", "ps-layout-field-label", text));
-      for (k = 0; k < colors.length; k++) {
-        var s = document.createElement("button");
-        s.type = "button";
-        s.setAttribute(attr, what);
-        s.setAttribute("data-color", colors[k]);
-        s.setAttribute("data-fk", what + ":" + colors[k]);
-        s.setAttribute("aria-label", words[k] + " " + noun);
-        s.setAttribute("aria-pressed", "false");
-        s.style.background = colors[k];
-        setTip(s, words[k]);
-        sws.appendChild(s);
-      }
-      row.appendChild(sws);
-      var chip = mkEl("button", "ps-lcp-open");
-      chip.type = "button";
-      chip.id = chipId;
-      chip.setAttribute(attr, chipWhat);
-      chip.setAttribute("data-fk", chipWhat);
-      chip.setAttribute("aria-pressed", "false");
-      chip.setAttribute("aria-label", chipLabel);
-      setTip(chip, "Choose any color");
-      row.appendChild(chip);
+      var lab = mkEl("span", "ps-layout-field-label", text);
+      var rg = document.createElement("input"), nm = document.createElement("input");
+      row.setAttribute("data-ltl-size", what);
+      lab.id = "ps-ltl-ev-" + what + "-label";
+      rg.type = "range";
+      rg.setAttribute("data-ltl-ev", what);
+      rg.setAttribute("data-fk", what);
+      rg.setAttribute("aria-labelledby", lab.id);
+      nm.type = "number";
+      nm.setAttribute("data-ltl-ev", what + "num");
+      nm.setAttribute("data-fk", what + "num");
+      nm.setAttribute("aria-label", say);
+      setTip(nm, "Blank for the usual size");
+      row.appendChild(lab); row.appendChild(rg); row.appendChild(nm);
       wrap.appendChild(row);
     }
     function rowSelect(attr) {
@@ -29500,8 +29597,25 @@
       }
       mrow.appendChild(mlab); mrow.appendChild(seg);
       wrap.appendChild(mrow);
-      swatches("Color", LAY_TL_INK_LIST, LAY_TL_INK_WORDS, "data-ltl-ev", "ink", "mark",
-        "ps-ltl-ev-color-" + p.idx, "color", "Choose any color for this event");
+      sizeRow("Length", "len", "Mark length in pixels, blank for the usual length");
+      sizeRow("Width", "w", "Mark width in pixels, blank for the usual width");
+      sizeRow("Line", "linew",
+        "Width of the line over the marks in pixels, blank for the usual width");
+      colors({ id: "ev", what: "Colors of this event", targets: [
+        { key: "mark", label: "Mark", noun: "mark", hook: ["data-ltl-ev", "ink"],
+          auto: { label: "Auto", tip: "The timeline's own color" },
+          get: function () {
+            var n = planNow(), e = n ? n.plan.events[idx] : null;
+            return e ? { hex: e.color || n.st.color, auto: !e.color } : null;
+          },
+          set: setIn("events", "color", "event color") },
+        { key: "text", label: "Text", noun: "text", hook: ["data-ltl-ev", "textink"],
+          auto: { label: "Auto", tip: "The timeline's own color" },
+          get: function () {
+            var n = planNow(), e = n ? n.plan.events[idx] : null;
+            return e ? { hex: e.text || n.st.color, auto: !e.text } : null;
+          },
+          set: setIn("events", "text", "event text color") }] });
       rowSelect("data-ltl-ev");
       button(acts(), "Delete event", "data-ltl-ev", "remove", "ps-ltl-del");
     } else if (p.kind === "phase") {
@@ -29510,8 +29624,21 @@
       pf.setAttribute("aria-label", "Phase starts at");
       pt.setAttribute("aria-label", "Phase ends at");
       pair("From and to" + unit, pf, "to", pt);
-      swatches("Fill", LAY_TL_PHASE_FILLS, LAY_TL_PHASE_WORDS, "data-ltl-ph", "fillto", "fill",
-        "ps-ltl-ph-color-" + p.idx, "color", "Choose any color for this phase");
+      colors({ id: "ph", what: "Colors of this phase", targets: [
+        { key: "fill", label: "Fill", noun: "fill", hook: ["data-ltl-ph", "fillto"],
+          lead: LAY_TL_PHASE_FILLS, leadWords: LAY_TL_PHASE_WORDS,
+          get: function () {
+            var n = planNow(), ph = n ? n.plan.phases[idx] : null;
+            return ph ? { hex: ph.fill } : null;
+          },
+          set: setIn("phases", "fill", "phase color") },
+        { key: "text", label: "Text", noun: "text", hook: ["data-ltl-ph", "textink"],
+          auto: { label: "Auto", tip: "The timeline's color, or white on a dark fill" },
+          get: function () {
+            var n = planNow(), ph = n ? n.plan.phases[idx] : null;
+            return ph ? { hex: ph.text || layInkOn(ph.fill, n.st.color), auto: !ph.text } : null;
+          },
+          set: setIn("phases", "text", "phase text color") }] });
       rowSelect("data-ltl-ph");
       button(acts(), "Delete phase", "data-ltl-ph", "remove", "ps-ltl-del");
     } else if (p.kind === "row") {
@@ -29545,8 +29672,20 @@
       }
       pair("From tick, to tick", from, "to", to);
       labeled("Label", input("text", "data-ltl-band", "label", "ps-ltl-band-label-" + p.idx, "Label"));
-      swatches("Fill", LAY_TL_BAND_FILLS, LAY_TL_BAND_WORDS, "data-ltl-band", "fillto", "fill",
-        "ps-ltl-band-fill-" + p.idx, "fill", "Choose any color for this band");
+      colors({ id: "band", targets: [
+        { key: "fill", label: "Fill", noun: "fill", hook: ["data-ltl-band", "fillto"],
+          lead: LAY_TL_BAND_FILLS, leadWords: LAY_TL_BAND_WORDS,
+          get: function () {
+            var it = layItemById(id), b = it && Array.isArray(it.bands) ? it.bands[idx] : null;
+            return b ? { hex: layHexOr(b.fill, "#e8f0fb") } : null;
+          },
+          set: function (hex, live, fromPicker) {
+            var it = layItemById(id);
+            if (!it || !hex) return;
+            layPartApply([it], "band color", fromPicker ? "cc:band:" + idx : null, function (t) {
+              if (t.bands && t.bands[idx]) t.bands[idx].fill = hex;
+            }, live);
+          } }] });
       button(acts(), "Delete band", "data-ltl-band", "remove", "ps-ltl-del");
     }
     if (keep) {
@@ -29556,7 +29695,7 @@
     }
   }
   function layTimelinePartFill(box, item, p, plan, st, ticks) {
-    var act = document.activeElement, i, bs, hit;
+    var act = document.activeElement, i, bs;
     // A field being typed in is left alone. While a mark or an edge is in
     // hand on the figure, the hands are on the pointer: every field follows
     // the drag, the one with the keyboard included.
@@ -29573,14 +29712,23 @@
       }
       return any;
     }
-    function chip(sel, hex, on) {
-      var c = q(sel);
-      if (!c) return;
-      c.style.background = hex;
-      c.setAttribute("aria-pressed", on ? "true" : "false");
+    // One size of a mark: the slider shows what is drawn, the number is
+    // blank while the size is the usual one.
+    function size(what, on, label, val, mine, lo, hi, step, usual) {
+      var row = q('[data-ltl-size="' + what + '"]');
+      if (!row) return;
+      row.style.display = on ? "" : "none";
+      var lab = row.querySelector(".ps-layout-field-label");
+      var rg = row.querySelector('input[type="range"]'), nm = row.querySelector('input[type="number"]');
+      if (lab && label) lab.textContent = label;
+      rg.min = nm.min = String(lo); rg.max = nm.max = String(hi); rg.step = nm.step = String(step);
+      if (rg !== act || dragging) rg.value = String(val);
+      if (nm !== act || dragging) nm.value = mine == null ? "" : String(Math.round(mine * 100) / 100);
+      nm.placeholder = String(Math.round(usual * 100) / 100);
     }
     if (p.kind === "event") {
-      var e = plan.events[p.idx], col = String(e.color || st.color).toLowerCase();
+      var e = plan.events[p.idx], look = layTlMarkLook(e, st);
+      var wide = e.marker === "triangle" || e.marker === "diamond";
       setv('[data-ltl-ev="name"]', e.name);
       setv('[data-ltl-ev="when"]', e.when);
       var wh = q('[data-ltl-ev="when"]');
@@ -29589,16 +29737,19 @@
         else wh.setAttribute("aria-invalid", "true");
       }
       press('[data-ltl-ev="marker"]', "data-v", e.marker);
-      hit = press('[data-ltl-ev="ink"]', "data-color", col);
-      chip('[data-ltl-ev="color"]', col, !hit);
+      size("len", true, e.marker === "dot" ? "Size" : "Length", look.len, e.len, 4, 40, 1,
+        look.autoLen);
+      size("w", e.marker !== "dot", null, look.w, e.w, wide ? 2 : 0.5, wide ? 40 : 8,
+        wide ? 1 : 0.25, look.autoW);
+      size("linew", e.times.length > 1, null, look.lineW, e.lineW, 0.5, 6, 0.5, 1);
+      layCcFill(q(".ps-cc"));
       setv('[data-ltl-ev="row"]', e.row || "");
     } else if (p.kind === "phase") {
-      var ph = plan.phases[p.idx], fill = String(ph.fill).toLowerCase();
+      var ph = plan.phases[p.idx];
       setv('[data-ltl-ph="name"]', ph.name);
       setv('[data-ltl-ph="from"]', isFinite(ph.from) ? layTlFmt(ph.from) : "");
       setv('[data-ltl-ph="to"]', isFinite(ph.to) ? layTlFmt(ph.to) : "");
-      hit = press('[data-ltl-ph="fillto"]', "data-color", fill);
-      chip('[data-ltl-ph="color"]', fill, !hit);
+      layCcFill(q(".ps-cc"));
       setv('[data-ltl-ph="row"]', ph.row || "");
     } else if (p.kind === "row") {
       setv('[data-ltl-rw="name"]', plan.rows[p.idx]);
@@ -29614,12 +29765,11 @@
       var wd = q('[data-ltl-tick="width"]');
       if (wd) wd.placeholder = String(layTickWidth(st, null));
     } else if (p.kind === "band") {
-      var b = item.bands[p.idx], bf = layHexOr(b.fill, "#e8f0fb").toLowerCase();
+      var b = item.bands[p.idx];
       setv('[data-ltl-band="a"]', String(Math.round(Number(b.a)) || 0));
       setv('[data-ltl-band="b"]', String(Math.round(Number(b.b)) || 0));
       setv('[data-ltl-band="label"]', String(b.label || ""));
-      hit = press('[data-ltl-band="fillto"]', "data-color", bf);
-      chip('[data-ltl-band="fill"]', bf, !hit);
+      layCcFill(q(".ps-cc"));
     }
   }
   // Every part of the timeline as a list, in the Parts fold: the keyboard's
@@ -29716,6 +29866,26 @@
       LAY_TL_HOLD = true;
       try { fn(); } finally { LAY_TL_HOLD = false; }
     }
+    // A size of a mark. Blank (null) goes back to the timeline's usual.
+    // A width means the thickness of a line on a tick or an arrow and the
+    // breadth of the shape on a triangle or a diamond.
+    function evSize(it, idx, what, val, live) {
+      var plan = layTimelinePlan(it), e = plan ? plan.events[idx] : null, v = val, field;
+      if (!e || !list(it, "events")[idx]) return;
+      if (v != null && !isFinite(v)) return;
+      var wide = e.marker === "triangle" || e.marker === "diamond";
+      if (what === "len") { field = "len"; if (v != null) v = layClamp(Math.round(v), 4, 40); }
+      else if (what === "w") {
+        field = "w";
+        if (v != null) v = wide ? layClamp(Math.round(v), 2, 40)
+                                : layClamp(Math.round(v * 4) / 4, 0.5, 8);
+      } else { field = "lineW"; if (v != null) v = layClamp(Math.round(v * 2) / 2, 0.5, 6); }
+      layPartApply([it], what === "linew" ? "event line width" : "mark size",
+        live ? "ltl-evsize:" + what + ":" + idx : null, function (x) {
+          if (v == null) delete x.plan.events[idx][field];
+          else x.plan.events[idx][field] = v;
+        }, live);
+    }
     // Names follow every keystroke; numbers and times land when the field
     // is left or Enter is pressed.
     box.addEventListener("input", function (e) {
@@ -29729,6 +29899,11 @@
         return;
       }
       if (idx < 0) return;
+      var sz = t.type === "range" ? t.getAttribute("data-ltl-ev") : null;
+      if (sz === "len" || sz === "w" || sz === "linew") {
+        evSize(it, idx, sz, Number(v), true);
+        return;
+      }
       if (t.getAttribute("data-ltl-ev") === "name")
         layPartApply([it], "event name", "ltl-ev:" + idx, function (x) {
           if (list(x, "events")[idx]) x.plan.events[idx].name = v;
@@ -29780,6 +29955,10 @@
           layPartApply([it], "event group", null, function (x) {
             if (v) x.plan.events[idx].row = v; else delete x.plan.events[idx].row;
           });
+        } else if (what === "len" || what === "w" || what === "linew") {
+          persist();
+        } else if (what === "lennum" || what === "wnum" || what === "linewnum") {
+          evSize(it, idx, what.slice(0, -3), t.value === "" ? null : Number(t.value), false);
         }
         return;
       }
@@ -29841,7 +30020,7 @@
       var it = one();
       if (!it) return;
       var idx = idxOf(b), plan = layTimelinePlan(it), ax = plan.axis, span = ax.end - ax.start;
-      var u = layTlSnapUnit(plan), i, hex;
+      var u = layTlSnapUnit(plan), i;
       function snap(x) {
         return Math.round(Math.max(ax.start, Math.min(ax.end, Math.round(x / u) * u)) * 1e6) / 1e6;
       }
@@ -29915,28 +30094,14 @@
       if (ev === "marker") {
         var mv = b.getAttribute("data-v");
         if (!list(it, "events")[idx]) return;
+        if (plan.events[idx] && plan.events[idx].marker === mv) return;
         layPartApply([it], "event mark", null, function (x) {
           if (mv === "tick") delete x.plan.events[idx].marker;
           else x.plan.events[idx].marker = mv;
+          // A width is the thickness of one mark and the breadth of
+          // another: it does not follow a change of mark.
+          delete x.plan.events[idx].w;
         });
-      } else if (ev === "ink") {
-        hex = b.getAttribute("data-color");
-        if (!list(it, "events")[idx]) return;
-        layPartApply([it], "event color", null, function (x) { x.plan.events[idx].color = hex; });
-      } else if (ev === "color") {
-        if (!list(it, "events")[idx]) return;
-        layOpenColorPop(b, plan.events[idx] ? (plan.events[idx].color || layTimelineStyle(it).color)
-                                            : "#22364d", function (hx, live) {
-          layPartApply([it], "event color", "cpop:ev:" + it.id + ":" + idx, function (x) {
-            if (x.plan.events[idx]) x.plan.events[idx].color = hx;
-          }, live);
-        });
-      } else if (ph === "fillto") {
-        hex = b.getAttribute("data-color");
-        if (!list(it, "phases")[idx]) return;
-        layPartApply([it], "phase color", null, function (x) { x.plan.phases[idx].fill = hex; });
-      } else if (ph === "color") {
-        layOpenBandColor(it, idx);
       } else if (rw === "up" || rw === "down") {
         var to = idx + (rw === "up" ? -1 : 1);
         if (to < 0 || to >= plan.rows.length) return;
@@ -30094,15 +30259,12 @@
     for (i = 0; i < segs.length; i++)
       segs[i].setAttribute("aria-pressed", !enMixed &&
         segs[i].getAttribute("data-ltl-ends") === st.ends ? "true" : "false");
-    var colMixed = !agree(function (t) { return layTimelineStyle(t).color.toLowerCase(); });
-    var chips = el("ps-ltl-colors").querySelectorAll("button[data-color]");
-    var colHit = false;
-    for (i = 0; i < chips.length; i++) {
-      var on = !colMixed && chips[i].getAttribute("data-color") === st.color.toLowerCase();
-      if (on) colHit = true;
-      chips[i].setAttribute("aria-pressed", on ? "true" : "false");
+    var ccHost = el("ps-ltl-cc"), ccIds = [];
+    for (i = 0; i < items.length; i++) ccIds.push(items[i].id);
+    if (ccHost && ccHost.__cc) {
+      ccHost.__cc.sig = ccIds.join(",");
+      layCcFill(ccHost);
     }
-    layPaintCustomChip("ps-ltl-custom", st.color, !colMixed && !colHit);
     // What the section shows. One timeline with no part open: the hint,
     // the Add buttons of its kind, text size, color, and the table (the
     // kind that keeps one). A part open: that part, with a way back.
@@ -30135,6 +30297,7 @@
     }
     show("ps-ltl-part", fields);
     if (fields) layTimelinePartSync(solo, part);
+    else if (part) layCcRemember();
     show("ps-ltl-axis", !!part && part.kind === "axis");
     if (part && part.kind === "axis") layTimelinePlanSync(solo);
     // The line's own look: folded under the axis, flat when the line of a
@@ -30156,26 +30319,27 @@
     }
   }
   function wireLayoutTimelineControls() {
-    var colors = el("ps-ltl-colors");
+    var colors = el("ps-ltl-cc");
     if (!colors) return;
     wireLayoutTimelinePlan();
     var i;
-    var colorNames = { "#22364d": "Ink", "#5f6f80": "Muted", "#94a3b1": "Faint",
-      "#417499": "Blue", "#902634": "Red", "#266741": "Green" };
-    for (i = 0; i < LAY_ARROW_COLORS.length; i++) (function (c) {
-      var b = document.createElement("button");
-      b.type = "button";
-      b.setAttribute("data-color", c);
-      b.setAttribute("aria-label", (colorNames[c] || c) + " timeline");
-      b.setAttribute("aria-pressed", "false");
-      b.style.background = c;
-      setTip(b, colorNames[c] || c);
-      b.addEventListener("click", function () {
-        layPartApply(layTimelineTargets(), "timeline color", null,
-          function (it) { it.color = c; });
-      });
-      colors.appendChild(b);
-    })(LAY_ARROW_COLORS[i]);
+    // The color of the line and of every name that has none of its own.
+    layCcBuild(colors, { id: "tl", sig: "", prefix: "ps-ltl-tlcc", targets: [
+      { key: "color", label: "Color", noun: "timeline", hook: ["data-ltl-color", "1"],
+        lead: LAY_TL_INKS, leadWords: LAY_TL_INK_WORDS,
+        get: function () {
+          var ts = layTimelineTargets();
+          if (!ts.length) return null;
+          var c0 = layTimelineStyle(ts[0]).color.toLowerCase(), mixed = false;
+          for (var k = 1; k < ts.length; k++)
+            if (layTimelineStyle(ts[k]).color.toLowerCase() !== c0) mixed = true;
+          return { hex: c0, mixed: mixed };
+        },
+        set: function (hex, live, fromPicker) {
+          if (!hex) return;
+          layPartApply(layTimelineTargets(), "timeline color", fromPicker ? "cc:tl" : null,
+            function (it) { it.color = hex; }, live);
+        } }] });
     var rg = el("ps-ltl-size"), nm = el("ps-ltl-size-num");
     rg.addEventListener("input", function () {
       var v = Number(rg.value);
@@ -30210,7 +30374,6 @@
       function (it, v) { it.tickWidth = layClamp(Math.round(v * 2) / 2, 0.5, 6); });
     wireTlPair("ps-ltl-tickl", "ps-ltl-tickl-num", "tick length", "ltl-tickl",
       function (it, v) { it.tickLen = layClamp(Math.round(v), 4, 40); });
-    layWireCustomChip("ps-ltl-custom", layTimelineTargets, "color", "timeline color", "#22364d");
     var segs = document.querySelectorAll("[data-ltl-labels]");
     for (i = 0; i < segs.length; i++) (function (btn) {
       btn.addEventListener("click", function () {
@@ -30323,12 +30486,7 @@
       if (b.getAttribute("data-ltl-tick") === "remove" || band === "remove") {
         layTimelineDeletePart();
         layTimelinePartsFocus(null);
-      } else if (band === "fillto") {
-        var hex = b.getAttribute("data-color");
-        layPartApply([it], "band color", null, function (t) {
-          if (t.bands && t.bands[idx]) t.bands[idx].fill = hex;
-        });
-      } else if (band === "fill") layOpenBandColor(it, idx);
+      }
     });
   }
   // ---- the diagram templates of slice two. Each lays out ordinary parts.
@@ -31182,6 +31340,7 @@
     var s = layWizSheet(), p = layPage();
     var plan = layTlPlanFromValues(v);
     var like = v.like && v.like.kind === "timeline" ? v.like : null;
+    if (like && like.plan) layTlCarryLook(like.plan, plan);
     var W = like ? Math.max(120, Number(like.w) || 360)
       : Math.max(240, Math.min(700, (Number(p.w) || 1008) - (Number(p.margin) || 0) * 2));
     var item = { id: s.id(), kind: "timeline", x: 0, y: 0, w: W, h: 84,
@@ -31524,6 +31683,7 @@
       if (!layTimelineIsPlanned(target)) return;
       try { plan = layTlPlanFromValues(vals); } catch (e) { plan = null; }
       if (!plan) return;
+      layTlCarryLook(target.plan, plan);
       layPartApply([target], "edit timeline", null, function (t) {
         t.plan = plan;
         t.ends = vals.arrow ? "arrow" : "plain";
@@ -31543,12 +31703,338 @@
     el("ps-wizard-add").addEventListener("click", layWizAdd);
   }
 
-  // ---- a shared color popover for the figure parts (slice three, Torry:
-  // "when you click on the colored band, it brings up an actual color
-  // picker"). The Text section's SV square, hue and hex as a floating
-  // card anchored to whichever chip opened it: live while dragging,
+  // ---- colors the charts' way (Nov 2026; Torry, of the parts of a
+  // timeline: "consistent with the way that we do it in the charts
+  // workspace"). The picker below is the charts' own, piece for piece: two
+  // views, HSV (the square, hue, lightness, the hex and the dropper) and
+  // Swatches (recent colors, the twelve standard ones, twelve hues in eight
+  // shades). The recent colors and the view last used are the charts' own
+  // (window.__gb2_recentColors, window.__gb2_pickerActiveTab), so a color
+  // picked on a chart is one click away on a figure. One picker is docked
+  // in the side panel under the color row that opened it (layCc*, below);
+  // one floats as the card the dashed chips of the other figure parts open.
+  // LAY_CC_STD is the engine's PICKER_PALETTE and LAY_CC_HUES its
+  // PICKER_HUE_RAMPS; layout-color-check compares them with the engine's
+  // source, so the two cannot drift apart unseen.
+  var LAY_CC_STD = ["#2d5c94", "#902634", "#e18e4c", "#597b2f", "#faca59", "#32295e",
+                    "#5bb1ba", "#d35a80", "#000000", "#555555", "#aaaaaa", "#ffffff"];
+  var LAY_CC_STD_WORDS = ["Blue", "Red", "Orange", "Green", "Yellow", "Violet", "Teal",
+                          "Pink", "Black", "Dark gray", "Light gray", "White"];
+  var LAY_CC_HUE_WORDS = ["Red", "Pink", "Orange", "Amber", "Yellow", "Lime", "Green",
+                          "Teal", "Cyan", "Blue", "Indigo", "Purple"];
+  var LAY_CC_HUES = [
+    ["#ffebee", "#ffcdd2", "#ef9a9a", "#ef5350", "#f44336", "#e53935", "#c62828", "#7f0000"],
+    ["#fce4ec", "#f8bbd0", "#f48fb1", "#f06292", "#e91e63", "#d81b60", "#c2185b", "#880e4f"],
+    ["#fff3e0", "#ffe0b2", "#ffcc80", "#ffa726", "#ff9800", "#fb8c00", "#ef6c00", "#bf360c"],
+    ["#fff8e1", "#ffecb3", "#ffe082", "#ffca28", "#ffc107", "#ffb300", "#ff8f00", "#ff6f00"],
+    ["#fffde7", "#fff9c4", "#fff176", "#ffee58", "#fdd835", "#fbc02d", "#f9a825", "#f57f17"],
+    ["#f9fbe7", "#f0f4c3", "#dce775", "#d4e157", "#cddc39", "#c0ca33", "#afb42b", "#827717"],
+    ["#e8f5e9", "#c8e6c9", "#a5d6a7", "#81c784", "#4caf50", "#388e3c", "#2e7d32", "#1b5e20"],
+    ["#e0f2f1", "#b2dfdb", "#80cbc4", "#4db6ac", "#26a69a", "#009688", "#00796b", "#004d40"],
+    ["#e0f7fa", "#b2ebf2", "#80deea", "#4dd0e1", "#26c6da", "#00bcd4", "#0097a7", "#006064"],
+    ["#e3f2fd", "#bbdefb", "#90caf9", "#64b5f6", "#2196f3", "#1a5fb4", "#1565c0", "#0d47a1"],
+    ["#e8eaf6", "#c5cae9", "#9fa8da", "#7986cb", "#3f51b5", "#3949ab", "#303f9f", "#1a237e"],
+    ["#f3e5f5", "#e1bee7", "#ce93d8", "#ba68c8", "#9c27b0", "#7b1fa2", "#6a1b9a", "#4a148c"]
+  ];
+  // A color as six lowercase hex digits, or null when it is not one.
+  function layHex6(v) {
+    var s = String(v || "").toLowerCase(), m;
+    if (/^#[0-9a-f]{6}$/.test(s)) return s;
+    m = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/.exec(s);
+    if (m) return "#" + m[1] + m[1] + m[2] + m[2] + m[3] + m[3];
+    if (/^#[0-9a-f]{8}$/.test(s)) return s.slice(0, 7);
+    return null;
+  }
+  // How bright a color is (WCAG relative luminance) and how far apart two
+  // are (their contrast ratio, 1 to 21).
+  function layLum(hex) {
+    var h = layHex6(hex);
+    if (!h) return 0;
+    var n = parseInt(h.slice(1), 16);
+    function ch(v) {
+      v /= 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    }
+    return 0.2126 * ch(n >> 16 & 255) + 0.7152 * ch(n >> 8 & 255) + 0.0722 * ch(n & 255);
+  }
+  function layContrast(a, b) {
+    var la = layLum(a), lb = layLum(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  }
+  // The color of a name drawn on a fill when nobody chose one: the
+  // timeline's own color, unless it reads poorly there and white reads
+  // better (a dark fill under dark text was unreadable).
+  function layInkOn(fill, ink) {
+    if (!layHex6(fill) || !layHex6(ink)) return ink;
+    var own = layContrast(fill, ink);
+    return own < 4.5 && layContrast(fill, "#ffffff") > own ? "#ffffff" : ink;
+  }
+  var LAY_PK_DROPPING = false;
+  function layPkTab() {
+    return window.__gb2_pickerActiveTab === "swatches" ? "swatches" : "hsv";
+  }
+  function layPkHex(pk) { return ltxHsvToHex(pk.hsv.h, pk.hsv.s, pk.hsv.v); }
+  // The HSL saturation and lightness of the picker's color. The lightness
+  // strip moves along them; the square moves along saturation and value.
+  function layPkHsl(hsv) {
+    var l = hsv.v * (1 - hsv.s / 2);
+    return { s: l <= 0 || l >= 1 ? 0 : (hsv.v - l) / Math.min(l, 1 - l), l: l };
+  }
+  // A gray has no hue of its own: the picker keeps the one it had, so the
+  // color can be pulled back out of gray. The same for its saturation
+  // along the lightness strip.
+  function layPkTake(pk, hex) {
+    var hsv = ltxHexToHsv(layHex6(hex) || "#22364d");
+    if (hsv.s > 0) pk.hsv.h = hsv.h;
+    pk.hsv.s = hsv.s; pk.hsv.v = hsv.v;
+    var sl = layPkHsl(pk.hsv).s;
+    if (sl > 0) pk.hslS = sl;
+  }
+  // Show a color without telling anyone: what the picker opens on.
+  function layPkSet(pk, hex) {
+    layPkTake(pk, hex);
+    pk.hex = layHex6(hex) || "#22364d";
+    pk.changed = false;
+    layPkPaint(pk);
+  }
+  function layPkCell(hex, name) {
+    var b = mkEl("button", "ps-lcp-cell");
+    b.type = "button";
+    b.setAttribute("data-color", hex);
+    b.setAttribute("aria-label", name);
+    b.setAttribute("aria-pressed", "false");
+    b.style.background = hex;
+    setTip(b, hex);
+    return b;
+  }
+  function layPkPaint(pk) {
+    var root = pk.el, hsv = pk.hsv, hex = layPkHex(pk), tab = layPkTab(), i;
+    var tabs = root.querySelectorAll("[data-lcp-tab]");
+    var panes = root.querySelectorAll("[data-lcp-pane]");
+    for (i = 0; i < tabs.length; i++)
+      tabs[i].setAttribute("aria-pressed",
+        tabs[i].getAttribute("data-lcp-tab") === tab ? "true" : "false");
+    for (i = 0; i < panes.length; i++)
+      panes[i].style.display = panes[i].getAttribute("data-lcp-pane") === tab ? "" : "none";
+    var pure = ltxHsvToHex(hsv.h, 1, 1);
+    var sv = root.querySelector(".ps-lcp-sv");
+    sv.style.background = "linear-gradient(to top, #000, rgba(0,0,0,0)), " +
+      "linear-gradient(to right, #fff, " + pure + ")";
+    var dot = sv.querySelector(".ps-ltx-sv-dot");
+    dot.style.left = (hsv.s * 100) + "%";
+    dot.style.top = ((1 - hsv.v) * 100) + "%";
+    sv.setAttribute("aria-valuenow", String(Math.round(hsv.v * 100)));
+    sv.setAttribute("aria-valuetext", hex);
+    // The control a change came from is the one that is left as it is: a
+    // strip under the pointer, a hex half typed.
+    var hue = root.querySelector(".ps-lcp-hue");
+    if (pk.from !== "hue") hue.value = String(Math.round(hsv.h));
+    var light = root.querySelector(".ps-lcp-light");
+    light.style.setProperty("--ps-lcp-pure", pure);
+    if (pk.from !== "light") light.value = String(Math.round(layPkHsl(hsv).l * 100));
+    var hx = root.querySelector(".ps-lcp-hex");
+    if (pk.from !== "hex") hx.value = hex;
+    root.querySelector(".ps-lcp-cur").style.background = hex;
+    if (tab !== "swatches") return;
+    // The recent colors are the charts' own list, newest first.
+    var rec = root.querySelector(".ps-lcp-recent"), list = [];
+    var arr = Array.isArray(window.__gb2_recentColors) ? window.__gb2_recentColors : [];
+    for (i = 0; i < arr.length && list.length < 12; i++)
+      if (layHex6(arr[i])) list.push(layHex6(arr[i]));
+    if (rec.getAttribute("data-sig") !== list.join(",")) {
+      rec.innerHTML = "";
+      for (i = 0; i < list.length; i++) rec.appendChild(layPkCell(list[i], "Recent color " + list[i]));
+      rec.setAttribute("data-sig", list.join(","));
+      rec.style.display = list.length ? "" : "none";
+    }
+    var cells = root.querySelectorAll(".ps-lcp-cell");
+    for (i = 0; i < cells.length; i++)
+      cells[i].setAttribute("aria-pressed",
+        cells[i].getAttribute("data-color") === hex ? "true" : "false");
+  }
+  // A color the picker changed joins the recent colors when the picker is
+  // done with it (closed, or pointed at another color), newest first.
+  function layPkRemember(pk) {
+    if (!pk || !pk.changed) return;
+    pk.changed = false;
+    var hex = layHex6(pk.hex);
+    if (!hex) return;
+    var arr = Array.isArray(window.__gb2_recentColors) ? window.__gb2_recentColors : [];
+    var at = arr.indexOf(hex);
+    if (at !== -1) arr.splice(at, 1);
+    arr.unshift(hex);
+    if (arr.length > 12) arr.length = 12;
+    try { window.__gb2_recentColors = arr; } catch (ignore) {}
+  }
+  // onChange(hex, live) is told of every change: live while something is
+  // being dragged or typed, not live when it lands.
+  function layPkCreate(withDone) {
+    var root = mkEl("div", "ps-lcp"), i, j;
+    root.innerHTML =
+      '<div class="ps-lunit-seg ps-lcp-tabs" role="group" aria-label="Color picker view">' +
+        '<button type="button" data-lcp-tab="hsv" aria-pressed="true">HSV</button>' +
+        '<button type="button" data-lcp-tab="swatches" aria-pressed="false">Swatches</button>' +
+      '</div>' +
+      '<div class="ps-lcp-pane" data-lcp-pane="hsv">' +
+        '<div class="ps-lcp-sv" role="slider" tabindex="0" ' +
+          'aria-label="Saturation and brightness" aria-valuemin="0" ' +
+          'aria-valuemax="100" aria-valuenow="0"><div class="ps-ltx-sv-dot"></div></div>' +
+        '<input class="ps-lcp-hue" type="range" min="0" max="360" step="1" aria-label="Hue">' +
+        '<input class="ps-lcp-light" type="range" min="0" max="100" step="1" ' +
+          'aria-label="Lightness">' +
+        '<div class="ps-ltx-hexrow ps-lcp-bottom">' +
+          '<span class="ps-lcp-cur" aria-hidden="true"></span>' +
+          '<input class="ps-lcp-hex" type="text" maxlength="7" spellcheck="false" ' +
+            'autocomplete="off" aria-label="Hex color">' +
+          '<button type="button" class="ps-lcp-drop" ' +
+            'aria-label="Pick a color from the screen">' +
+            '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" ' +
+              'stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" ' +
+              'aria-hidden="true" focusable="false">' +
+              '<path d="M13.3 2.7a2 2 0 0 1 0 2.8l-1.6 1.6-2.8-2.8 1.6-1.6a2 2 0 0 1 2.8 0z"/>' +
+              '<path d="M9 5l-6 6v2h2l6-6"/></svg></button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="ps-lcp-pane" data-lcp-pane="swatches" style="display:none;">' +
+        '<div class="ps-lcp-grid ps-lcp-recent" role="group" aria-label="Recent colors"></div>' +
+        '<div class="ps-lcp-grid ps-lcp-std" role="group" aria-label="Standard colors"></div>' +
+        '<div class="ps-lcp-grid ps-lcp-hues" role="group" aria-label="More colors"></div>' +
+      '</div>' +
+      (withDone ? '<div class="ps-lcp-foot">' +
+        '<button type="button" class="ps-btn ps-lcp-done">Done</button></div>' : '');
+    var pk = { el: root, hsv: { h: 213, s: 0.56, v: 0.3 }, hslS: 1, hex: "#22364d",
+               onChange: null, changed: false, from: null };
+    var std = root.querySelector(".ps-lcp-std"), hues = root.querySelector(".ps-lcp-hues");
+    for (i = 0; i < LAY_CC_STD.length; i++)
+      std.appendChild(layPkCell(LAY_CC_STD[i], LAY_CC_STD_WORDS[i]));
+    // Hue by hue, light to dark. The stylesheet stands them in twelve
+    // columns where there is room and in twelve rows where there is not.
+    for (i = 0; i < LAY_CC_HUES.length; i++)
+      for (j = 0; j < 8; j++)
+        hues.appendChild(layPkCell(LAY_CC_HUES[i][j],
+          LAY_CC_HUE_WORDS[i] + ", shade " + (j + 1) + " of 8"));
+    setTip(root.querySelector(".ps-lcp-drop"), "Pick a color from the screen");
+    function fire(live, from) {
+      pk.hex = layPkHex(pk);
+      pk.changed = true;
+      // The panel paints the picker again while the color lands, so the
+      // source is named until that is over.
+      pk.from = from || null;
+      try {
+        layPkPaint(pk);
+        if (pk.onChange) pk.onChange(pk.hex, !!live);
+      } finally { pk.from = null; }
+    }
+    function keepS() {
+      var sl = layPkHsl(pk.hsv).s;
+      if (sl > 0) pk.hslS = sl;
+    }
+    var sv = root.querySelector(".ps-lcp-sv");
+    function pick(ev) {
+      var r = sv.getBoundingClientRect();
+      if (!(r.width > 0) || !(r.height > 0)) return;
+      pk.hsv.s = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+      pk.hsv.v = Math.max(0, Math.min(1, 1 - (ev.clientY - r.top) / r.height));
+      keepS();
+      fire(true);
+    }
+    sv.addEventListener("pointerdown", function (ev) {
+      ev.preventDefault();
+      // The square takes the keyboard, so its arrow keys go on from here.
+      try { sv.focus({ preventScroll: true }); } catch (ignore) {}
+      pick(ev);
+      function mv(e2) { pick(e2); }
+      function up() {
+        document.removeEventListener("pointermove", mv);
+        document.removeEventListener("pointerup", up);
+        document.removeEventListener("pointercancel", up);
+        fire(false);
+      }
+      document.addEventListener("pointermove", mv);
+      document.addEventListener("pointerup", up);
+      document.addEventListener("pointercancel", up);
+    });
+    sv.addEventListener("keydown", function (ev) {
+      var ds = ev.key === "ArrowLeft" ? -0.02 : ev.key === "ArrowRight" ? 0.02 : 0;
+      var dv = ev.key === "ArrowDown" ? -0.02 : ev.key === "ArrowUp" ? 0.02 : 0;
+      if (!ds && !dv) return;
+      ev.preventDefault();
+      pk.hsv.s = Math.max(0, Math.min(1, pk.hsv.s + ds));
+      pk.hsv.v = Math.max(0, Math.min(1, pk.hsv.v + dv));
+      keepS();
+      fire(false);
+    });
+    var hue = root.querySelector(".ps-lcp-hue");
+    hue.addEventListener("input", function () {
+      pk.hsv.h = Number(hue.value) || 0;
+      fire(true, "hue");
+    });
+    hue.addEventListener("change", function () { fire(false, "hue"); });
+    // Lightness keeps the hue and the saturation the color had and moves
+    // it between black and white.
+    var light = root.querySelector(".ps-lcp-light");
+    light.addEventListener("input", function () {
+      var l = Math.max(0, Math.min(1, (Number(light.value) || 0) / 100));
+      var v = l + pk.hslS * Math.min(l, 1 - l);
+      pk.hsv.v = v;
+      pk.hsv.s = v > 0 ? 2 * (1 - l / v) : 0;
+      fire(true, "light");
+    });
+    light.addEventListener("change", function () { fire(false, "light"); });
+    // The hex follows a whole code as it is typed and lands when the field
+    // is left; anything that is not a color puts the old one back.
+    var hx = root.querySelector(".ps-lcp-hex");
+    function typed(landed) {
+      var v = String(hx.value || "").trim();
+      if (v && v.charAt(0) !== "#") v = "#" + v;
+      var h6 = /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase()
+        : landed && /^#[0-9a-fA-F]{3}$/.test(v) ? layHex6(v) : null;
+      if (!h6) { if (landed) layPkPaint(pk); return; }
+      layPkTake(pk, h6);
+      fire(!landed, landed ? null : "hex");
+    }
+    hx.addEventListener("input", function () { typed(false); });
+    hx.addEventListener("change", function () { typed(true); });
+    var drop = root.querySelector(".ps-lcp-drop");
+    if (typeof window.EyeDropper !== "function") drop.style.display = "none";
+    root.addEventListener("click", function (ev) {
+      var b = ev.target.closest ? ev.target.closest("button") : null;
+      if (!b || !root.contains(b)) return;
+      var tab = b.getAttribute("data-lcp-tab");
+      if (tab) {
+        try { window.__gb2_pickerActiveTab = tab; } catch (ignore) {}
+        layPkPaint(pk);
+        return;
+      }
+      if (b.classList.contains("ps-lcp-cell")) {
+        layPkTake(pk, b.getAttribute("data-color"));
+        fire(false);
+        return;
+      }
+      if (b !== drop) return;
+      var ed = null;
+      try { ed = new window.EyeDropper(); } catch (ignore2) { ed = null; }
+      if (!ed) return;
+      // The press that takes the sample lands outside the picker; the card
+      // must not read it as a press that closes it.
+      LAY_PK_DROPPING = true;
+      ed.open().then(function (res) {
+        LAY_PK_DROPPING = false;
+        var got = res && layHex6(res.sRGBHex);
+        if (!got) return;
+        layPkTake(pk, got);
+        fire(false);
+      }, function () { LAY_PK_DROPPING = false; });
+    });
+    layPkPaint(pk);
+    return pk;
+  }
+
+  // ---- the floating card (slice three, Torry: "when you click on the
+  // colored band, it brings up an actual color picker"). The picker above
+  // as a card anchored to whichever chip opened it: live while dragging,
   // one undo step per open, closed by Done, Escape or a press outside.
-  var LAY_CPOP = null;
+  var LAY_CPOP = null, LAY_CPOP_PK = null;
   function layColorPopEl() {
     var pop = el("ps-lcolorpop");
     if (pop) return pop;
@@ -31556,64 +32042,12 @@
     pop.id = "ps-lcolorpop";
     pop.setAttribute("role", "dialog");
     pop.setAttribute("aria-label", "Color");
-    pop.innerHTML =
-      '<div class="ps-lcp-sv" role="slider" tabindex="0" ' +
-      'aria-label="Saturation and brightness" aria-valuemin="0" ' +
-      'aria-valuemax="100" aria-valuenow="0"><div class="ps-ltx-sv-dot"></div></div>' +
-      '<input class="ps-lcp-hue" type="range" min="0" max="360" step="1" aria-label="Hue">' +
-      '<div class="ps-ltx-hexrow"><span class="ps-layout-field-label">Hex</span>' +
-      '<input class="ps-lcp-hex" type="text" maxlength="7" spellcheck="false" ' +
-      'autocomplete="off" aria-label="Hex color">' +
-      '<span class="ps-lcp-cur" aria-hidden="true"></span>' +
-      '<button type="button" class="ps-btn ps-lcp-done">Done</button></div>';
+    LAY_CPOP_PK = layPkCreate(true);
+    LAY_CPOP_PK.onChange = function (hex, live) {
+      if (LAY_CPOP) LAY_CPOP.onChange(hex, live);
+    };
+    pop.appendChild(LAY_CPOP_PK.el);
     document.body.appendChild(pop);
-    var sv = pop.querySelector(".ps-lcp-sv");
-    function pick(ev) {
-      var r = sv.getBoundingClientRect();
-      LAY_CPOP.hsv.s = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
-      LAY_CPOP.hsv.v = Math.max(0, Math.min(1, 1 - (ev.clientY - r.top) / r.height));
-      layColorPopApply(true);
-    }
-    sv.addEventListener("pointerdown", function (ev) {
-      if (!LAY_CPOP) return;
-      ev.preventDefault();
-      pick(ev);
-      function mv(e2) { pick(e2); }
-      function up() {
-        document.removeEventListener("pointermove", mv);
-        document.removeEventListener("pointerup", up);
-        layColorPopApply(false);
-      }
-      document.addEventListener("pointermove", mv);
-      document.addEventListener("pointerup", up);
-    });
-    sv.addEventListener("keydown", function (ev) {
-      if (!LAY_CPOP) return;
-      var ds = ev.key === "ArrowLeft" ? -0.02 : ev.key === "ArrowRight" ? 0.02 : 0;
-      var dv = ev.key === "ArrowDown" ? -0.02 : ev.key === "ArrowUp" ? 0.02 : 0;
-      if (!ds && !dv) return;
-      ev.preventDefault();
-      LAY_CPOP.hsv.s = Math.max(0, Math.min(1, LAY_CPOP.hsv.s + ds));
-      LAY_CPOP.hsv.v = Math.max(0, Math.min(1, LAY_CPOP.hsv.v + dv));
-      layColorPopApply(false);
-    });
-    var hue = pop.querySelector(".ps-lcp-hue");
-    hue.addEventListener("input", function () {
-      if (!LAY_CPOP) return;
-      LAY_CPOP.hsv.h = Number(hue.value) || 0;
-      layColorPopApply(true);
-    });
-    hue.addEventListener("change", function () { layColorPopApply(false); });
-    var hx = pop.querySelector(".ps-lcp-hex");
-    hx.addEventListener("change", function () {
-      if (!LAY_CPOP) return;
-      var v = String(hx.value || "").trim();
-      if (/^[0-9a-fA-F]{6}$/.test(v)) v = "#" + v;
-      var hsv = ltxHexToHsv(v);
-      if (!hsv) { layColorPopPaint(); return; }
-      LAY_CPOP.hsv = hsv;
-      layColorPopApply(false);
-    });
     pop.querySelector(".ps-lcp-done").addEventListener("click", function () {
       layCloseColorPop();
     });
@@ -31624,7 +32058,7 @@
       }
     });
     document.addEventListener("pointerdown", function (ev) {
-      if (!LAY_CPOP) return;
+      if (!LAY_CPOP || LAY_PK_DROPPING) return;
       var t = ev.target;
       if (pop.contains(t)) return;
       if (LAY_CPOP.anchor && LAY_CPOP.anchor.isConnected && LAY_CPOP.anchor.contains(t)) return;
@@ -31632,45 +32066,24 @@
     }, true);
     return pop;
   }
-  function layColorPopPaint() {
-    if (!LAY_CPOP) return;
-    var pop = layColorPopEl(), hsv = LAY_CPOP.hsv;
-    var sv = pop.querySelector(".ps-lcp-sv");
-    sv.style.background = "linear-gradient(to top, #000, rgba(0,0,0,0)), " +
-      "linear-gradient(to right, #fff, hsl(" + Math.round(hsv.h) + " 100% 50%))";
-    var dot = sv.querySelector(".ps-ltx-sv-dot");
-    dot.style.left = (hsv.s * 100) + "%";
-    dot.style.top = ((1 - hsv.v) * 100) + "%";
-    sv.setAttribute("aria-valuenow", String(Math.round(hsv.v * 100)));
-    var hue = pop.querySelector(".ps-lcp-hue");
-    if (document.activeElement !== hue) hue.value = String(Math.round(hsv.h));
-    var hex = ltxHsvToHex(hsv.h, hsv.s, hsv.v);
-    var hx = pop.querySelector(".ps-lcp-hex");
-    if (document.activeElement !== hx) hx.value = hex;
-    pop.querySelector(".ps-lcp-cur").style.background = hex;
-  }
-  function layColorPopApply(live) {
-    if (!LAY_CPOP) return;
-    var hex = ltxHsvToHex(LAY_CPOP.hsv.h, LAY_CPOP.hsv.s, LAY_CPOP.hsv.v);
-    layColorPopPaint();
-    LAY_CPOP.onChange(hex, live);
-  }
   // onChange(hex, live) applies the color; the caller decides which
   // item field it lands on and coalesces its own undo step.
   function layOpenColorPop(anchor, hex, onChange) {
     var pop = layColorPopEl();
-    LAY_CPOP = { anchor: anchor,
-                 hsv: ltxHexToHsv(layHexOr(hex, "#22364d")) || { h: 0, s: 0, v: 0.13 },
-                 onChange: onChange };
-    layColorPopPaint();
+    layPkRemember(LAY_CPOP_PK);
+    LAY_CPOP = { anchor: anchor, onChange: onChange };
+    layPkSet(LAY_CPOP_PK, layHexOr(hex, "#22364d"));
     pop.style.display = "block";
     var r = anchor.getBoundingClientRect();
-    var left = Math.max(8, Math.min(r.left, window.innerWidth - 250));
+    var pw = pop.offsetWidth || 236, ph = pop.offsetHeight || 260;
+    var left = Math.max(8, Math.min(r.left, window.innerWidth - pw - 14));
     var top = r.bottom + 6;
-    if (top + 230 > window.innerHeight) top = Math.max(8, r.top - 236);
+    if (top + ph + 8 > window.innerHeight) top = Math.max(8, r.top - ph - 6);
     pop.style.left = left + "px";
     pop.style.top = top + "px";
-    pop.querySelector(".ps-lcp-hex").focus();
+    var first = layPkTab() === "hsv" ? pop.querySelector(".ps-lcp-hex")
+      : pop.querySelector('[data-lcp-tab="swatches"]');
+    if (first) first.focus();
   }
   function layCloseColorPop() {
     var pop = el("ps-lcolorpop");
@@ -31678,10 +32091,194 @@
     if (!LAY_CPOP) return;
     var a = LAY_CPOP.anchor;
     LAY_CPOP = null;
+    layPkRemember(LAY_CPOP_PK);
     persist();
     if (a && a.isConnected && a.focus) a.focus();
   }
   function layIsColorPopOpen() { return !!LAY_CPOP; }
+
+  // ---- a color in the side panel, the charts' way: the color it has as a
+  // chip, the colors one click away beside it (a part's own few, then the
+  // charts' standard twelve), and the picker docked under the row when the
+  // chip is pressed. A part with two colors (a phase's fill and the text on
+  // it) shows them as two buttons over one row. spec:
+  //   id        which kind of thing this is (ev, ph, band, tl): the part of
+  //             the state that is remembered for the session
+  //   sig       what exactly is being colored (the item and the entry)
+  //   prefix    the ids of the chip, the row and the dock
+  //   what      the name of the pair of buttons, when there are two colors
+  //   targets   [{ key, label, noun, hook: [attribute, value] for the row's
+  //               chips, lead: [hex], leadWords: [name], auto: { label, tip }
+  //               or nothing, get() -> { hex, auto, mixed },
+  //               set(hex or null, live, fromPicker) }]
+  var LAY_CC_UI = { tab: {}, open: {} };
+  var LAY_CC_PK = null;
+  function layCcTarget(spec) {
+    var want = LAY_CC_UI.tab[spec.id];
+    for (var i = 0; i < spec.targets.length; i++)
+      if (spec.targets[i].key === want) return spec.targets[i];
+    return spec.targets[0];
+  }
+  function layCcRemember() { layPkRemember(LAY_CC_PK); }
+  function layCcQuick(host) {
+    var spec = host.__cc, t = layCcTarget(spec), i;
+    var quick = host.querySelector(".ps-cc-quick");
+    var act = document.activeElement;
+    var keep = act && quick.contains(act) ? act.getAttribute("data-fk") : null;
+    quick.innerHTML = "";
+    quick.setAttribute("aria-label", t.label + " colors");
+    quick.setAttribute("data-cc-for", t.key);
+    function chip(hex, word, lead) {
+      var b = mkEl("button", "ps-cc-chip" + (lead ? " ps-cc-lead" : ""));
+      b.type = "button";
+      b.setAttribute("data-color", hex);
+      if (t.hook) b.setAttribute(t.hook[0], t.hook[1]);
+      b.setAttribute("data-fk", "cc:" + hex);
+      b.setAttribute("aria-label", word + " " + t.noun);
+      b.setAttribute("aria-pressed", "false");
+      b.style.background = hex;
+      setTip(b, word);
+      quick.appendChild(b);
+    }
+    if (t.auto) {
+      var a = mkEl("button", "ps-cc-auto", t.auto.label);
+      a.type = "button";
+      a.setAttribute("data-cc-auto", "1");
+      a.setAttribute("data-fk", "cc:auto");
+      a.setAttribute("aria-pressed", "false");
+      setTip(a, t.auto.tip);
+      quick.appendChild(a);
+    }
+    var lead = t.lead || [];
+    for (i = 0; i < lead.length; i++) chip(lead[i], t.leadWords[i], true);
+    for (i = 0; i < LAY_CC_STD.length; i++)
+      if (lead.indexOf(LAY_CC_STD[i]) === -1) chip(LAY_CC_STD[i], LAY_CC_STD_WORDS[i], false);
+    if (keep) {
+      var all = quick.querySelectorAll("[data-fk]");
+      for (i = 0; i < all.length; i++)
+        if (all[i].getAttribute("data-fk") === keep) { all[i].focus(); break; }
+    }
+  }
+  function layCcBuild(host, spec) {
+    var many = spec.targets.length > 1, i;
+    host.innerHTML = "";
+    host.className = "ps-inspector-field ps-cc";
+    host.__cc = spec;
+    if (many) {
+      // "Color", then one button for each of the part's colors.
+      var head = mkEl("div", "ps-cc-head"), tabs = mkEl("div", "ps-lunit-seg ps-cc-tabs");
+      head.appendChild(mkEl("span", "ps-layout-field-label", "Color"));
+      tabs.setAttribute("role", "group");
+      tabs.setAttribute("aria-label", spec.what);
+      for (i = 0; i < spec.targets.length; i++) {
+        var tb = document.createElement("button"), dot = mkEl("span", "ps-cc-dot");
+        tb.type = "button";
+        tb.setAttribute("data-cc-tab", spec.targets[i].key);
+        tb.setAttribute("data-fk", "cctab:" + spec.targets[i].key);
+        tb.setAttribute("aria-pressed", "false");
+        dot.setAttribute("aria-hidden", "true");
+        tb.appendChild(dot);
+        tb.appendChild(document.createTextNode(spec.targets[i].label));
+        tabs.appendChild(tb);
+      }
+      head.appendChild(tabs);
+      host.appendChild(head);
+    } else host.appendChild(mkEl("span", "ps-layout-field-label", spec.targets[0].label));
+    var line = mkEl("div", "ps-cc-line"), cur = mkEl("button", "ps-cc-cur");
+    var quick = mkEl("div", "ps-cc-quick"), dock = mkEl("div", "ps-cc-dock");
+    cur.type = "button";
+    cur.id = spec.prefix + "-cur";
+    cur.setAttribute("data-fk", "cc:cur");
+    cur.setAttribute("aria-expanded", "false");
+    quick.id = spec.prefix + "-quick";
+    quick.setAttribute("role", "group");
+    dock.id = spec.prefix + "-dock";
+    cur.setAttribute("aria-controls", dock.id);
+    setTip(cur, "More colors");
+    line.appendChild(cur); line.appendChild(quick);
+    host.appendChild(line);
+    host.appendChild(dock);
+    layCcQuick(host);
+    if (!host.__ccWired) {
+      host.__ccWired = true;
+      host.addEventListener("click", function (ev) { layCcClick(host, ev); });
+    }
+  }
+  function layCcClick(host, ev) {
+    var b = ev.target.closest ? ev.target.closest("button") : null, spec = host.__cc;
+    if (!b || !spec || !host.contains(b)) return;
+    if (b.closest(".ps-lcp")) return;
+    var t = layCcTarget(spec), key = b.getAttribute("data-cc-tab");
+    if (key) {
+      LAY_CC_UI.tab[spec.id] = key;
+      layCcFill(host);
+      return;
+    }
+    if (b.classList.contains("ps-cc-cur")) {
+      var open = !LAY_CC_UI.open[spec.id];
+      LAY_CC_UI.open[spec.id] = open;
+      layCcFill(host);
+      if (open && LAY_CC_PK) {
+        var first = layPkTab() === "hsv" ? LAY_CC_PK.el.querySelector(".ps-lcp-hex")
+          : LAY_CC_PK.el.querySelector('[data-lcp-tab="swatches"]');
+        if (first) { try { first.focus(); if (first.select) first.select(); } catch (ignore) {} }
+      }
+      layAnnounce(open ? "Color picker open." : "Color picker closed.");
+      return;
+    }
+    if (b.getAttribute("data-cc-auto")) { t.set(null, false, false); return; }
+    var hex = b.getAttribute("data-color");
+    if (hex) t.set(hex, false, false);
+  }
+  // Paint the control from what it colors. Called whenever the panel is.
+  function layCcFill(host) {
+    var spec = host && host.__cc;
+    if (!spec) return;
+    var t = layCcTarget(spec), st = t.get() || {}, i, k;
+    var hex = layHex6(st.hex) || "#22364d";
+    var tabs = host.querySelectorAll("[data-cc-tab]");
+    for (i = 0; i < tabs.length; i++) {
+      var tk = tabs[i].getAttribute("data-cc-tab"), dot = tabs[i].querySelector(".ps-cc-dot");
+      tabs[i].setAttribute("aria-pressed", tk === t.key ? "true" : "false");
+      for (k = 0; k < spec.targets.length; k++)
+        if (dot && spec.targets[k].key === tk)
+          dot.style.background = layHex6((spec.targets[k].get() || {}).hex) || "#22364d";
+    }
+    var quick = host.querySelector(".ps-cc-quick");
+    if (quick.getAttribute("data-cc-for") !== t.key) layCcQuick(host);
+    var cur = host.querySelector(".ps-cc-cur"), open = !!LAY_CC_UI.open[spec.id];
+    cur.style.background = st.mixed ? "" : hex;
+    cur.classList.toggle("ps-cc-mixed", !!st.mixed);
+    cur.setAttribute("aria-expanded", open ? "true" : "false");
+    cur.setAttribute("aria-label", t.label + " color, " + (st.mixed ? "mixed" : hex) +
+      ". More colors");
+    var chips = quick.querySelectorAll("[data-color]");
+    for (i = 0; i < chips.length; i++)
+      chips[i].setAttribute("aria-pressed", !st.auto && !st.mixed &&
+        chips[i].getAttribute("data-color") === hex ? "true" : "false");
+    var au = quick.querySelector("[data-cc-auto]");
+    if (au) au.setAttribute("aria-pressed", st.auto ? "true" : "false");
+    var dock = host.querySelector(".ps-cc-dock");
+    cur.classList.toggle("ps-cc-editing", open);
+    if (!open) {
+      if (LAY_CC_PK && LAY_CC_PK.el.parentNode === dock) {
+        layCcRemember();
+        dock.removeChild(LAY_CC_PK.el);
+        LAY_CC_PK.sig = null;
+      }
+      return;
+    }
+    if (!LAY_CC_PK) LAY_CC_PK = layPkCreate(false);
+    var pk = LAY_CC_PK, sig = spec.id + "|" + spec.sig + "|" + t.key;
+    if (pk.el.parentNode !== dock || pk.sig !== sig) {
+      layCcRemember();
+      if (pk.el.parentNode !== dock) dock.appendChild(pk.el);
+      pk.sig = sig;
+      pk.hex = null;
+    }
+    pk.onChange = function (h, live) { layCcTarget(host.__cc).set(h, live, true); };
+    if (pk.hex !== hex) layPkSet(pk, hex); else layPkPaint(pk);
+  }
   // A custom-color chip beside a swatch row: shows the current color and
   // opens the popover on it. targetsFn names the items, field the key.
   function layWireCustomChip(id, targetsFn, field, label, dflt) {
@@ -31702,28 +32299,6 @@
     if (!chip) return;
     chip.style.background = hex;
     chip.setAttribute("aria-pressed", pressed ? "true" : "false");
-  }
-  // The color card of a phase or a band, opened from the chip beside its
-  // swatches in the rail.
-  function layOpenBandColor(item, idx) {
-    laySetSelection([item.id]);
-    renderLayout();
-    if (layTimelineIsPlanned(item)) {
-      var pchip = el("ps-ltl-ph-color-" + idx), phs = item.plan.phases;
-      if (!pchip || !Array.isArray(phs) || !phs[idx]) return;
-      layOpenColorPop(pchip, layHexOr(phs[idx].fill,
-        LAY_TL_PHASE_FILLS[idx % LAY_TL_PHASE_FILLS.length]), function (hex, live) {
-        layPartApply([item], "phase color", "cpop:phase:" + item.id + ":" + idx,
-          function (t) { if (t.plan.phases[idx]) t.plan.phases[idx].fill = hex; }, live);
-      });
-      return;
-    }
-    var chip = el("ps-ltl-band-fill-" + idx);
-    if (!chip || !item.bands || !item.bands[idx]) return;
-    layOpenColorPop(chip, layHexOr(item.bands[idx].fill, "#e8f0fb"), function (hex, live) {
-      layPartApply([item], "band color", "cpop:band:" + item.id + ":" + idx,
-        function (t) { if (t.bands && t.bands[idx]) t.bands[idx].fill = hex; }, live);
-    });
   }
   var LAY_TEXT_CTX = null;
   function layTextCtx() {

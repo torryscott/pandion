@@ -388,10 +388,13 @@ and the <b>From</b> and <b>To</b> boxes by name. <b>Leaves from</b> and
 <b>Arrives at</b> pin an attached end to one side of its box; an arrow
 whose two ends are pinned to the same side runs out past that side and
 back, the way a feedback loop is drawn. Several arrows arriving at one side
-of a box spread along it instead of meeting at its centre. Every color row
-(box fill, box border, arrow, timeline) ends in a
+of a box spread along it instead of meeting at its centre. The color rows
+of a box and an arrow end in a
 dashed chip that opens a color picker for any color the swatches do not
-offer. Deleting a box frees the arrows that were attached to it, and one
+offer. It is the charts' picker: an <b>HSV</b> view (the square, the hue
+and lightness strips, a hex field and the eyedropper) and a
+<b>Swatches</b> view (your recent colors, the standard twelve and a grid of
+twelve hues in eight shades). Deleting a box frees the arrows that were attached to it, and one
 <b>Undo</b> takes back any of this. <b>Add part &gt; Templates...</b> opens
 the New layout gallery, whose <b>Diagrams</b> section holds a
 <b>PRISMA 2020</b> flow diagram on a Letter portrait page with every count
@@ -414,6 +417,14 @@ list reaches every part from the keyboard. Drag a tick along the line to
 move it. Double-click the line to add a tick where you clicked, and
 double-click a label to edit it where it stands. The timeline's place and
 size are folded under <b>Position and size</b>.
+Every color of a timeline is chosen the way a color is chosen on a chart.
+A chip shows the color in use. Beside it are the colors one click away: a
+few that suit the part (three inks for the line, six light fills for a
+band or a phase), then the charts' standard twelve. Click the chip and the
+picker opens under the row, in the panel, with the same <b>HSV</b> and
+<b>Swatches</b> views and the same recent colors as on a chart; click the
+chip again to put it away. It stays open as you go from one phase or band
+to the next.
 Labels that would overlap take care of themselves:
 a tick label that would run into its neighbour moves up a row on a short
 stem, and sub-labels that crowd show every second, fifth or tenth one.
@@ -439,13 +450,21 @@ too long for its block is drawn above it. An event that happens more than
 once (<code>5-18</code>, or <code>1, 8, 15</code>) gets a bracket over all
 its times, with its name on the bracket. Each event can carry a mark of
 its own (a tick, an arrow, a triangle, a dot or a diamond) and a color.
+A mark has a <b>Length</b> and a <b>Width</b>: the width is the thickness
+of a tick or of an arrow's stem and the breadth of a triangle or a diamond,
+and a dot has one <b>Size</b>. An event that repeats also has <b>Line</b>,
+the thickness of its bracket. Leave a number blank and the size follows the
+text size, as it did before. An event has two colors, <b>Mark</b> and
+<b>Text</b>, and a phase has <b>Fill</b> and <b>Text</b>. Text left on
+<b>Auto</b> is the timeline's color, except on a dark fill, where the name
+of a phase turns white so it can be read.
 A <b>break in time</b> closes up a long stretch where nothing happens: the
 axis shows a break mark, the stretch takes a short gap, and no numbers are
 printed inside it. <b>Groups</b> give each arm of a study a row of its own
 above the shared axis, with the group's name at the left. Click a part to
 change it in the side panel, which then shows that part alone: a mark
-opens its event (name, times, mark, color and group), a block opens its
-phase (name, start, end, fill and group), a group's name opens the group
+opens its event (name, times, mark, sizes, colors and group), a block opens its
+phase (name, start, end, colors and group), a group's name opens the group
 (rename it, move its row up or down, delete it), and the axis opens the
 unit, the range, the breaks in time and, folded under them, the look of
 the line. A dashed box marks the open part; <b>Timeline</b> at the top of
@@ -457,7 +476,8 @@ phase</b> and <b>Add group</b>, the text size and color, and the folded
 any name to edit it where it stands, or the line to add an event at that
 time. <b>Edit as a table</b> reopens the wizard's form on
 the timeline's own table, so a whole schedule can be retyped or pasted at
-once. The times belong to the drawing only: nothing else in the app
+once; the sizes of the marks and the colors of the names, which the table
+has no column for, stay as they were. The times belong to the drawing only: nothing else in the app
 computes from them.</p>
 <p><b>Diagram wizards.</b> <b>Add part &gt; Diagram wizards...</b> (also
 on the Insert menu) builds a whole diagram from a few answers and adds it

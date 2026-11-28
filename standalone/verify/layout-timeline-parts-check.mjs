@@ -178,7 +178,9 @@ ok(tl && tl.plan && tl.plan.events.length === 3 && tl.plan.phases.length === 4 &
    'the clinical study preset: three events, four phases, two groups');
 p = await panel();
 ok(p.height <= p.room, 'the whole panel fits the window without scrolling (' + p.height + ' px in ' + p.room + '; it was 2,192)');
-ok(p.controls <= 25, p.controls + ' controls on screen (it was 101)');
+// Sixteen of them are the color row: the chip that opens the picker, the
+// three inks and the charts' standard twelve.
+ok(p.controls <= 32, p.controls + ' controls on screen (it was 101)');
 ok(p.hint && p.addEvent && p.size && p.table && p.partsFold && !p.back && p.title === 'Timeline' && p.sub === 'Timeline',
    'a hint, the Add buttons, text size, color, Edit as a table, and the Parts fold');
 ok(!p.page && !p.posX && !p.unit && !p.ends,
@@ -209,7 +211,7 @@ ok(pt && pt.kind === 'event' && pt.idx === 0 && pt.id === tl.id, 'the open part 
 ok((await sel()).join() === tl.id, 'the timeline is still the selected item');
 ok(p.back && p.title === 'Event' && p.sub === 'Timeline, event' && !p.hint && !p.addEvent && !p.partsFold && !p.layers && !p.pageBack,
    'the panel is the event and a way back: no Add buttons, no folds, no layers');
-ok(p.controls <= 20 && p.height <= p.room, p.controls + ' controls, ' + p.height + ' px');
+ok(p.controls <= 32 && p.height <= p.room, p.controls + ' controls, ' + p.height + ' px');
 ok(await page.evaluate(() => document.getElementById('ps-ltl-ev-name-0').value === 'Randomization' &&
        document.querySelector('#ps-ltl-part [data-ltl-ev="when"]').value === '0' &&
        document.querySelector('#ps-ltl-part [data-ltl-ev="marker"][aria-pressed="true"]').getAttribute('data-v') === 'arrow'),
@@ -303,12 +305,13 @@ await wait(250);
 ok((await item(tl.id)).plan.phases[3].fill === '#d6ecc6' &&
    await page.evaluate(id => document.querySelector('.ps-litem[data-item-id="' + id + '"] [data-role="lay-phase"][data-idx="3"]').getAttribute('fill') === '#d6ecc6', tl.id),
    'a fill is one click');
-await page.click('#ps-ltl-ph-color-3');
+const docked = () => page.evaluate(() => { const d = document.querySelector('#ps-ltl-cc-dock .ps-lcp'); return !!d && d.getClientRects().length > 0; });
+await page.click('#ps-ltl-cc-cur');
 await wait(300);
-ok(await pop(), 'any other color is in the card behind the dashed chip');
-await page.keyboard.press('Escape');
+ok(await docked() && !(await pop()), 'any other color is in the picker the chip opens under the row, in the panel (no card over the figure)');
+await page.click('#ps-ltl-cc-cur');
 await wait(250);
-ok(!(await pop()) && (await part()).kind === 'phase', 'Escape closes the card and leaves the phase open');
+ok(!(await docked()) && (await part()).kind === 'phase', 'the chip closes it again and the phase stays open');
 
 console.log('case 6: a click on a group name opens the group');
 let g = await at(tl.id, 'lay-row-label', 'Drug');

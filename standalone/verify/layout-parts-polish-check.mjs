@@ -49,14 +49,23 @@ const popState = () => page.evaluate(() => {
              hex: p ? p.querySelector('.ps-lcp-hex').value : null,
              focused: document.activeElement && document.activeElement.className };
 });
-async function typeHex(hex) {
-    await page.fill('#ps-lcolorpop .ps-lcp-hex', hex);
-    await page.dispatchEvent('#ps-lcolorpop .ps-lcp-hex', 'change');
+// The picker a part of a timeline opens in the side panel, under its color
+// row (the charts' way); the card above is what the other figure parts open.
+const dockState = () => page.evaluate(() => {
+    const p = document.querySelector('.ps-cc-dock .ps-lcp');
+    const open = !!p && p.getClientRects().length > 0;
+    return { open, hex: open ? p.querySelector('.ps-lcp-hex').value : null,
+             focused: document.activeElement && document.activeElement.className };
+});
+async function typeHex(hex, scope) {
+    const sel = (scope || '#ps-lcolorpop') + ' .ps-lcp-hex';
+    await page.fill(sel, hex);
+    await page.dispatchEvent(sel, 'change');
     await page.waitForTimeout(250);
 }
 
 console.log('case 1: a click on a phase band opens the band; its chip opens the color picker');
-ok(await page.locator('#ps-ltl-custom').count() === 1 && await page.locator('#ps-lbox-fillcustom').count() === 1,
+ok(await page.locator('#ps-ltl-tlcc-cur').count() === 1 && await page.locator('#ps-lbox-fillcustom').count() === 1,
    'the rail carries the custom-color chips (none = control red)');
 await page.evaluate(() => window.PS_SHELL.runCommand('insert-timeline'));
 await page.waitForTimeout(400);
@@ -78,24 +87,24 @@ await page.waitForTimeout(400);
 let pop = await popState();
 ok(!pop.open && await page.evaluate(() => { const p = window.PS_SHELL.timelinePart(); return !!p && p.kind === 'band' && p.idx === 0; }),
    'a click on the band opens the band in the side panel, and no picker');
-await page.click('#ps-ltl-band-fill-0');
+await page.click('#ps-ltl-cc-cur');
 await page.waitForTimeout(300);
-pop = await popState();
-ok(pop.open && pop.hex === '#e8f0fb' && pop.focused === 'ps-lcp-hex',
-   'the chip beside its fills opens the picker on the band\'s color with the hex field focused');
-await typeHex('#ffcc00');
+pop = await dockState();
+ok(pop.open && pop.hex === '#e8f0fb' && pop.focused === 'ps-lcp-hex' && !(await popState()).open,
+   'the chip beside its fills opens the picker on the band\'s color with the hex field focused, in the panel');
+await typeHex('#ffcc00', '#ps-ltl-cc-dock');
 let st = await page.evaluate(sel => {
     const it = window.PS_SHELL.chart().items[0];
     return { fill: it.bands[0].fill,
              canvas: document.querySelector(sel + ' [data-role="lay-band"]').getAttribute('fill'),
-             chip: document.getElementById('ps-ltl-band-fill-0').style.background,
+             chip: document.getElementById('ps-ltl-cc-cur').style.background,
              depth: window.PS_SHELL.layoutHistoryDepth() };
 }, itemNode(tl.id));
 ok(st.fill === '#ffcc00' && st.canvas === '#ffcc00' && st.chip === 'rgb(255, 204, 0)',
    'a typed hex recolors the band on the canvas and its rail chip');
 const depth0 = st.depth;
 const sv = await page.evaluate(() => {
-    const r = document.querySelector('#ps-lcolorpop .ps-lcp-sv').getBoundingClientRect();
+    const r = document.querySelector('#ps-ltl-cc-dock .ps-lcp-sv').getBoundingClientRect();
     return { x: r.left + r.width * 0.2, y: r.top + r.height * 0.3,
              x2: r.left + r.width * 0.9, y2: r.top + r.height * 0.1 };
 });
@@ -108,10 +117,10 @@ st = await page.evaluate(() => ({ fill: window.PS_SHELL.chart().items[0].bands[0
                                   depth: window.PS_SHELL.layoutHistoryDepth() }));
 ok(st.fill !== '#ffcc00' && /^#[0-9a-f]{6}$/.test(st.fill) && st.depth === depth0,
    'dragging the square recolors live and folds into the same undo step (' + st.fill + ')');
-await page.keyboard.press('Escape');
+await page.click('#ps-ltl-cc-cur');
 await page.waitForTimeout(200);
-pop = await popState();
-ok(!pop.open, 'Escape closes the picker');
+pop = await dockState();
+ok(!pop.open, 'the chip closes the picker');
 await page.click('#ps-lundo');
 await page.waitForTimeout(300);
 st = await page.evaluate(() => window.PS_SHELL.chart().items[0].bands[0].fill);
@@ -124,13 +133,13 @@ await page.waitForTimeout(300);
 ok(/^#[0-9a-f]{6}$/.test(await page.evaluate(() => window.PS_SHELL.chart().items[0].bands[0].fill)),
    'Redo brings the picked color back');
 await page.evaluate(() => { const it = window.PS_SHELL.chart().items[0]; it.bands[0].fill = '#ffcc00'; });
-await page.click('#ps-ltl-band-fill-0');
+await page.click('#ps-ltl-cc-cur');
 await page.waitForTimeout(250);
-pop = await popState();
+pop = await dockState();
 ok(pop.open && pop.hex === '#ffcc00', 'the rail chip opens the same picker');
-await page.click('#ps-lcolorpop .ps-lcp-done');
+await page.click('#ps-ltl-cc-cur');
 await page.waitForTimeout(200);
-ok(!(await popState()).open, 'Done closes it');
+ok(!(await dockState()).open, 'and closes it');
 
 console.log('case 2: a tick click opens the tick; widths and length');
 const tick = await page.evaluate(sel => {
@@ -178,15 +187,15 @@ ok((svg.match(/<line [^>]*stroke-width="2"/g) || []).length === 3 &&
 console.log('case 3: custom-color chips on the timeline, box, and arrow rows');
 await page.evaluate(id => window.PS_SHELL.selectTimelinePart(id, null), tl.id);
 await page.waitForTimeout(200);
-await page.click('#ps-ltl-custom');
+await page.click('#ps-ltl-tlcc-cur');
 await page.waitForTimeout(250);
-await typeHex('#0055aa');
-await page.click('#ps-lcolorpop .ps-lcp-done');
+await typeHex('#0055aa', '#ps-ltl-tlcc-dock');
+await page.click('#ps-ltl-tlcc-cur');
 await page.waitForTimeout(200);
 st = await page.evaluate(() => ({ color: window.PS_SHELL.chart().items[0].color,
-    pressed: document.getElementById('ps-ltl-custom').getAttribute('aria-pressed'),
-    chip: document.getElementById('ps-ltl-custom').style.background }));
-ok(st.color === '#0055aa' && st.pressed === 'true' && st.chip === 'rgb(0, 85, 170)',
+    pressed: document.querySelectorAll('#ps-ltl-tlcc-quick [aria-pressed="true"]').length,
+    chip: document.getElementById('ps-ltl-tlcc-cur').style.background }));
+ok(st.color === '#0055aa' && st.pressed === 0 && st.chip === 'rgb(0, 85, 170)',
    'the timeline takes a custom color and its chip shows it as the current one');
 await page.evaluate(() => window.PS_SHELL.runCommand('insert-box'));
 await page.waitForTimeout(300);

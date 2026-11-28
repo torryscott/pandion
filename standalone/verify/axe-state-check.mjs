@@ -337,17 +337,52 @@ const partPanel = async (kind, idx, label, ready) => {
     await page.waitForTimeout(200);
     contract(await page.evaluate(ready), label);
 };
-await partPanel('event', 1, 'the event panel: name, when, five marks, colors, a row choice and Delete',
+await partPanel('event', 1, 'the event panel: name, when, five marks, three sizes, colors, a row choice and Delete',
     () => document.getElementById('ps-ltl-ev-name-1').value === 'Doses' &&
           document.querySelectorAll('#ps-ltl-part [data-ltl-ev="marker"]').length === 5 &&
+          document.querySelectorAll('#ps-ltl-part [data-ltl-size] input[type="range"]').length === 3 &&
+          document.querySelectorAll('#ps-ltl-part [data-ltl-ev="ink"]').length === 12 &&
+          !!document.querySelector('#ps-ltl-part [data-cc-auto]') &&
           document.querySelector('#ps-ltl-part [data-ltl-ev="row"]').value === 'Drug' &&
           document.getElementById('ps-layout-layers-section').style.display === 'none' &&
           document.querySelectorAll('.ps-litem [data-role="lay-part-halo"]').length === 1);
 await audit('Timeline event panel');
 await partPanel('phase', 1, 'the phase panel: name, from and to, fills, a row choice and Delete',
     () => document.getElementById('ps-ltl-ph-name-1').value === 'Treatment' &&
-          document.querySelectorAll('#ps-ltl-part [data-ltl-ph="fillto"]').length === 6);
+          document.querySelectorAll('#ps-ltl-part [data-ltl-ph="fillto"]').length === 18 &&
+          document.querySelectorAll('#ps-ltl-part [data-cc-tab]').length === 2);
 await audit('Timeline phase panel');
+// The color picker the chip opens under the row, in both of its views, and
+// the text color of the phase with its Auto choice.
+await page.click('#ps-ltl-cc-cur');
+await page.waitForTimeout(200);
+contract(await page.evaluate(() => {
+    const d = document.querySelector('#ps-ltl-cc-dock .ps-lcp');
+    return !!d && d.querySelector('.ps-lcp-sv').getClientRects().length > 0 &&
+           d.querySelector('.ps-lcp-hue').getClientRects().length > 0 &&
+           d.querySelector('.ps-lcp-light').getClientRects().length > 0 &&
+           d.querySelector('.ps-lcp-hex').value === '#fbe9c0' &&
+           document.getElementById('ps-ltl-cc-cur').getAttribute('aria-expanded') === 'true'; }),
+    'the color picker docked under the row: the square, hue, lightness and the hex of the fill');
+await audit('Timeline phase panel, color picker');
+await page.click('#ps-ltl-cc-dock [data-lcp-tab="swatches"]');
+await page.waitForTimeout(150);
+contract(await page.evaluate(() => document.querySelectorAll('#ps-ltl-cc-dock .ps-lcp-std .ps-lcp-cell').length === 12 &&
+    document.querySelectorAll('#ps-ltl-cc-dock .ps-lcp-hues .ps-lcp-cell').length === 96 &&
+    document.querySelector('#ps-ltl-cc-dock .ps-lcp-hues .ps-lcp-cell').getClientRects().length > 0),
+    'its Swatches view: the standard twelve and twelve hues in eight shades');
+await audit('Timeline phase panel, swatches');
+await page.click('#ps-ltl-cc-dock [data-lcp-tab="hsv"]');
+await page.click('#ps-ltl-part [data-cc-tab="text"]');
+await page.waitForTimeout(150);
+contract(await page.evaluate(() => { const a = document.querySelector('#ps-ltl-part [data-cc-auto]');
+    return !!a && a.getAttribute('aria-pressed') === 'true' &&
+           document.querySelectorAll('#ps-ltl-part [data-ltl-ph="textink"]').length === 12; }),
+    'the text color of the phase: Auto and the standard twelve');
+await audit('Timeline phase panel, text color');
+await page.click('#ps-ltl-part [data-cc-tab="fill"]');
+await page.click('#ps-ltl-cc-cur');
+await page.waitForTimeout(150);
 await partPanel('row', 0, 'the group panel: name, Move up greyed, Move down, Delete',
     () => document.getElementById('ps-ltl-rw-name-0').value === 'Drug' &&
           document.querySelector('#ps-ltl-part [data-ltl-rw="up"]').disabled);

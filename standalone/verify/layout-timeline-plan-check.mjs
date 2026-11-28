@@ -197,7 +197,7 @@ await wait(350);
 tl = (await timelines()).find(t => t.id === tl.id);
 ok(tl.plan.phases[3].to === 22, 'and typed back to 22 in the rail');
 ok(await page.evaluate(() => { const a = document.activeElement; const w = a && a.closest && a.closest('#ps-ltl-part .ps-ltl-partbox');
-       return !!w && a.isConnected && w.getAttribute('data-idx') === '3' && a.getAttribute('data-ltl-ph') === 'fillto'; }),
+       return !!w && a.isConnected && w.getAttribute('data-idx') === '3' && a.getAttribute('data-cc-tab') === 'fill'; }),
    'Tab out of the field lands on the next control of the same phase (the fields were not rebuilt under it)');
 
 console.log('case 5: repeated events get a bracket; marks and colors');
@@ -280,11 +280,12 @@ ok(await page.evaluate(() => { const p = document.getElementById('ps-lcolorpop')
        return (!p || p.style.display === 'none') && !!part && part.kind === 'phase' && part.idx === 2 &&
               document.getElementById('ps-ltl-ph-name-2').value === 'Drug treatment'; }),
    'a single click on a phase opens that phase in the rail (it used to open a color card)');
-await page.click('#ps-ltl-ph-color-2');
+await page.click('#ps-ltl-cc-cur');
 await wait(300);
-ok(await page.evaluate(() => { const p = document.getElementById('ps-lcolorpop'); return !!p && p.style.display === 'block'; }),
-   'its color card is behind the chip beside its fills');
-await page.keyboard.press('Escape');
+ok(await page.evaluate(() => { const p = document.getElementById('ps-lcolorpop'), d = document.querySelector('#ps-ltl-cc-dock .ps-lcp');
+       return (!p || p.style.display === 'none') && !!d && d.getClientRects().length > 0; }),
+   'its color picker opens in the panel, under the row, from the chip beside its fills');
+await page.click('#ps-ltl-cc-cur');
 await wait(250);
 // the hand-built kind
 await page.evaluate(() => window.PS_SHELL.runCommand('insert-timeline'));
