@@ -20,13 +20,15 @@ if (window.navigator.standalone === true) {
      and website/build.sh from scripts/build-stamp.sh (commit date + sha of
      the last commit that touched the shipped sources). ps-shell reads it
      into APP_BUILD for exports, saved projects, and the About dialog. -->
-<meta name="pandion-build" content="2026-11-28T05:20Z 05ebc0b">
+<meta name="pandion-build" content="2026-11-28T18:14Z c7debe6">
 <title>Pandion Plots (next build)</title>
 <!-- PREVIEW COPY. The work queued for the next release, shown here before
-     it ships (2026-11-28): the Sphericity choice on the Repeated Measures Omnibus
+     it ships (Nov 28 2026): the Sphericity choice on the Repeated Measures Omnibus
      tab, and the Layouts diagrams work (diagram wizards, diagram from text,
      shapes, layers, drawing tools, magnified views, more export formats)
-     with timelines that keep their table. Projects saved here are format 4,
+     with timelines that keep their table, and a Layouts side panel that
+     shows only what is selected (a click on a part of a timeline opens
+     that part alone). Projects saved here are format 4,
      which the released app cannot open until this ships. Not linked from
      the site, not indexed, refreshed or removed as the queue moves. The app
      at /app/ is the released one. -->
@@ -1423,7 +1425,7 @@ if (window.navigator.standalone === true) {
     display: block; overflow: visible; width: 100%; height: 100%;
   }
   .ps-ltl-tick-hit { cursor: ew-resize; }
-  .ps-ltl-line-hit { cursor: copy; }
+  .ps-ltl-line-hit { cursor: pointer; }
   .ps-ltl-list { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 6px; }
   .ps-ltl-row { display: flex; gap: 4px; align-items: center; }
   .ps-inspector-field .ps-ltl-row input[type="text"] {
@@ -1463,7 +1465,7 @@ if (window.navigator.standalone === true) {
   }
   .ps-inspector-field .ps-ltl-item .ps-ltl-row select { flex: 1 1 0; }
   .ps-inspector-field .ps-ltl-row input[aria-invalid="true"] { border-color: var(--ps-danger); }
-  .ps-inspector-field.ps-ltl-axis input[type="number"] {
+  .ps-inspector-field .ps-ltl-row.ps-ltl-axis input[type="number"] {
     width: auto; flex: 1 1 0; min-width: 0; height: 26px; padding: 2px 4px; font-size: 11px;
   }
   .ps-inspector-field #ps-ltl-ax-unit {
@@ -1476,6 +1478,108 @@ if (window.navigator.standalone === true) {
     background: var(--ps-s0); border: 1px solid var(--ps-accent);
     border-radius: var(--ps-r-sm); outline: none;
   }
+  /* A timeline's panel shows what was clicked (Nov 2026): the timeline as
+     a whole, or one event, phase, group, tick or band on its own. The
+     folds hold what is rarely needed (the list of parts, position and
+     size, the line's own look). */
+  .ps-lfold > summary {
+    display: flex; align-items: center; gap: 6px; cursor: pointer; min-height: 24px;
+    list-style: none; color: var(--ps-muted); font-size: 10px; font-weight: 700;
+    letter-spacing: 0.45px; text-transform: uppercase;
+  }
+  .ps-lfold > summary::-webkit-details-marker { display: none; }
+  .ps-lfold > summary::before {
+    content: ""; flex: 0 0 auto; width: 0; height: 0;
+    border-left: 5px solid currentColor; border-top: 4px solid transparent;
+    border-bottom: 4px solid transparent;
+  }
+  .ps-lfold[open] > summary::before { transform: rotate(90deg); }
+  .ps-lfold[open] > summary { margin-bottom: 5px; }
+  /* A folded section is its heading and nothing else. */
+  .ps-inspector-section.ps-lfold:not(.ps-lfold-flat) { padding-top: 6px; padding-bottom: 6px; }
+  .ps-inspector-section.ps-lfold:not(.ps-lfold-flat)[open] { padding-bottom: 12px; }
+  .ps-lfold > summary:focus-visible {
+    outline: 2px solid var(--ps-accent); outline-offset: 2px; border-radius: 2px;
+  }
+  .ps-lfold-val {
+    margin-left: auto; font-size: 10.5px; font-weight: 500; letter-spacing: 0;
+    text-transform: none; color: var(--ps-muted);
+  }
+  /* A fold shown flat: no summary, always open (the same fields, where
+     nothing else would stand beside them). */
+  .ps-lfold.ps-lfold-flat > summary { display: none; }
+  .ps-lfold-inner { margin: 4px 0 0; padding-top: 9px; border-top: 1px solid var(--ps-l2); }
+  /* The two ways back (to the whole timeline, to the page) read as links.
+     They keep the section's own inset: a control nearer the panel's edge
+     would crowd the divider that resizes the panel. */
+  .ps-ltl-back, .ps-layout-pageback button {
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px 2px 0;
+    min-height: 24px; font-size: 11.5px; color: var(--ps-accent-ink);
+    background: transparent; border: 0; border-radius: var(--ps-r-sm); cursor: pointer;
+  }
+  .ps-ltl-back { margin: 0 0 8px; }
+  .ps-ltl-back:hover, .ps-layout-pageback button:hover { text-decoration: underline; }
+  .ps-layout-pageback { padding: 6px 12px; border-bottom: 1px solid var(--ps-l2); }
+  /* On a touch screen they, the fold headings and the list of parts take a
+     finger. */
+  body.ps-touch .ps-ltl-back, body.ps-touch .ps-layout-pageback button {
+    min-height: 44px; font-size: 15px;
+  }
+  body.ps-touch .ps-lfold > summary { min-height: 44px; font-size: 12px; }
+  body.ps-touch .ps-ltl-partrow { min-height: 44px; font-size: 14.5px; }
+  body.ps-touch .ps-ltl-marks button { min-width: 40px; min-height: 40px; }
+  .ps-ltl-acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 9px; }
+  .ps-ltl-acts .ps-btn { min-height: 27px; }
+  .ps-ltl-acts .ps-ltl-del { color: var(--ps-danger-2); }
+  .ps-inspector-field .ps-ltl-partbox .ps-ltl-row input[type="number"],
+  .ps-inspector-field .ps-ltl-partbox .ps-ltl-row select,
+  .ps-ltl-partbox .ps-inspector-field .ps-ltl-row input[type="number"],
+  .ps-ltl-partbox .ps-inspector-field .ps-ltl-row select {
+    width: auto; flex: 1 1 0; min-width: 0;
+  }
+  .ps-ltl-partbox > .ps-ltl-acts:last-child,
+  .ps-ltl-partbox > .ps-inspector-field:last-child { margin-bottom: 0; }
+  .ps-ltl-marks button {
+    min-width: 30px; padding: 3px 5px; display: inline-flex;
+    align-items: center; justify-content: center;
+  }
+  .ps-ltl-marks svg, .ps-ltl-partico svg { width: 16px; height: 14px; display: block; }
+  .ps-ltl-parts {
+    list-style: none; margin: 0; padding: 0; display: flex;
+    flex-direction: column; gap: 1px;
+  }
+  .ps-ltl-partrow {
+    display: flex; align-items: center; gap: 7px; width: 100%; padding: 4px 5px;
+    min-height: 26px; text-align: left; font-size: 11.5px; color: var(--ps-ink-2);
+    background: transparent; border: 1px solid transparent;
+    border-radius: var(--ps-r-sm); cursor: pointer;
+  }
+  .ps-ltl-partrow:hover { background: var(--ps-tint-2); border-color: var(--ps-l3); }
+  .ps-ltl-partico {
+    flex: 0 0 18px; display: inline-flex; justify-content: center; color: var(--ps-ink-3);
+  }
+  .ps-ltl-partchip {
+    width: 14px; height: 10px; border-radius: 2px; border: 1px solid var(--ps-l3);
+  }
+  .ps-ltl-partnm {
+    flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ps-ltl-partwh { flex: 0 0 auto; color: var(--ps-muted); font-size: 10.5px; }
+  /* The part that is open in the side panel, marked on the figure. The
+     item's own outline steps back while one is. */
+  .ps-ltl-part-halo {
+    fill: rgba(53,115,189,0.07); stroke: var(--ps-accent); stroke-width: 1.25;
+    stroke-dasharray: 4 3; pointer-events: none;
+  }
+  #ps-layout-selection-properties.ps-lprops-part > :not(#ps-layout-timeline-section) {
+    display: none !important;
+  }
+  .ps-litem.ps-litem-onpart.ps-litem-sel { outline-color: rgba(53,115,189,0.35); }
+  .ps-litem.ps-litem-onpart.ps-litem-primary { box-shadow: none; }
+  .ps-litem[data-kind="timeline"] text[data-role] { cursor: pointer; }
+  .ps-ltl-tick-hit:hover, .ps-ltl-line-hit:hover { fill: rgba(53,115,189,0.10); }
+  .ps-ltl-band:hover { stroke: var(--ps-accent); stroke-width: 1; stroke-dasharray: 3 2; }
   /* The custom-color chip beside a swatch row and the popover it opens
      (slice three): the Text section's picker, floating. */
   .ps-lcp-open {
@@ -6218,6 +6322,12 @@ if (window.navigator.standalone === true) {
       </div>
     </div>
     <div id="ps-inspector-layout" class="ps-inspector-pane">
+      <!-- The panel shows what is selected and nothing else (Torry, Nov
+           2026: "the options are a little overwhelming"). With nothing
+           selected that is the page: these two sections. With an item
+           selected they step aside, and come back on a click on the empty
+           page, on Escape, or from the Page and guides button below. -->
+      <div id="ps-layout-page-sections">
       <div class="ps-inspector-section">
         <span class="ps-inspector-section-title">Page</span>
         <!-- Size lives with the page's other properties (moved from the
@@ -6319,11 +6429,16 @@ if (window.navigator.standalone === true) {
           </select>
         </label>
       </div>
+      </div>
       <div id="ps-layout-selection-empty" class="ps-inspector-empty">
         Select an item on the layout to edit its position and arrangement.
       </div>
       <div id="ps-layout-selection-properties" style="display:none;">
-        <div class="ps-inspector-section">
+        <!-- A section like any other for most items (shown flat). For one
+             timeline it moves under the timeline's own settings and folds:
+             a timeline is placed once and then worked on from the inside. -->
+        <details class="ps-inspector-section ps-lfold ps-lfold-flat" id="ps-layout-pos-section" open>
+          <summary>Position and size <span class="ps-lfold-val" id="ps-layout-pos-val"></span></summary>
           <span class="ps-inspector-section-title" id="ps-layout-selection-title"
                 data-tip="Drag to move, or nudge with the arrow keys (Shift for 10 px); corner resize keeps proportions, hold Shift for free resize. Alt+arrow steps to another item.">Selection</span>
           <div id="ps-layout-source-line" class="ps-layout-source-line"
@@ -6357,7 +6472,7 @@ if (window.navigator.standalone === true) {
                       data-tip="Mirror the picture top to bottom">Vertical</button>
             </div>
           </div>
-        </div>
+        </details>
         <!-- Text styling in the RAIL (Torry, Aug 6 2026): capability
              parity with the chart workspace's text panel - size, bold,
              italic, color, rotation - but placed where Layout already
@@ -6889,81 +7004,58 @@ if (window.navigator.standalone === true) {
             line adds one. The corner handle scales the whole drawing.
           </div>
         </div>
+        <!-- A timeline's panel shows what was clicked (Nov 2026). The
+             timeline as a whole: a hint, the Add buttons, text size, color
+             and the table. One of its parts (a click on a mark, a phase, a
+             group name, the axis; a tick, a band or the line of the
+             hand-built kind): that part's fields and a way back. The same
+             controls as before, a few at a time. -->
         <div class="ps-inspector-section" id="ps-layout-timeline-section"
              style="display:none;">
-          <span class="ps-inspector-section-title">Timeline</span>
-          <div class="ps-inspector-field ps-ltx-row">
-            <span class="ps-layout-field-label" id="ps-ltl-size-label">Size</span>
-            <input id="ps-ltl-size" type="range" min="8" max="24" step="1"
-                   aria-labelledby="ps-ltl-size-label">
-            <input id="ps-ltl-size-num" type="number" min="8" max="24"
-                   step="1" aria-label="Timeline text size in pixels">
-          </div>
-          <div class="ps-inspector-field ps-ltx-row" id="ps-ltl-labels-row">
-            <span class="ps-layout-field-label" id="ps-ltl-labels-label">Labels</span>
-            <div class="ps-lunit-seg" role="group" aria-labelledby="ps-ltl-labels-label">
-              <button type="button" data-ltl-labels="above" aria-pressed="false">Above</button>
-              <button type="button" data-ltl-labels="below" aria-pressed="false">Below</button>
+          <button type="button" class="ps-ltl-back" id="ps-ltl-back" style="display:none;"
+                  data-tip="Back to the whole timeline (Escape, from the figure)"><span aria-hidden="true">&lsaquo;</span> Timeline</button>
+          <span class="ps-inspector-section-title" id="ps-ltl-title">Timeline</span>
+          <div id="ps-ltl-main">
+            <div class="ps-loader-hint" id="ps-ltl-hint">Click a part of the timeline to change it.</div>
+            <div class="ps-ltl-acts" id="ps-ltl-acts-plan">
+              <button type="button" class="ps-btn" id="ps-ltl-add-event">Add event</button>
+              <button type="button" class="ps-btn" id="ps-ltl-add-phase">Add phase</button>
+              <button type="button" class="ps-btn" id="ps-ltl-add-row">Add group</button>
+            </div>
+            <div class="ps-ltl-acts" id="ps-ltl-acts-free">
+              <button type="button" class="ps-btn" id="ps-ltl-add-tick">Add tick</button>
+              <button type="button" class="ps-btn" id="ps-ltl-add-band">Add band</button>
+            </div>
+            <div class="ps-inspector-field ps-ltx-row">
+              <span class="ps-layout-field-label" id="ps-ltl-size-label">Text size</span>
+              <input id="ps-ltl-size" type="range" min="8" max="24" step="1"
+                     aria-labelledby="ps-ltl-size-label">
+              <input id="ps-ltl-size-num" type="number" min="8" max="24"
+                     step="1" aria-label="Timeline text size in pixels">
+            </div>
+            <div class="ps-inspector-field ps-ltx-row">
+              <span class="ps-layout-field-label">Color</span>
+              <div id="ps-ltl-colors" class="ps-ltx-swatches"></div>
+              <button type="button" class="ps-lcp-open" id="ps-ltl-custom"
+                      aria-pressed="false" aria-label="Choose any timeline color"
+                      data-tip="Choose any color"></button>
+            </div>
+            <div class="ps-inspector-field ps-ltx-row" id="ps-ltl-labels-row">
+              <span class="ps-layout-field-label" id="ps-ltl-labels-label">Labels</span>
+              <div class="ps-lunit-seg" role="group" aria-labelledby="ps-ltl-labels-label">
+                <button type="button" data-ltl-labels="above" aria-pressed="false">Above</button>
+                <button type="button" data-ltl-labels="below" aria-pressed="false">Below</button>
+              </div>
+            </div>
+            <div class="ps-ltl-acts" id="ps-ltl-table-row">
+              <button type="button" class="ps-btn" id="ps-ltl-edit-table">Edit as a table&hellip;</button>
             </div>
           </div>
-          <div class="ps-inspector-field ps-ltx-row">
-            <span class="ps-layout-field-label" id="ps-ltl-ends-label">Ends</span>
-            <div class="ps-lunit-seg" role="group" aria-labelledby="ps-ltl-ends-label">
-              <button type="button" data-ltl-ends="plain" aria-pressed="false">Plain</button>
-              <button type="button" data-ltl-ends="arrow" aria-pressed="false">Arrow</button>
-            </div>
-          </div>
-          <div class="ps-inspector-field ps-ltx-row">
-            <span class="ps-layout-field-label">Color</span>
-            <div id="ps-ltl-colors" class="ps-ltx-swatches"></div>
-            <button type="button" class="ps-lcp-open" id="ps-ltl-custom"
-                    aria-pressed="false" aria-label="Choose any timeline color"
-                    data-tip="Choose any color"></button>
-          </div>
-          <div class="ps-inspector-field ps-ltx-row">
-            <span class="ps-layout-field-label" id="ps-ltl-width-label">Line</span>
-            <input id="ps-ltl-width" type="range" min="0.5" max="4" step="0.5"
-                   aria-labelledby="ps-ltl-width-label">
-            <input id="ps-ltl-width-num" type="number" min="0.5" max="4"
-                   step="0.5" aria-label="Line width in pixels">
-          </div>
-          <div class="ps-inspector-field ps-ltx-row">
-            <span class="ps-layout-field-label" id="ps-ltl-tickw-label">Ticks</span>
-            <input id="ps-ltl-tickw" type="range" min="0.5" max="6" step="0.5"
-                   aria-labelledby="ps-ltl-tickw-label">
-            <input id="ps-ltl-tickw-num" type="number" min="0.5" max="6"
-                   step="0.5" aria-label="Tick width in pixels, all ticks">
-          </div>
-          <div class="ps-inspector-field ps-ltx-row">
-            <span class="ps-layout-field-label" id="ps-ltl-tickl-label">Length</span>
-            <input id="ps-ltl-tickl" type="range" min="4" max="40" step="1"
-                   aria-labelledby="ps-ltl-tickl-label">
-            <input id="ps-ltl-tickl-num" type="number" min="4" max="40"
-                   step="1" aria-label="Tick length in pixels">
-          </div>
-          <div id="ps-ltl-free">
-          <div class="ps-inspector-field">
-            <span class="ps-layout-field-label" id="ps-ltl-ticks-label">Ticks</span>
-            <div id="ps-ltl-ticks" class="ps-ltl-list" role="group"
-                 aria-labelledby="ps-ltl-ticks-label"></div>
-            <button type="button" class="ps-btn" id="ps-ltl-add-tick">Add tick</button>
-          </div>
-          <div class="ps-inspector-field">
-            <span class="ps-layout-field-label" id="ps-ltl-bands-label">Phase bands</span>
-            <div id="ps-ltl-bands" class="ps-ltl-list" role="group"
-                 aria-labelledby="ps-ltl-bands-label"></div>
-            <button type="button" class="ps-btn" id="ps-ltl-add-band">Add band</button>
-          </div>
-          <div class="ps-loader-hint">
-            Drag a tick along the line, or type its place as a percent. Double-click
-            the line to add a tick where you clicked, or a label to edit it there.
-          </div>
-          </div>
-          <!-- A timeline made by the wizard keeps its table (Nov 2026): the
-               axis, then one entry per event, phase, break in time and
-               group. Times are typed here or dragged on the figure, and
-               the whole table reopens from the last button. -->
-          <div id="ps-ltl-plan" style="display:none;">
+          <!-- One event, phase, group, tick or band: built by the shell
+               for the part that is open. -->
+          <div id="ps-ltl-part" style="display:none;"></div>
+          <!-- The time axis of a timeline that keeps its table. -->
+          <div id="ps-ltl-axis" style="display:none;">
             <div class="ps-inspector-field ps-ltx-row">
               <span class="ps-layout-field-label" id="ps-ltl-ax-unit-label">Unit</span>
               <input id="ps-ltl-ax-unit" type="text" maxlength="24" spellcheck="false"
@@ -6974,48 +7066,71 @@ if (window.navigator.standalone === true) {
                 <button type="button" data-ltl-format="none" aria-pressed="false">None</button>
               </div>
             </div>
-            <div class="ps-inspector-field ps-ltx-row ps-ltl-axis">
-              <span class="ps-layout-field-label">Axis</span>
-              <input id="ps-ltl-ax-start" type="number" step="any" aria-label="Axis starts at">
-              <span class="ps-ltl-to">to</span>
-              <input id="ps-ltl-ax-end" type="number" step="any" aria-label="Axis ends at">
-              <span class="ps-ltl-to">every</span>
-              <input id="ps-ltl-ax-step" type="number" step="any" min="0"
-                     aria-label="A tick every">
-            </div>
-            <div class="ps-inspector-field">
-              <span class="ps-layout-field-label" id="ps-ltl-events-label">Events</span>
-              <div id="ps-ltl-events" class="ps-ltl-list" role="group"
-                   aria-labelledby="ps-ltl-events-label"></div>
-              <button type="button" class="ps-btn" id="ps-ltl-add-event">Add event</button>
-            </div>
-            <div class="ps-inspector-field">
-              <span class="ps-layout-field-label" id="ps-ltl-phases-label">Phases</span>
-              <div id="ps-ltl-phases" class="ps-ltl-list" role="group"
-                   aria-labelledby="ps-ltl-phases-label"></div>
-              <button type="button" class="ps-btn" id="ps-ltl-add-phase">Add phase</button>
+            <div class="ps-inspector-field" role="group" aria-labelledby="ps-ltl-ax-range-label">
+              <span class="ps-layout-field-label" id="ps-ltl-ax-range-label">From, to, a tick every</span>
+              <div class="ps-ltl-row ps-ltl-axis">
+                <input id="ps-ltl-ax-start" type="number" step="any" aria-label="Axis starts at">
+                <span class="ps-ltl-to">to</span>
+                <input id="ps-ltl-ax-end" type="number" step="any" aria-label="Axis ends at">
+                <span class="ps-ltl-to">every</span>
+                <input id="ps-ltl-ax-step" type="number" step="any" min="0"
+                       aria-label="A tick every">
+              </div>
             </div>
             <div class="ps-inspector-field">
               <span class="ps-layout-field-label" id="ps-ltl-breaks-label">Breaks in time</span>
               <div id="ps-ltl-breaks" class="ps-ltl-list" role="group"
                    aria-labelledby="ps-ltl-breaks-label"></div>
-              <button type="button" class="ps-btn" id="ps-ltl-add-break">Add break</button>
-            </div>
-            <div class="ps-inspector-field">
-              <span class="ps-layout-field-label" id="ps-ltl-rows-label">Groups, a row each</span>
-              <div id="ps-ltl-rows" class="ps-ltl-list" role="group"
-                   aria-labelledby="ps-ltl-rows-label"></div>
-              <button type="button" class="ps-btn" id="ps-ltl-add-row">Add group</button>
-            </div>
-            <div class="ps-inspector-field">
-              <button type="button" class="ps-btn" id="ps-ltl-edit-table">Edit as a table&hellip;</button>
-            </div>
-            <div class="ps-loader-hint">
-              Drag a mark to change its time, or the end of a phase to change where
-              it stops. Double-click a name to edit it, or the line to add an event.
+              <div class="ps-ltl-acts">
+                <button type="button" class="ps-btn" id="ps-ltl-add-break">Add break</button>
+              </div>
             </div>
           </div>
+          <!-- The line's own look. Folded under the axis (most timelines
+               never touch it), flat when the line of a hand-built timeline
+               is the part that is open, folded again for several timelines. -->
+          <details class="ps-lfold ps-lfold-inner" id="ps-ltl-linefold" style="display:none;">
+            <summary>Line and ticks <span class="ps-lfold-val" id="ps-ltl-linefold-val"></span></summary>
+            <div class="ps-inspector-field ps-ltx-row">
+              <span class="ps-layout-field-label" id="ps-ltl-ends-label">Ends</span>
+              <div class="ps-lunit-seg" role="group" aria-labelledby="ps-ltl-ends-label">
+                <button type="button" data-ltl-ends="plain" aria-pressed="false">Plain</button>
+                <button type="button" data-ltl-ends="arrow" aria-pressed="false">Arrow</button>
+              </div>
+            </div>
+            <div class="ps-inspector-field ps-ltx-row">
+              <span class="ps-layout-field-label" id="ps-ltl-width-label">Line</span>
+              <input id="ps-ltl-width" type="range" min="0.5" max="4" step="0.5"
+                     aria-labelledby="ps-ltl-width-label">
+              <input id="ps-ltl-width-num" type="number" min="0.5" max="4"
+                     step="0.5" aria-label="Line width in pixels">
+            </div>
+            <div class="ps-inspector-field ps-ltx-row">
+              <span class="ps-layout-field-label" id="ps-ltl-tickw-label">Ticks</span>
+              <input id="ps-ltl-tickw" type="range" min="0.5" max="6" step="0.5"
+                     aria-labelledby="ps-ltl-tickw-label">
+              <input id="ps-ltl-tickw-num" type="number" min="0.5" max="6"
+                     step="0.5" aria-label="Tick width in pixels, all ticks">
+            </div>
+            <div class="ps-inspector-field ps-ltx-row">
+              <span class="ps-layout-field-label" id="ps-ltl-tickl-label">Length</span>
+              <input id="ps-ltl-tickl" type="range" min="4" max="40" step="1"
+                     aria-labelledby="ps-ltl-tickl-label">
+              <input id="ps-ltl-tickl-num" type="number" min="4" max="40"
+                     step="1" aria-label="Tick length in pixels">
+            </div>
+          </details>
         </div>
+        <!-- Every part as a list: the keyboard's way to a part, and the way
+             to a mark too small to click. -->
+        <details class="ps-inspector-section ps-lfold" id="ps-ltl-partsfold" style="display:none;">
+          <summary>Parts <span class="ps-lfold-val" id="ps-ltl-parts-count"></span></summary>
+          <ul id="ps-ltl-parts" class="ps-ltl-parts"></ul>
+        </details>
+      </div>
+      <div class="ps-layout-pageback" id="ps-layout-pageback" style="display:none;">
+        <button type="button" id="ps-layout-show-page"
+                data-tip="Clears the selection and shows the page settings, like a click on the empty page (Escape)">Page and guides<span aria-hidden="true"> &rsaquo;</span></button>
       </div>
       <!-- The Layers list (Oct 2026, from the Illustrations app): every
            item front to back, with an eye, a lock, its name and forward
@@ -8636,6 +8751,6 @@ if (window.navigator.standalone === true) {
 <script src="lib/svg2pdf.umd.min.4ada250f50.js"></script>
 <script src="lib/graphbuilder2.min.98cee416c0.js"></script>
 <script src="lib/ps-tours.9fc7ad2e97.js"></script>
-<script src="lib/ps-shell.a53690c428.js"></script>
+<script src="lib/ps-shell.eb4ad5d716.js"></script>
 </body>
 </html>
