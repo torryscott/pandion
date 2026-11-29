@@ -20,17 +20,17 @@ if (window.navigator.standalone === true) {
      and website/build.sh from scripts/build-stamp.sh (commit date + sha of
      the last commit that touched the shipped sources). ps-shell reads it
      into APP_BUILD for exports, saved projects, and the About dialog. -->
-<meta name="pandion-build" content="2026-11-28T22:23Z 8d3a12c">
+<meta name="pandion-build" content="2026-11-29T18:47Z 4ddca61">
 <title>Pandion Plots (next build)</title>
 <!-- PREVIEW COPY. The work queued for the next release, shown here before
-     it ships (Nov 28 2026): the Sphericity choice on the Repeated Measures Omnibus
+     it ships (Nov 29 2026): the Sphericity choice on the Repeated Measures Omnibus
      tab, and the Layouts diagrams work (diagram wizards, diagram from text,
      shapes, layers, drawing tools, magnified views, more export formats)
      with timelines that keep their table, and a Layouts side panel that
-     shows only what is selected (a click on a part of a timeline opens
-     that part alone), where every color is chosen the way it is on a
-     chart, a phase and an event have a text color, and a mark has a length
-     and a width. Projects saved here are format 4,
+     shows only what is selected. A timeline and each of its parts are
+     edited in the panel a bar opens in Charts: a title bar with Applies
+     to, tabs, buttons with a picture and a word, one strip under them and
+     the picker docked under a color. Projects saved here are format 4,
      which the released app cannot open until this ships. Not linked from
      the site, not indexed, refreshed or removed as the queue moves. The app
      at /app/ is the released one. -->
@@ -1511,22 +1511,214 @@ if (window.navigator.standalone === true) {
      nothing else would stand beside them). */
   .ps-lfold.ps-lfold-flat > summary { display: none; }
   .ps-lfold-inner { margin: 4px 0 0; padding-top: 9px; border-top: 1px solid var(--ps-l2); }
-  /* The two ways back (to the whole timeline, to the page) read as links.
-     They keep the section's own inset: a control nearer the panel's edge
-     would crowd the divider that resizes the panel. */
-  .ps-ltl-back, .ps-layout-pageback button {
-    display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px 2px 0;
-    min-height: 24px; font-size: 11.5px; color: var(--ps-accent-ink);
-    background: transparent; border: 0; border-radius: var(--ps-r-sm); cursor: pointer;
+  /* While something is selected the bar (Layout editing, Done) is the
+     panel's heading, so the column's own head steps aside: hidden to the
+     eye and never display none, since the panel is named by the title in
+     it. */
+  #ps-settings-panel:has(#ps-inspector-layout.ps-inspector-active.ps-lay-has-sel) .ps-inspector-head {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
   }
-  .ps-ltl-back { margin: 0 0 8px; }
-  .ps-ltl-back:hover, .ps-layout-pageback button:hover { text-decoration: underline; }
-  .ps-layout-pageback { padding: 6px 12px; border-bottom: 1px solid var(--ps-l2); }
-  /* On a touch screen they, the fold headings and the list of parts take a
-     finger. */
-  body.ps-touch .ps-ltl-back, body.ps-touch .ps-layout-pageback button {
-    min-height: 44px; font-size: 15px;
+  body.ps-touch .ps-layout-pageback .ps-btn { min-height: 44px; min-width: 64px; font-size: 15px; }
+
+  /* ---- The timeline's panel, the charts' way (Nov 2026). The charts'
+     panel piece for piece, measured from it: the title bar, the tabs, the
+     buttons (60 by 44, a picture over a word), one strip under them, the
+     rows of a name, and the picker under the controls as it stands when
+     the charts' panel is docked beside a chart. Its colors are the charts'
+     own, so the two panels read as one. */
+  .ps-inspector-section.ps-gp-section { padding: 10px 10px 12px; }
+  .ps-gp {
+    container-type: inline-size; box-sizing: border-box; border: 1px solid #dddddd;
+    background: #ffffff; border-radius: 4px; font-size: 12px; color: #333333;
   }
+  .ps-gp button { font-family: inherit; }
+  .ps-gp-title {
+    padding: 9px 12px; background: #fafafa; border-bottom: 1px solid #eeeeee;
+    border-radius: 4px 4px 0 0; display: flex; flex-wrap: wrap; align-items: center;
+    gap: 7px 12px;
+  }
+  .ps-gp-crumb {
+    display: inline-flex; flex-direction: column; align-items: flex-start; gap: 1px;
+    min-width: 0; flex: 1 1 0;
+  }
+  .ps-gp-eyebrow {
+    appearance: none; border: 0; background: none; padding: 0; max-width: 100%;
+    font-size: 9px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase;
+    color: #626d7b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  button.ps-gp-eyebrow { cursor: pointer; min-height: 14px; }
+  button.ps-gp-eyebrow:hover { color: #1a5fb4; text-decoration: underline; }
+  .ps-gp-name {
+    max-width: 100%; font-size: 12.5px; font-weight: 600; color: #22364d;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .ps-gp-scope { display: inline-flex; align-items: center; order: 3; flex-basis: 100%; min-width: 0; }
+  .ps-gp-micro {
+    font-size: 9px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
+    color: #5b6872; margin-right: 7px; white-space: nowrap;
+  }
+  .ps-gp-seg { display: inline-flex; min-width: 0; }
+  .ps-gp-seg button {
+    appearance: none; padding: 3px 9px; min-height: 24px; font-size: 10.5px;
+    border: 1px solid #aaaaaa; background: #ffffff; color: #333333; cursor: pointer;
+    white-space: nowrap; max-width: 150px; overflow: hidden; text-overflow: ellipsis;
+  }
+  .ps-gp-seg button:first-child { border-radius: 3px 0 0 3px; }
+  .ps-gp-seg button:last-child { border-radius: 0 3px 3px 0; border-left: 0; }
+  .ps-gp-seg button[aria-pressed="true"] { background: #2d5c94; color: #ffffff; font-weight: 600; }
+  .ps-gp-acts { display: inline-flex; align-items: center; flex: 0 0 auto; }
+  .ps-gp-icb {
+    appearance: none; background: transparent; border: 0; padding: 0; width: 26px; height: 26px;
+    border-radius: 3px; color: #2d5c94; cursor: pointer; line-height: 1;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .ps-gp-icb:hover { background: #e8f0fb; }
+  .ps-gp-icb svg { width: 14px; height: 14px; display: block; }
+  .ps-gp-tabs {
+    display: flex; flex-wrap: wrap; gap: 3px; padding: 5px 4px 0;
+    border-bottom: 1px solid #cccccc; align-items: flex-end;
+  }
+  .ps-gp-tab {
+    appearance: none; display: inline-flex; align-items: center; gap: 5px;
+    padding: 5px 10px 6px; min-height: 26px; font-size: 11px; font-weight: 400; cursor: pointer;
+    border: 1px solid transparent; background: transparent; color: #5c5c5c;
+    margin-bottom: -1px; border-radius: 4px 4px 0 0; white-space: nowrap;
+  }
+  .ps-gp-tab[aria-selected="true"] {
+    border-color: #cccccc; border-bottom-color: #ffffff; background: #ffffff;
+    color: #1a5fb4; font-weight: 600;
+  }
+  .ps-gp-ti { display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 12px; }
+  .ps-gp-main { padding: 9px 10px 11px; min-width: 0; box-sizing: border-box; }
+  .ps-gp-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  /* 60 wide, as on a chart, where the row has the room; five of them and
+     the divider still stand on one row of the side panel (50 each). */
+  .ps-gp-chip {
+    appearance: none; flex: 1 1 50px; min-width: 50px; max-width: 60px; height: 44px;
+    padding: 3px 4px; border: 1px solid #aaaaaa;
+    border-radius: 4px; background: #ffffff; cursor: pointer; display: flex;
+    flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    font-size: 11px; color: #333333;
+  }
+  .ps-gp-chip[aria-pressed="true"] { border-color: #1a5fb4; background: #e8f0fb; color: #1a5fb4; }
+  .ps-gp-ci { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 18px; }
+  .ps-gp-sw {
+    display: inline-block; width: 20px; height: 14px; border-radius: 3px;
+    border: 1px solid rgba(0, 0, 0, 0.3); box-sizing: border-box;
+  }
+  .ps-gp-sw.ps-gp-sw-mixed {
+    background: linear-gradient(135deg, #ffffff 45%, #b9c2cc 45%, #b9c2cc 55%, #ffffff 55%);
+  }
+  .ps-gp-chipdiv { width: 1px; height: 28px; background: #d7d7d7; align-self: center; flex-shrink: 0; margin: 0 1px; }
+  .ps-gp-strip {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 12px;
+    min-height: 48px; box-sizing: border-box; background: #fafafa; border: 1px solid #e8e8e8;
+    border-radius: 4px; margin-top: 8px; font-size: 11px; color: #333333;
+  }
+  .ps-gp-full { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .ps-gp-opts { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+  .ps-gp-hint { flex-basis: 100%; color: #5c5c5c; font-size: 10.5px; line-height: 1.35; }
+  .ps-gp-foot { margin-top: 8px; }
+  .ps-gp-u { color: #5c5c5c; font-size: 11px; white-space: nowrap; }
+  .ps-gp-lab { color: #555555; font-size: 11px; white-space: nowrap; }
+  .ps-gp .ps-gp-strip input[type="number"], .ps-gp .ps-gp-row input[type="number"] {
+    width: 54px; height: 24px; padding: 2px 4px; font-size: 11px; color: #222222;
+    background: #ffffff; border: 1px solid #aaaaaa; border-radius: 3px; text-align: right;
+    box-sizing: border-box; flex: 0 0 auto;
+  }
+  .ps-gp .ps-gp-strip input.ps-gp-sm {
+    width: 96px; height: 24px; padding: 2px 6px; font-size: 11px; color: #222222;
+    background: #ffffff; border: 1px solid #aaaaaa; border-radius: 3px; box-sizing: border-box;
+    flex: 1 1 96px; min-width: 0; max-width: 150px;
+  }
+  .ps-gp .ps-gp-strip input.ps-ltl-when { flex: 1 1 120px; max-width: none; }
+  .ps-gp .ps-gp-strip select {
+    height: 26px; padding: 2px 6px; font-size: 11.5px; color: #222222; background: #ffffff;
+    border: 1px solid #aaaaaa; border-radius: 3px; box-sizing: border-box;
+    flex: 1 1 90px; min-width: 0; max-width: 100%;
+  }
+  .ps-gp input.ps-gp-nameinput {
+    width: 100%; height: 28px; padding: 4px 6px; font-size: 13px; color: #222222;
+    background: #ffffff; border: 1px solid #aaaaaa; border-radius: 3px; box-sizing: border-box;
+  }
+  .ps-gp input.ps-gp-subinput { margin-top: 5px; font-size: 12px; }
+  .ps-gp .ps-gp-strip input[type="range"], .ps-gp .ps-gp-row input[type="range"] {
+    flex: 1 1 80px; min-width: 60px; max-width: 200px; width: auto; height: 24px; margin: 0;
+  }
+  .ps-gp-pair { flex-basis: 100%; display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .ps-gp-pairlab { width: 44px; flex: 0 0 auto; }
+  .ps-gp-opt, .ps-gp-preset {
+    appearance: none; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+    min-height: 26px; background: #ffffff; color: #333333; border: 1px solid #cccccc;
+    border-radius: 3px; cursor: pointer; font-size: 11px;
+  }
+  .ps-gp-preset { padding: 4px 5px; gap: 4px; }
+  .ps-gp-pre { display: inline-flex; align-items: center; }
+  .ps-gp-opt[aria-pressed="true"], .ps-gp-preset[aria-pressed="true"],
+  .ps-gp-shape[aria-pressed="true"] {
+    background: #e8f0fb; color: #1a5fb4; border-color: #1a5fb4; font-weight: 600;
+  }
+  .ps-gp-opt:disabled { color: #8a8f96; cursor: default; }
+  .ps-gp-shape {
+    appearance: none; width: 48px; height: 42px; padding: 2px; display: inline-flex;
+    flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+    background: #ffffff; color: #333333; border: 1px solid #cccccc; border-radius: 3px;
+    cursor: pointer; font-size: 10.5px;
+  }
+  .ps-gp-shape svg { width: 16px; height: 14px; display: block; }
+  .ps-gp-opts.ps-ltl-marks { gap: 4px; }
+  .ps-gp-link {
+    appearance: none; padding: 3px 9px; min-height: 24px; font-size: 11px; color: #1a5fb4;
+    background: #ffffff; border: 1px solid #aaaaaa; border-radius: 3px; cursor: pointer;
+  }
+  .ps-gp-namebox { margin-bottom: 8px; }
+  .ps-gp-row {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap; background: #ffffff;
+    border-radius: 4px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); margin-bottom: 5px;
+    padding: 5px 8px; font-size: 11px;
+  }
+  .ps-gp-ric { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 20px; flex-shrink: 0; }
+  .ps-gp-rl { color: #555555; font-size: 11px; min-width: 30px; flex-shrink: 0; }
+  .ps-gp .ps-gp-row input[type="number"] { width: 46px; }
+  .ps-gp-bi { display: inline-flex; margin-left: auto; }
+  .ps-gp-bi button {
+    appearance: none; width: 24px; height: 24px; padding: 0; border: 1px solid #aaaaaa;
+    background: #ffffff; cursor: pointer; font-size: 12px; color: #222222;
+  }
+  .ps-gp-bi button:first-child { border-radius: 3px 0 0 3px; border-right: 0; font-weight: 700; }
+  .ps-gp-bi button:last-child { border-radius: 0 3px 3px 0; font-style: italic; }
+  .ps-gp-bi button[aria-pressed="true"] { background: #1a5fb4; color: #ffffff; border-color: #1a5fb4; }
+  /* The color row inside a strip or a row: the chip that shows the color
+     in use, then the colors one click away. */
+  .ps-gp-cc { flex: 1 1 100%; min-width: 0; }
+  .ps-gp-row .ps-gp-cc { flex: 1 1 0; }
+  .ps-gp-cc .ps-cc-line { align-items: center; }
+  .ps-gp-cc-small .ps-cc-cur { width: 24px; height: 24px; }
+  .ps-gp-dock { margin-top: 8px; }
+  .ps-gp-dock:empty { display: none; }
+  .ps-gp .ps-ltl-list { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 5px; min-width: 0; }
+  .ps-gp .ps-ltl-list:empty { display: none; }
+  .ps-gp .ps-ltl-row { display: flex; align-items: center; gap: 6px; }
+  .ps-gp .ps-ltl-row input[type="number"] { flex: 1 1 0; width: auto; min-width: 0; }
+  /* The position section, standing in its tab. */
+  .ps-gp-main > #ps-layout-pos-section { padding: 0; border: 0; }
+  body.ps-touch .ps-gp-tab { min-height: 40px; padding: 8px 12px; font-size: 14px; }
+  body.ps-touch .ps-gp-seg button { min-height: 36px; padding: 6px 12px; font-size: 13.5px; }
+  body.ps-touch .ps-gp-icb { width: 44px; height: 44px; }
+  body.ps-touch button.ps-gp-eyebrow { min-height: 28px; font-size: 13px; letter-spacing: 0.04em; }
+  body.ps-touch .ps-gp-opt, body.ps-touch .ps-gp-preset, body.ps-touch .ps-gp-link {
+    min-height: 40px; padding: 8px 14px; font-size: 14px;
+  }
+  body.ps-touch .ps-gp-shape { width: 56px; height: 52px; font-size: 13px; }
+  body.ps-touch .ps-gp-bi button { width: 40px; height: 40px; font-size: 15px; }
+  body.ps-touch .ps-gp .ps-gp-strip input[type="number"],
+  body.ps-touch .ps-gp .ps-gp-row input[type="number"] { width: 68px; height: 40px; font-size: 16px; }
+  body.ps-touch .ps-gp .ps-gp-strip input.ps-gp-sm, body.ps-touch .ps-gp .ps-gp-strip select,
+  body.ps-touch .ps-gp input.ps-gp-nameinput { height: 40px; font-size: 16px; }
+  body.ps-touch .ps-gp .ps-gp-strip input[type="range"],
+  body.ps-touch .ps-gp .ps-gp-row input[type="range"] { height: 40px; }
+  body.ps-touch .ps-gp-lab, body.ps-touch .ps-gp-u, body.ps-touch .ps-gp-hint { font-size: 13px; }
   body.ps-touch .ps-lfold > summary { min-height: 44px; font-size: 12px; }
   body.ps-touch .ps-ltl-partrow { min-height: 44px; font-size: 14.5px; }
   body.ps-touch .ps-ltl-marks button { min-width: 40px; min-height: 40px; }
@@ -6457,6 +6649,15 @@ if (window.navigator.standalone === true) {
            selected that is the page: these two sections. With an item
            selected they step aside, and come back on a click on the empty
            page, on Escape, or from the Page and guides button below. -->
+      <!-- With something selected this bar is the panel's heading, the
+           way Chart editing is beside a chart. Done clears the selection,
+           exactly as Escape and a click on the empty page do, and the page
+           settings come back. -->
+      <div class="ps-dock-bar ps-layout-pageback" id="ps-layout-pageback" style="display:none;">
+        <span class="ps-dock-bar-label">Layout editing</span>
+        <button type="button" class="ps-btn" id="ps-layout-show-page"
+                data-tip="Clear the selection and show the page settings (Escape)">Done</button>
+      </div>
       <div id="ps-layout-page-sections">
       <div class="ps-inspector-section">
         <span class="ps-inspector-section-title">Page</span>
@@ -6623,7 +6824,7 @@ if (window.navigator.standalone === true) {
                Distribute across / Distribute down were removed the same
                day: "I've used this in a lot of different scenarios, and I
                just don't quite see the utility in it." -->
-          <div class="ps-inspector-align" aria-label="Align selected items"
+          <div class="ps-inspector-align" role="group" aria-label="Align selected items"
                style="display:none;">
             <button type="button" class="ps-btn" data-ctx-align="left">Left</button>
             <button type="button" class="ps-btn" data-ctx-align="hcenter">Center</button>
@@ -7134,129 +7335,17 @@ if (window.navigator.standalone === true) {
             line adds one. The corner handle scales the whole drawing.
           </div>
         </div>
-        <!-- A timeline's panel shows what was clicked (Nov 2026). The
-             timeline as a whole: a hint, the Add buttons, text size, color
-             and the table. One of its parts (a click on a mark, a phase, a
-             group name, the axis; a tick, a band or the line of the
-             hand-built kind): that part's fields and a way back. The same
-             controls as before, a few at a time. -->
-        <div class="ps-inspector-section" id="ps-layout-timeline-section"
+        <!-- A timeline's panel is the charts' panel (Nov 2026; Torry: "when
+             I click on a bar ... larger buttons ... I'm really looking for
+             consistency here"): a title bar that says what was clicked,
+             tabs, a row of buttons with a picture and a word, and one
+             strip under them. The shell builds it for whatever is open
+             (layGpBuild): the timeline as a whole, or one event, phase,
+             group, axis, tick, band or line. -->
+        <div class="ps-inspector-section ps-gp-section" id="ps-layout-timeline-section"
              style="display:none;">
-          <button type="button" class="ps-ltl-back" id="ps-ltl-back" style="display:none;"
-                  data-tip="Back to the whole timeline (Escape, from the figure)"><span aria-hidden="true">&lsaquo;</span> Timeline</button>
-          <span class="ps-inspector-section-title" id="ps-ltl-title">Timeline</span>
-          <div id="ps-ltl-main">
-            <div class="ps-loader-hint" id="ps-ltl-hint">Click a part of the timeline to change it.</div>
-            <div class="ps-ltl-acts" id="ps-ltl-acts-plan">
-              <button type="button" class="ps-btn" id="ps-ltl-add-event">Add event</button>
-              <button type="button" class="ps-btn" id="ps-ltl-add-phase">Add phase</button>
-              <button type="button" class="ps-btn" id="ps-ltl-add-row">Add group</button>
-            </div>
-            <div class="ps-ltl-acts" id="ps-ltl-acts-free">
-              <button type="button" class="ps-btn" id="ps-ltl-add-tick">Add tick</button>
-              <button type="button" class="ps-btn" id="ps-ltl-add-band">Add band</button>
-            </div>
-            <div class="ps-inspector-field ps-ltx-row">
-              <span class="ps-layout-field-label" id="ps-ltl-size-label">Text size</span>
-              <input id="ps-ltl-size" type="range" min="8" max="24" step="1"
-                     aria-labelledby="ps-ltl-size-label">
-              <input id="ps-ltl-size-num" type="number" min="8" max="24"
-                     step="1" aria-label="Timeline text size in pixels">
-            </div>
-            <!-- The color of the line and of every name with none of its
-                 own: the charts' color row, built by the shell. -->
-            <div class="ps-inspector-field ps-cc" id="ps-ltl-cc"></div>
-            <div class="ps-inspector-field ps-ltx-row" id="ps-ltl-labels-row">
-              <span class="ps-layout-field-label" id="ps-ltl-labels-label">Labels</span>
-              <div class="ps-lunit-seg" role="group" aria-labelledby="ps-ltl-labels-label">
-                <button type="button" data-ltl-labels="above" aria-pressed="false">Above</button>
-                <button type="button" data-ltl-labels="below" aria-pressed="false">Below</button>
-              </div>
-            </div>
-            <div class="ps-ltl-acts" id="ps-ltl-table-row">
-              <button type="button" class="ps-btn" id="ps-ltl-edit-table">Edit as a table&hellip;</button>
-            </div>
-          </div>
-          <!-- One event, phase, group, tick or band: built by the shell
-               for the part that is open. -->
-          <div id="ps-ltl-part" style="display:none;"></div>
-          <!-- The time axis of a timeline that keeps its table. -->
-          <div id="ps-ltl-axis" style="display:none;">
-            <div class="ps-inspector-field ps-ltx-row">
-              <span class="ps-layout-field-label" id="ps-ltl-ax-unit-label">Unit</span>
-              <input id="ps-ltl-ax-unit" type="text" maxlength="24" spellcheck="false"
-                     autocomplete="off" aria-labelledby="ps-ltl-ax-unit-label">
-              <div class="ps-lunit-seg" role="group" aria-label="Numbers under the ticks">
-                <button type="button" data-ltl-format="prefix" aria-pressed="false">Day 7</button>
-                <button type="button" data-ltl-format="number" aria-pressed="false">7</button>
-                <button type="button" data-ltl-format="none" aria-pressed="false">None</button>
-              </div>
-            </div>
-            <div class="ps-inspector-field" role="group" aria-labelledby="ps-ltl-ax-range-label">
-              <span class="ps-layout-field-label" id="ps-ltl-ax-range-label">From, to, a tick every</span>
-              <div class="ps-ltl-row ps-ltl-axis">
-                <input id="ps-ltl-ax-start" type="number" step="any" aria-label="Axis starts at">
-                <span class="ps-ltl-to">to</span>
-                <input id="ps-ltl-ax-end" type="number" step="any" aria-label="Axis ends at">
-                <span class="ps-ltl-to">every</span>
-                <input id="ps-ltl-ax-step" type="number" step="any" min="0"
-                       aria-label="A tick every">
-              </div>
-            </div>
-            <div class="ps-inspector-field">
-              <span class="ps-layout-field-label" id="ps-ltl-breaks-label">Breaks in time</span>
-              <div id="ps-ltl-breaks" class="ps-ltl-list" role="group"
-                   aria-labelledby="ps-ltl-breaks-label"></div>
-              <div class="ps-ltl-acts">
-                <button type="button" class="ps-btn" id="ps-ltl-add-break">Add break</button>
-              </div>
-            </div>
-          </div>
-          <!-- The line's own look. Folded under the axis (most timelines
-               never touch it), flat when the line of a hand-built timeline
-               is the part that is open, folded again for several timelines. -->
-          <details class="ps-lfold ps-lfold-inner" id="ps-ltl-linefold" style="display:none;">
-            <summary>Line and ticks <span class="ps-lfold-val" id="ps-ltl-linefold-val"></span></summary>
-            <div class="ps-inspector-field ps-ltx-row">
-              <span class="ps-layout-field-label" id="ps-ltl-ends-label">Ends</span>
-              <div class="ps-lunit-seg" role="group" aria-labelledby="ps-ltl-ends-label">
-                <button type="button" data-ltl-ends="plain" aria-pressed="false">Plain</button>
-                <button type="button" data-ltl-ends="arrow" aria-pressed="false">Arrow</button>
-              </div>
-            </div>
-            <div class="ps-inspector-field ps-ltx-row">
-              <span class="ps-layout-field-label" id="ps-ltl-width-label">Line</span>
-              <input id="ps-ltl-width" type="range" min="0.5" max="4" step="0.5"
-                     aria-labelledby="ps-ltl-width-label">
-              <input id="ps-ltl-width-num" type="number" min="0.5" max="4"
-                     step="0.5" aria-label="Line width in pixels">
-            </div>
-            <div class="ps-inspector-field ps-ltx-row">
-              <span class="ps-layout-field-label" id="ps-ltl-tickw-label">Ticks</span>
-              <input id="ps-ltl-tickw" type="range" min="0.5" max="6" step="0.5"
-                     aria-labelledby="ps-ltl-tickw-label">
-              <input id="ps-ltl-tickw-num" type="number" min="0.5" max="6"
-                     step="0.5" aria-label="Tick width in pixels, all ticks">
-            </div>
-            <div class="ps-inspector-field ps-ltx-row">
-              <span class="ps-layout-field-label" id="ps-ltl-tickl-label">Length</span>
-              <input id="ps-ltl-tickl" type="range" min="4" max="40" step="1"
-                     aria-labelledby="ps-ltl-tickl-label">
-              <input id="ps-ltl-tickl-num" type="number" min="4" max="40"
-                     step="1" aria-label="Tick length in pixels">
-            </div>
-          </details>
+          <div id="ps-ltl-part"></div>
         </div>
-        <!-- Every part as a list: the keyboard's way to a part, and the way
-             to a mark too small to click. -->
-        <details class="ps-inspector-section ps-lfold" id="ps-ltl-partsfold" style="display:none;">
-          <summary>Parts <span class="ps-lfold-val" id="ps-ltl-parts-count"></span></summary>
-          <ul id="ps-ltl-parts" class="ps-ltl-parts"></ul>
-        </details>
-      </div>
-      <div class="ps-layout-pageback" id="ps-layout-pageback" style="display:none;">
-        <button type="button" id="ps-layout-show-page"
-                data-tip="Clears the selection and shows the page settings, like a click on the empty page (Escape)">Page and guides<span aria-hidden="true"> &rsaquo;</span></button>
       </div>
       <!-- The Layers list (Oct 2026, from the Illustrations app): every
            item front to back, with an eye, a lock, its name and forward
@@ -8877,6 +8966,6 @@ if (window.navigator.standalone === true) {
 <script src="lib/svg2pdf.umd.min.4ada250f50.js"></script>
 <script src="lib/graphbuilder2.min.98cee416c0.js"></script>
 <script src="lib/ps-tours.9fc7ad2e97.js"></script>
-<script src="lib/ps-shell.251e206311.js"></script>
+<script src="lib/ps-shell.61513a0f21.js"></script>
 </body>
 </html>
