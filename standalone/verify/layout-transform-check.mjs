@@ -154,8 +154,8 @@ ok(!('gradient' in (await item('d1'))), 'None drops the gradient');
 console.log('case 4: a timeline turns; the fields survive the round trip; undo');
 await page.evaluate(() => window.PS_SHELL.selectLayoutItems(['tl']));
 await page.waitForTimeout(250);
-// A timeline's position, opacity and turn are folded under its own settings.
-await page.click('#ps-layout-pos-section > summary');
+// A timeline's position, opacity and turn are the Position tab of its panel.
+await page.click('#ps-ltl-part [data-gp-tab="position"]');
 await page.waitForTimeout(200);
 await setNum('#ps-ctx-lturn-num', '10');
 ok((await item('tl')).turn === 10 && await page.evaluate(sel => document.querySelector(sel + ' svg').style.transform, itemNode('tl')) === 'rotate(10deg)',

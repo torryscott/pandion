@@ -61,6 +61,20 @@ if (await page.locator('#ps-welcome').isVisible().catch(() => false)) {
 await page.evaluate(() => { window.PS_SHELL.addLayout(); window.PS_SHELL.setWorkspace('layout'); });
 await page.waitForTimeout(400);
 const wait = ms => page.waitForTimeout(ms);
+// The timeline's panel is the charts' panel (Nov 2026): tabs, a row of
+// buttons, and the one strip of the button that is pressed. This opens a
+// tab and a button the way a person does, by clicking them.
+async function gp(tab, chip) {
+    if (tab) {
+        const t = page.locator('#ps-ltl-part [data-gp-tab="' + tab + '"]');
+        if (await t.count() && await t.getAttribute('aria-selected') !== 'true') await t.click();
+    }
+    if (chip) {
+        const c = page.locator('#ps-ltl-part [data-gp-chip="' + chip + '"]');
+        if (await c.getAttribute('aria-pressed') !== 'true') await c.click();
+    }
+    await page.waitForTimeout(80);
+}
 const items = () => page.evaluate(() => window.PS_SHELL.chart().items);
 const timelines = async () => (await items()).filter(i => i.kind === 'timeline');
 const node = id => '.ps-litem[data-item-id="' + id + '"]';
@@ -144,9 +158,11 @@ d = await drawn(tl.id);
 ok(tl.plan.events[1].when === '16', 'Open field dropped over Day 16 now happens at 16 (' + tl.plan.events[1].when + ')');
 ok(Math.abs(d.marks.find(m => m.idx === 1).cx - d.axis.find(a => a.s === 'Day 16').cx) < 1.5,
    'its mark stands on the tick numbered Day 16');
+await gp('mark', 'when');
 ok(await page.evaluate(() => { const p = window.PS_SHELL.timelinePart(); return !!p && p.kind === 'event' && p.idx === 1 &&
+       document.getElementById('ps-ltl-title').textContent === 'Event - Open field' &&
        document.querySelector('#ps-ltl-part [data-ltl-ev="when"]').value === '16'; }),
-   'the rail shows that event, at 16');
+   'the panel shows that event, and its When says 16');
 await page.click('#ps-lundo');
 await wait(350);
 tl = (await timelines()).find(t => t.id === tl.id);
@@ -159,6 +175,7 @@ const x19 = (await drawn(tl.id)).marks.find(m => m.idx === 1).cx;
 // The axis has a panel of its own (a click on the line, or the Parts list).
 await page.evaluate(id => window.PS_SHELL.selectTimelinePart(id, 'axis', -1), tl.id);
 await wait(200);
+await gp('axis', 'range');
 await page.fill('#ps-ltl-ax-end', '28');
 await page.keyboard.press('Enter');
 await wait(400);
@@ -191,14 +208,15 @@ ok(tl.plan.phases[3].to === 26 && tl.plan.phases[3].from === 19 &&
    'the end of Testing dragged to Day 26 ends the phase at 26, and the block ends on that tick');
 ok(await page.evaluate(() => { const p = window.PS_SHELL.timelinePart(); return !!p && p.kind === 'phase' && p.idx === 3; }),
    'and the phase whose end was dragged is the part open in the rail');
+await gp('phase', 'when');
 await page.fill('#ps-ltl-part input[data-ltl-ph="to"]', '22');
-await page.keyboard.press('Tab');
+await page.keyboard.press('Shift+Tab');
 await wait(350);
 tl = (await timelines()).find(t => t.id === tl.id);
-ok(tl.plan.phases[3].to === 22, 'and typed back to 22 in the rail');
+ok(tl.plan.phases[3].to === 22, 'and typed back to 22 in the panel, under When');
 ok(await page.evaluate(() => { const a = document.activeElement; const w = a && a.closest && a.closest('#ps-ltl-part .ps-ltl-partbox');
-       return !!w && a.isConnected && w.getAttribute('data-idx') === '3' && a.getAttribute('data-cc-tab') === 'fill'; }),
-   'Tab out of the field lands on the next control of the same phase (the fields were not rebuilt under it)');
+       return !!w && a.isConnected && w.getAttribute('data-idx') === '3' && a.getAttribute('data-ltl-ph') === 'from'; }),
+   'Shift+Tab out of the field lands on the field before it, of the same phase (the fields were not rebuilt under it)');
 
 console.log('case 5: repeated events get a bracket; marks and colors');
 d = await drawn(tl.id);
@@ -209,6 +227,7 @@ ok(inj && Math.abs(inj.cx - (injMarks[0].cx + injMarks[13].cx) / 2) < 2,
    'its name is centred on the bracket');
 await page.evaluate(id => window.PS_SHELL.selectTimelinePart(id, 'event', 1), tl.id);
 await wait(200);
+await gp('mark', 'shape');
 await page.focus('#ps-ltl-part [data-ltl-ev="marker"][data-v="dot"]');
 await page.keyboard.press('Enter');
 await wait(350);
@@ -218,7 +237,7 @@ ok(await page.evaluate(() => { const a = document.activeElement; const w = a && 
    'the mark buttons keep the keyboard after a choice');
 tl = (await timelines()).find(t => t.id === tl.id);
 d = await drawn(tl.id);
-ok(tl.plan.events[1].marker === 'dot' && d.circles === 1, 'the rail turns Open field into a dot');
+ok(tl.plan.events[1].marker === 'dot' && d.circles === 1, 'Shape turns Open field into a dot');
 ok(d.polys.filter(f => f === '#22364d').length >= 15,
    'the injections are arrows and Tissue a triangle, in the timeline\'s ink');
 
@@ -278,15 +297,13 @@ await page.mouse.click(drugBlock.cx, drugBlock.cy);
 await wait(500);
 ok(await page.evaluate(() => { const p = document.getElementById('ps-lcolorpop'), part = window.PS_SHELL.timelinePart();
        return (!p || p.style.display === 'none') && !!part && part.kind === 'phase' && part.idx === 2 &&
-              document.getElementById('ps-ltl-ph-name-2').value === 'Drug treatment'; }),
-   'a single click on a phase opens that phase in the rail (it used to open a color card)');
-await page.click('#ps-ltl-cc-cur');
-await wait(300);
+              document.getElementById('ps-ltl-title').textContent === 'Phase - Drug treatment' &&
+              window.PS_SHELL.timelinePanel().tab === 'phase'; }),
+   'a single click on a phase opens that phase in the panel, on its Phase tab (it used to open a color card)');
+await gp('phase', 'fill');
 ok(await page.evaluate(() => { const p = document.getElementById('ps-lcolorpop'), d = document.querySelector('#ps-ltl-cc-dock .ps-lcp');
        return (!p || p.style.display === 'none') && !!d && d.getClientRects().length > 0; }),
-   'its color picker opens in the panel, under the row, from the chip beside its fills');
-await page.click('#ps-ltl-cc-cur');
-await wait(250);
+   'its color picker stands in the panel, under the Fill strip, with no card and no further click');
 // the hand-built kind
 await page.evaluate(() => window.PS_SHELL.runCommand('insert-timeline'));
 await wait(400);
@@ -303,6 +320,7 @@ await page.keyboard.press('Enter');
 await wait(350);
 free = (await timelines()).find(t => t.id === free.id);
 ok(free.ticks[1].label === 'Surgery', 'a hand-built tick label is edited the same way');
+await gp('tick', 'place');
 await page.fill('#ps-ltl-part input[data-ltl-tick="pos"]', '50');
 await page.keyboard.press('Enter');
 await wait(350);
@@ -354,18 +372,21 @@ ok(Math.abs(phaseOf('Active drug').x - phaseOf('Placebo').x) < 0.5 && Math.abs(p
 ok(d.rows[0].x + d.rows[0].w <= phaseOf('Screening').x + 0.5, 'the names sit left of the axis');
 await page.evaluate(id => window.PS_SHELL.selectLayoutItems([id]), clin.id);
 await wait(250);
+await gp('parts');
 ok(await page.evaluate(() => document.querySelectorAll('#ps-ltl-parts [data-ltl-part="row"]').length === 2 &&
        document.querySelectorAll('#ps-ltl-parts [data-ltl-part="phase"]').length === 4),
-   'the Parts list of the rail names the two groups and the four phases');
+   'the Parts tab of the panel names the two groups and the four phases');
 await page.evaluate(id => window.PS_SHELL.selectTimelinePart(id, 'phase', 0), clin.id);
 await wait(200);
+await gp('phase', 'group');
 ok(await page.evaluate(() => Array.from(document.querySelectorAll('#ps-ltl-part select[data-ltl-ph="row"] option')).map(o => o.textContent).join('|') === 'On the axis|Drug|Placebo'),
-   'and a phase\'s panel offers them as its row');
+   'and a phase\'s panel offers them under Group, a button it has only where the timeline has groups');
 
 console.log('case 11: Edit as a table reopens the form and updates in place');
 await page.evaluate(id => window.PS_SHELL.selectLayoutItems([id]), tl.id);
 await wait(250);
 const place = (({ x, y, w }) => ({ x, y, w }))(tl);
+await gp('timeline', 'table');
 await page.click('#ps-ltl-edit-table');
 await wait(400);
 const dlg = await page.evaluate(() => ({

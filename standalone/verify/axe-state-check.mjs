@@ -302,9 +302,11 @@ contract(await page.evaluate(() =>
     document.getElementById('ps-lpath-brush-rows').style.display === ''),
     'the Drawing rail shows its brush rows for a brushed path');
 await audit('Drawing rail');
-// A timeline that keeps its table (Nov 2026): its rail with every list
-// filled (events, phases, a break in time, two groups), and its table
-// reopened in the wizard dialog.
+// A timeline that keeps its table (Nov 2026), with everything it can hold
+// (events, phases, a break in time, two groups), and its table reopened in
+// the wizard dialog. Its panel is the charts' panel: a title bar, tabs, a
+// row of buttons and the one strip of the button that is pressed. Every
+// tab and every button of every kind of part is a state of its own here.
 await page.evaluate(() => {
     const c = window.PS_SHELL.chart();
     c.items.push({ id: 'axeplan', kind: 'timeline', x: 60, y: 420, w: 520, h: 84, fontSize: 11,
@@ -318,52 +320,113 @@ await page.evaluate(() => {
     window.PS_SHELL.selectLayoutItems(['axeplan']);
 });
 await page.waitForTimeout(250);
-// The rail shows what was clicked (Nov 2026): the timeline as a whole with
-// its two folds open, then each kind of part on its own.
-await page.evaluate(() => {
-    ['ps-ltl-partsfold', 'ps-layout-pos-section'].forEach(id => { const d = document.getElementById(id); if (d && !d.open) d.open = true; });
-});
-await page.waitForTimeout(150);
-contract(await page.evaluate(() =>
-    document.getElementById('ps-ltl-main').style.display === '' &&
-    document.getElementById('ps-ltl-add-event').getClientRects().length > 0 &&
-    document.getElementById('ps-layout-page-sections').style.display === 'none' &&
-    document.querySelectorAll('#ps-ltl-parts [data-ltl-part]').length === 7 &&
-    document.getElementById('ps-ctx-lx').getClientRects().length > 0),
-    'the Timeline rail: the Add buttons, the Parts list (axis, two events, two phases, two groups) and Position and size, opened');
-await audit('Planned timeline rail');
-const partPanel = async (kind, idx, label, ready) => {
-    await page.evaluate(([kind, idx]) => window.PS_SHELL.selectTimelinePart('axeplan', kind, idx), [kind, idx]);
-    await page.waitForTimeout(200);
+// One view of the panel: the part (null for the whole timeline), then the
+// tab and the button, opened by clicking them.
+const tlView = async (id, kind, idx, tab, chip, label, ready) => {
+    await page.evaluate(([id, kind, idx]) => window.PS_SHELL.selectTimelinePart(id, kind, idx), [id, kind, idx]);
+    await page.waitForTimeout(120);
+    if (tab) {
+        const t = page.locator('#ps-ltl-part [data-gp-tab="' + tab + '"]');
+        if (await t.count() && await t.getAttribute('aria-selected') !== 'true') await t.click();
+    }
+    if (chip) {
+        const c = page.locator('#ps-ltl-part [data-gp-chip="' + chip + '"]');
+        if (await c.getAttribute('aria-pressed') !== 'true') await c.click();
+    }
+    await page.waitForTimeout(150);
+    contract(await page.evaluate(([tab, chip]) => {
+        const v = window.PS_SHELL.timelinePanel();
+        const strips = document.querySelectorAll('#ps-ltl-part .ps-gp-strip');
+        return !!v && (!tab || v.tab === tab) && (!chip || v.chip === chip) &&
+               strips.length === (v.chip ? 1 : 0) &&
+               (!v.chip || strips[0].getAttribute('data-gp-strip') === v.chip);
+    }, [tab, chip]), label + ': that tab and button show, with one strip');
     contract(await page.evaluate(ready), label);
 };
-await partPanel('event', 1, 'the event panel: name, when, five marks, three sizes, colors, a row choice and Delete',
-    () => document.getElementById('ps-ltl-ev-name-1').value === 'Doses' &&
-          document.querySelectorAll('#ps-ltl-part [data-ltl-ev="marker"]').length === 5 &&
-          document.querySelectorAll('#ps-ltl-part [data-ltl-size] input[type="range"]').length === 3 &&
-          document.querySelectorAll('#ps-ltl-part [data-ltl-ev="ink"]').length === 12 &&
-          !!document.querySelector('#ps-ltl-part [data-cc-auto]') &&
-          document.querySelector('#ps-ltl-part [data-ltl-ev="row"]').value === 'Drug' &&
+const P = 'axeplan';
+await tlView(P, null, -1, 'timeline', 'add', 'the Timeline panel, Add',
+    () => document.getElementById('ps-ltl-title').textContent === 'Timeline' &&
+          Array.from(document.querySelectorAll('#ps-ltl-part [data-gp-tab]')).map(t => t.textContent).join(',') === 'Timeline,Parts,Position' &&
+          document.getElementById('ps-ltl-add-event').getClientRects().length > 0 &&
+          document.getElementById('ps-layout-page-sections').style.display === 'none' &&
+          document.getElementById('ps-layout-show-page').getClientRects().length > 0);
+await audit('Planned timeline panel');
+await tlView(P, null, -1, 'timeline', 'text', 'the Timeline panel, Text',
+    () => document.getElementById('ps-ltl-size').getClientRects().length > 0);
+await audit('Planned timeline panel, text size');
+await tlView(P, null, -1, 'timeline', 'color', 'the Timeline panel, Color with the picker under it',
+    () => !!document.querySelector('#ps-ltl-tlcc-dock .ps-lcp') &&
+          document.querySelectorAll('#ps-ltl-part [data-ltl-color]').length === 15);
+await audit('Planned timeline panel, color');
+await tlView(P, null, -1, 'parts', null, 'the Parts tab: axis, two events, two phases, two groups',
+    () => document.querySelectorAll('#ps-ltl-parts [data-ltl-part]').length === 7);
+await audit('Planned timeline panel, parts');
+await tlView(P, null, -1, 'position', null, 'the Position tab holds the position section',
+    () => { const x = document.getElementById('ps-ctx-lx'); return x.getClientRects().length > 0 && !!x.closest('#ps-ltl-part'); });
+await audit('Planned timeline panel, position');
+await tlView(P, null, -1, 'timeline', 'add', 'the Timeline panel again', () => true);
+
+await tlView(P, 'event', 1, 'mark', 'when', 'the event panel: Mark, When',
+    () => document.getElementById('ps-ltl-title').textContent === 'Event - Doses' &&
+          document.getElementById('ps-ltl-ev-when-1').value === '4-10' &&
+          !!document.querySelector('#ps-ltl-part .ps-gp-icb') &&
           document.getElementById('ps-layout-layers-section').style.display === 'none' &&
           document.querySelectorAll('.ps-litem [data-role="lay-part-halo"]').length === 1);
 await audit('Timeline event panel');
-await partPanel('phase', 1, 'the phase panel: name, from and to, fills, a row choice and Delete',
-    () => document.getElementById('ps-ltl-ph-name-1').value === 'Treatment' &&
-          document.querySelectorAll('#ps-ltl-part [data-ltl-ph="fillto"]').length === 18 &&
-          document.querySelectorAll('#ps-ltl-part [data-cc-tab]').length === 2);
+await tlView(P, 'event', 1, 'mark', 'group', 'the event panel: Group',
+    () => document.querySelector('#ps-ltl-part [data-ltl-ev="row"]').value === 'Drug');
+await audit('Timeline event panel, group');
+await tlView(P, 'event', 1, 'mark', 'shape', 'the event panel: Shape, five marks, Applies to',
+    () => document.querySelectorAll('#ps-ltl-part [data-ltl-ev="marker"]').length === 5 &&
+          document.querySelectorAll('#ps-ltl-part [data-gp-scope]').length === 2);
+await audit('Timeline event panel, shape');
+await tlView(P, 'event', 1, 'mark', 'color', 'the event panel: Color, Auto and the standard twelve, the picker docked',
+    () => document.querySelectorAll('#ps-ltl-part [data-ltl-ev="ink"]').length === 12 &&
+          !!document.querySelector('#ps-ltl-part [data-cc-auto]') &&
+          !!document.querySelector('#ps-ltl-cc-dock .ps-lcp'));
+await audit('Timeline event panel, color');
+await tlView(P, 'event', 1, 'mark', 'size', 'the event panel: Size',
+    () => document.querySelectorAll('#ps-ltl-part [data-ltl-size] input[type="range"]').length === 2 &&
+          !!document.querySelector('#ps-ltl-part [data-ltl-ev="usual"]'));
+await audit('Timeline event panel, size');
+await tlView(P, 'event', 1, 'mark', 'line', 'the event panel: Line, for an event that repeats',
+    () => document.querySelectorAll('#ps-ltl-part [data-ltl-ev="linewset"]').length === 5 &&
+          !!document.querySelector('#ps-ltl-part [data-ltl-ev="linew"]'));
+await audit('Timeline event panel, line');
+await tlView(P, 'event', 1, 'label', null, 'the event panel: Label, the name, Size with B and I, Color',
+    () => document.getElementById('ps-ltl-ev-name-1').value === 'Doses' &&
+          !!document.querySelector('#ps-ltl-part [data-gp-text="size"]') &&
+          !!document.querySelector('#ps-ltl-part [data-gp-text="bold"]') &&
+          document.querySelectorAll('#ps-ltl-part [data-ltl-ev="textink"]').length === 12);
+await audit('Timeline event panel, label');
+await page.click('#ps-ltl-part [data-gp-scope="all"]');
+await page.waitForTimeout(150);
+contract(await page.evaluate(() => window.PS_SHELL.timelinePanel().all === true &&
+    document.querySelector('#ps-ltl-part [data-gp-scope="all"]').getAttribute('aria-pressed') === 'true'),
+    'Applies to: All text is pressed');
+await audit('Timeline event panel, label for all text');
+await page.click('#ps-ltl-part [data-gp-scope="this"]');
+await page.waitForTimeout(120);
+
+await tlView(P, 'phase', 1, 'phase', 'when', 'the phase panel: Phase, When',
+    () => document.getElementById('ps-ltl-title').textContent === 'Phase - Treatment' &&
+          document.querySelector('#ps-ltl-part [data-ltl-ph="from"]').value === '4');
 await audit('Timeline phase panel');
-// The color picker the chip opens under the row, in both of its views, and
-// the text color of the phase with its Auto choice.
-await page.click('#ps-ltl-cc-cur');
-await page.waitForTimeout(200);
+await tlView(P, 'phase', 1, 'phase', 'corner', 'the phase panel: Corner',
+    () => !!document.querySelector('#ps-ltl-part [data-ltl-ph="corner"]'));
+await audit('Timeline phase panel, corner');
+// The color picker under the Fill strip, in both of its views, and the
+// text color of the phase with its Auto choice.
+await tlView(P, 'phase', 1, 'phase', 'fill', 'the phase panel: Fill, six fills and the standard twelve',
+    () => document.querySelectorAll('#ps-ltl-part [data-ltl-ph="fillto"]').length === 18);
 contract(await page.evaluate(() => {
     const d = document.querySelector('#ps-ltl-cc-dock .ps-lcp');
     return !!d && d.querySelector('.ps-lcp-sv').getClientRects().length > 0 &&
            d.querySelector('.ps-lcp-hue').getClientRects().length > 0 &&
            d.querySelector('.ps-lcp-light').getClientRects().length > 0 &&
            d.querySelector('.ps-lcp-hex').value === '#fbe9c0' &&
-           document.getElementById('ps-ltl-cc-cur').getAttribute('aria-expanded') === 'true'; }),
-    'the color picker docked under the row: the square, hue, lightness and the hex of the fill');
+           !document.getElementById('ps-ltl-cc-cur').hasAttribute('aria-expanded'); }),
+    'the color picker docked under the strip: the square, hue, lightness and the hex of the fill');
 await audit('Timeline phase panel, color picker');
 await page.click('#ps-ltl-cc-dock [data-lcp-tab="swatches"]');
 await page.waitForTimeout(150);
@@ -373,27 +436,54 @@ contract(await page.evaluate(() => document.querySelectorAll('#ps-ltl-cc-dock .p
     'its Swatches view: the standard twelve and twelve hues in eight shades');
 await audit('Timeline phase panel, swatches');
 await page.click('#ps-ltl-cc-dock [data-lcp-tab="hsv"]');
-await page.click('#ps-ltl-part [data-cc-tab="text"]');
-await page.waitForTimeout(150);
-contract(await page.evaluate(() => { const a = document.querySelector('#ps-ltl-part [data-cc-auto]');
-    return !!a && a.getAttribute('aria-pressed') === 'true' &&
-           document.querySelectorAll('#ps-ltl-part [data-ltl-ph="textink"]').length === 12; }),
-    'the text color of the phase: Auto and the standard twelve');
+await tlView(P, 'phase', 1, 'label', null, 'the phase panel: Label, the text color with Auto and the standard twelve',
+    () => { const a = document.querySelector('#ps-ltl-part [data-cc-auto]');
+            return !!a && a.getAttribute('aria-pressed') === 'true' &&
+                   document.getElementById('ps-ltl-ph-name-1').value === 'Treatment' &&
+                   document.querySelectorAll('#ps-ltl-part [data-ltl-ph="textink"]').length === 12; });
 await audit('Timeline phase panel, text color');
-await page.click('#ps-ltl-part [data-cc-tab="fill"]');
-await page.click('#ps-ltl-cc-cur');
-await page.waitForTimeout(150);
-await partPanel('row', 0, 'the group panel: name, Move up greyed, Move down, Delete',
+
+await tlView(P, 'row', 0, null, 'name', 'the group panel: Name (no tabs)',
     () => document.getElementById('ps-ltl-rw-name-0').value === 'Drug' &&
-          document.querySelector('#ps-ltl-part [data-ltl-rw="up"]').disabled);
+          document.querySelectorAll('#ps-ltl-part [data-gp-tab]').length === 0);
 await audit('Timeline group panel');
-await partPanel('axis', -1, 'the axis panel: unit, range, the break, and the line settings opened',
-    () => { const d = document.getElementById('ps-ltl-linefold'); if (d && !d.open) d.open = true;
-            return document.getElementById('ps-ltl-ax-unit').value === 'Day' &&
-                   document.querySelectorAll('#ps-ltl-breaks .ps-ltl-item').length === 1 &&
-                   document.querySelector('[data-ltl-ends]').getClientRects().length > 0; });
+await tlView(P, 'row', 0, null, 'order', 'the group panel: Order, Move up greyed for the first',
+    () => document.querySelector('#ps-ltl-part [data-ltl-rw="up"]').disabled &&
+          !document.querySelector('#ps-ltl-part [data-ltl-rw="down"]').disabled);
+await audit('Timeline group panel, order');
+
+await tlView(P, 'axis', -1, 'axis', 'range', 'the axis panel: Axis, Range',
+    () => document.getElementById('ps-ltl-title').textContent === 'Axis' &&
+          document.getElementById('ps-ltl-ax-end').value === '20' &&
+          !document.querySelector('#ps-ltl-part .ps-gp-icb'));
 await audit('Timeline axis panel');
-// The hand-built kind: a tick and a band.
+await tlView(P, 'axis', -1, 'axis', 'step', 'the axis panel: Step',
+    () => document.getElementById('ps-ltl-ax-step').value === '2');
+await audit('Timeline axis panel, step');
+await tlView(P, 'axis', -1, 'axis', 'unit', 'the axis panel: Unit and what the numbers say',
+    () => document.getElementById('ps-ltl-ax-unit').value === 'Day' &&
+          document.querySelectorAll('#ps-ltl-part [data-ltl-format]').length === 3);
+await audit('Timeline axis panel, unit');
+await tlView(P, 'axis', -1, 'axis', 'breaks', 'the axis panel: Breaks, the one break',
+    () => document.querySelectorAll('#ps-ltl-breaks .ps-ltl-item').length === 1);
+await audit('Timeline axis panel, breaks');
+await tlView(P, 'axis', -1, 'line', 'width', 'the axis panel: Line, Width with its presets',
+    () => document.querySelectorAll('#ps-ltl-part [data-ltl-lw="set"]').length === 5 &&
+          !!document.getElementById('ps-ltl-width'));
+await audit('Timeline axis panel, line width');
+await tlView(P, 'axis', -1, 'line', 'ticks', 'the axis panel: Line, Ticks',
+    () => !!document.getElementById('ps-ltl-tickl') && !!document.getElementById('ps-ltl-tickw'));
+await audit('Timeline axis panel, ticks');
+await tlView(P, 'axis', -1, 'line', 'ends', 'the axis panel: Line, Ends',
+    () => document.querySelector('[data-ltl-ends="arrow"]').getAttribute('aria-pressed') === 'true');
+await audit('Timeline axis panel, ends');
+await tlView(P, 'axis', -1, 'numbers', null, 'the axis panel: Numbers, size and color',
+    () => !!document.querySelector('#ps-ltl-part [data-ltl-ax="numsize"]') &&
+          document.querySelectorAll('#ps-ltl-part [data-ltl-ax="numink"]').length === 15);
+await audit('Timeline axis panel, numbers');
+await tlView(P, 'axis', -1, 'axis', 'range', 'the axis panel again', () => true);
+
+// The hand-built kind: the timeline, a tick, a band and the line.
 await page.evaluate(() => {
     const c = window.PS_SHELL.chart();
     c.items.push({ id: 'axefree', kind: 'timeline', x: 60, y: 560, w: 360, h: 84, fontSize: 11,
@@ -401,19 +491,50 @@ await page.evaluate(() => {
         ticks: [{ pos: 0, label: 'Start', sub: 'Day 0' }, { pos: 0.5, label: 'Dose', sub: '' }, { pos: 1, label: 'End', sub: '' }],
         bands: [{ a: 0, b: 1, label: 'Baseline', fill: '#e8f0fb' }] });
     window.PS_SHELL.selectLayoutItems(['axefree']);
-    window.PS_SHELL.selectTimelinePart('axefree', 'tick', 0);
 });
 await page.waitForTimeout(200);
-contract(await page.evaluate(() => document.getElementById('ps-ltl-tick-label-0').value === 'Start' &&
-    document.querySelectorAll('#ps-ltl-part input').length === 4),
-    'the tick panel: label, second label, place and width');
+const F = 'axefree';
+await tlView(F, null, -1, 'timeline', 'add', 'the hand-built timeline panel: Add tick, Add band',
+    () => !!document.getElementById('ps-ltl-add-tick') && !document.getElementById('ps-ltl-add-band').disabled);
+await audit('Hand-built timeline panel');
+await tlView(F, null, -1, 'timeline', 'labels', 'the hand-built timeline panel: Labels above or below',
+    () => document.querySelector('[data-ltl-labels="above"]').getAttribute('aria-pressed') === 'true');
+await audit('Hand-built timeline panel, labels');
+await tlView(F, 'tick', 0, 'tick', 'place', 'the tick panel: Tick, Place',
+    () => document.getElementById('ps-ltl-title').textContent === 'Tick - Start' &&
+          document.querySelector('#ps-ltl-part [data-ltl-tick="pos"]').value === '0');
 await audit('Timeline tick panel');
-await page.evaluate(() => window.PS_SHELL.selectTimelinePart('axefree', 'band', 0));
-await page.waitForTimeout(200);
-contract(await page.evaluate(() => document.querySelectorAll('#ps-ltl-part select').length === 2 &&
-    document.querySelector('#ps-ltl-part [data-ltl-band="label"]').value === 'Baseline'),
-    'the band panel: its two ticks, its label and its fills');
+await tlView(F, 'tick', 0, 'tick', 'width', 'the tick panel: Width',
+    () => !!document.querySelector('#ps-ltl-part [data-ltl-tick="width"]') &&
+          !!document.querySelector('#ps-ltl-part [data-ltl-tick="widthusual"]'));
+await audit('Timeline tick panel, width');
+await tlView(F, 'tick', 0, 'label', null, 'the tick panel: Label, both labels, Size and Color',
+    () => document.getElementById('ps-ltl-tick-label-0').value === 'Start' &&
+          document.querySelector('#ps-ltl-part [data-ltl-tick="sub"]').value === 'Day 0' &&
+          document.querySelectorAll('#ps-ltl-part [data-ltl-tick="textink"]').length === 12);
+await audit('Timeline tick panel, label');
+await tlView(F, 'band', 0, 'band', 'between', 'the band panel: Band, Between its two ticks',
+    () => document.getElementById('ps-ltl-title').textContent === 'Band - Baseline' &&
+          document.querySelectorAll('#ps-ltl-part select').length === 2);
 await audit('Timeline band panel');
+await tlView(F, 'band', 0, 'band', 'fill', 'the band panel: Fill',
+    () => document.querySelectorAll('#ps-ltl-part [data-ltl-band="fillto"]').length === 18);
+await audit('Timeline band panel, fill');
+await tlView(F, 'band', 0, 'label', null, 'the band panel: Label',
+    () => document.querySelector('#ps-ltl-part [data-ltl-band="label"]').value === 'Baseline');
+await audit('Timeline band panel, label');
+await tlView(F, 'line', -1, null, 'width', 'the line panel of the hand-built kind (no tabs)',
+    () => document.getElementById('ps-ltl-title').textContent === 'Line' &&
+          document.querySelectorAll('#ps-ltl-part [data-gp-tab]').length === 0);
+await audit('Timeline line panel');
+// Two timelines at once: the look they share.
+await page.evaluate(() => window.PS_SHELL.selectLayoutItems(['axeplan', 'axefree']));
+await page.waitForTimeout(200);
+contract(await page.evaluate(() => { const v = window.PS_SHELL.timelinePanel();
+    return v.kind === 'many' && document.getElementById('ps-ltl-title').textContent === '2 timelines' &&
+           Array.from(document.querySelectorAll('#ps-ltl-part [data-gp-chip]')).map(c => c.textContent).join(',') === 'Text,Color,Width,Ticks,Ends,Labels'; }),
+    'two timelines: the look they share, as buttons');
+await audit('Two timelines panel');
 await page.evaluate(() => {
     const c = window.PS_SHELL.chart();
     c.items = c.items.filter(i => i.id !== 'axefree');

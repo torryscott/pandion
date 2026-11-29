@@ -369,9 +369,9 @@ arrow keys nudge it 1 px (<kbd>Shift</kbd> for 10 px) and <kbd>Alt</kbd>
 with an arrow steps to the next item.</p>
 <p><b>The side panel shows what is selected.</b> With nothing selected it
 holds the page and the guides. Select an item and it holds that item and
-the layers, and nothing else. To get the page settings back, click an empty
-part of the page, press <kbd>Esc</kbd>, or use <b>Page and guides</b> near
-the foot of the panel.</p>
+the layers, and nothing else, under a bar that says <b>Layout editing</b>.
+To get the page settings back, click an empty part of the page, press
+<kbd>Esc</kbd>, or press <b>Done</b> on that bar.</p>
 <p><b>Figure parts.</b> The <b>Add part</b> button on the layout toolbar adds
 a <b>Box</b> (a text item with a fill, a border, and rounded corners) or an
 <b>Arrow</b>, the pieces of a methods flowchart. Double-click a box to edit
@@ -402,29 +402,34 @@ left as a field to fill in; each of its boxes and arrows is an ordinary part
 afterward. Boxes and arrows export with the page like everything else.</p>
 <p><b>Timelines.</b> <b>Add part &gt; Timeline</b> adds one line with named
 tick marks along it: the procedure of a study, the screens of a trial, the
-phases of a design. With the timeline selected the side panel is short:
-<b>Add tick</b> and <b>Add band</b>, the text size and color, and labels
-above or below the line. Click a part of the timeline to change that part.
-A click on a tick opens its label, an optional second label on the other
-side of the line, its place as a percent of the line and a width of its
-own. A click on a <b>phase band</b> (a tinted stretch between two ticks
-with its own label, for a dosing period or a treatment phase) opens the two
-ticks it runs between, its label and its fill. A click on the line opens
-its plain or arrowed end, its width, and the width and length of every
-tick. A dashed box marks the part that is open, <b>Timeline</b> at the top
-of the panel goes back to the whole timeline, and the folded <b>Parts</b>
-list reaches every part from the keyboard. Drag a tick along the line to
-move it. Double-click the line to add a tick where you clicked, and
-double-click a label to edit it where it stands. The timeline's place and
-size are folded under <b>Position and size</b>.
+phases of a design. A timeline is edited in the same kind of panel a bar
+opens in Charts. A title bar says what is selected. Under it are tabs, a
+row of buttons with a picture and a word, and one strip for the button
+that is pressed. With the whole timeline selected the <b>Timeline</b> tab
+has <b>Add</b> (a tick or a band), <b>Text</b>, <b>Color</b> and
+<b>Labels</b> (above or below the line), the <b>Parts</b> tab lists every
+part and reaches each one from the keyboard, and the <b>Position</b> tab
+holds the timeline's place and size. Click a part of the timeline to
+change that part. A tick opens <b>Tick</b> (its place as a percent of the
+line, and a width of its own) and <b>Label</b> (its label, an optional
+second label on the other side of the line, and the size, bold, italics
+and color of the label). A <b>phase band</b> (a tinted stretch between two
+ticks with its own label, for a dosing period or a treatment phase) opens
+<b>Band</b> (the two ticks it runs between, and its fill) and
+<b>Label</b>. The line opens its width, the length and width of every
+tick, and its plain or arrowed end. A click on a label goes straight to
+the Label tab. A dashed box marks the part that is open, <b>Timeline</b>
+at the top of the panel goes back to the whole timeline, and the trash can
+in the title bar removes the part. Drag a tick along the line to move it.
+Double-click the line to add a tick where you clicked, and double-click a
+label to edit it where it stands.
 Every color of a timeline is chosen the way a color is chosen on a chart.
-A chip shows the color in use. Beside it are the colors one click away: a
-few that suit the part (three inks for the line, six light fills for a
-band or a phase), then the charts' standard twelve. Click the chip and the
-picker opens under the row, in the panel, with the same <b>HSV</b> and
-<b>Swatches</b> views and the same recent colors as on a chart; click the
-chip again to put it away. It stays open as you go from one phase or band
-to the next.
+Press <b>Fill</b> or <b>Color</b> and its strip shows the color in use as
+a chip, then the colors one click away: a few that suit the part (three
+inks for the line, six light fills for a band or a phase), then the
+charts' standard twelve. The picker stands under the strip for as long as
+that button is pressed, with the same <b>HSV</b> and <b>Swatches</b> views
+and the same recent colors as on a chart.
 Labels that would overlap take care of themselves:
 a tick label that would run into its neighbour moves up a row on a short
 stem, and sub-labels that crowd show every second, fifth or tenth one.
@@ -443,42 +448,54 @@ an end, and the drawing is worked out from those each time it draws. So
 the number under a tick is always that tick's own time. Drag an event's
 mark along the line and its time changes with it (it lands on whole units;
 hold Alt to place it freely), drag the end of a phase to change where it
-stops, or type the times in the rail. Change the end of the axis and
+stops, or type the times under <b>When</b>. Change the end of the axis and
 everything moves to make room while every time stays what it was.
 Phases are labelled blocks in a row of their own above the axis; a name
 too long for its block is drawn above it. An event that happens more than
 once (<code>5-18</code>, or <code>1, 8, 15</code>) gets a bracket over all
 its times, with its name on the bracket. Each event can carry a mark of
 its own (a tick, an arrow, a triangle, a dot or a diamond) and a color.
-A mark has a <b>Length</b> and a <b>Width</b>: the width is the thickness
-of a tick or of an arrow's stem and the breadth of a triangle or a diamond,
-and a dot has one <b>Size</b>. An event that repeats also has <b>Line</b>,
-the thickness of its bracket. Leave a number blank and the size follows the
-text size, as it did before. An event has two colors, <b>Mark</b> and
-<b>Text</b>, and a phase has <b>Fill</b> and <b>Text</b>. Text left on
-<b>Auto</b> is the timeline's color, except on a dark fill, where the name
-of a phase turns white so it can be read.
+Under <b>Size</b> a mark has a <b>Length</b> and a <b>Width</b>: the width
+is the thickness of a tick or of an arrow's stem and the breadth of a
+triangle or a diamond, and a dot has one <b>Size</b>. An event that repeats
+also has <b>Line</b>, the thickness of its bracket. Leave a number blank,
+or press <b>Usual size</b>, and the size follows the text size. A phase has
+a <b>Corner</b>, a share of its height: 50 gives it round ends. A name has
+a size, bold, italics and a color of its own on the <b>Label</b> tab. A
+name left on <b>Auto</b> takes the timeline's color, except on a dark
+fill, where the name of a phase turns white so it can be read.
 A <b>break in time</b> closes up a long stretch where nothing happens: the
 axis shows a break mark, the stretch takes a short gap, and no numbers are
 printed inside it. <b>Groups</b> give each arm of a study a row of its own
 above the shared axis, with the group's name at the left. Click a part to
-change it in the side panel, which then shows that part alone: a mark
-opens its event (name, times, mark, sizes, colors and group), a block opens its
-phase (name, start, end, colors and group), a group's name opens the group
-(rename it, move its row up or down, delete it), and the axis opens the
-unit, the range, the breaks in time and, folded under them, the look of
-the line. A dashed box marks the open part; <b>Timeline</b> at the top of
-the panel or <kbd>Esc</kbd> goes back to the whole timeline, and
-<kbd>Delete</kbd> removes the open part and leaves the timeline. With the
-timeline as a whole selected the panel offers <b>Add event</b>, <b>Add
-phase</b> and <b>Add group</b>, the text size and color, and the folded
-<b>Parts</b> list, which reaches every part from the keyboard. Double-click
-any name to edit it where it stands, or the line to add an event at that
-time. <b>Edit as a table</b> reopens the wizard's form on
-the timeline's own table, so a whole schedule can be retyped or pasted at
-once; the sizes of the marks and the colors of the names, which the table
-has no column for, stay as they were. The times belong to the drawing only: nothing else in the app
-computes from them.</p>
+change it in the side panel, which then shows that part alone, in the same
+form as a chart's panel. A mark opens its event on the <b>Mark</b> tab:
+<b>When</b> (its times), <b>Group</b> where the timeline has groups, then
+<b>Shape</b>, <b>Color</b>, <b>Size</b> and, for an event that repeats,
+<b>Line</b>. A block opens its phase on the <b>Phase</b> tab: <b>When</b>,
+<b>Group</b>, <b>Fill</b> and <b>Corner</b>. A name opens the <b>Label</b>
+tab of its event or its phase: the words, <b>Size</b> with bold and
+italics, and <b>Color</b>. A group's name opens the group (rename it, or
+move its row up or down). The axis opens three tabs: <b>Axis</b> (range,
+step, unit and breaks in time), <b>Line</b> (width, ticks and ends) and
+<b>Numbers</b> (their size and color), and a click on a number goes
+straight to Numbers. <b>Applies to</b> in the title bar turns a change to
+one part into a change to all of its kind: a fill or a corner for every
+phase, a shape, a color or a size for every event, and on a Label tab the
+size, bold, italics and color of every name. A dashed box marks the open
+part. The trash can in the title bar or <kbd>Delete</kbd> removes it and
+leaves the timeline, and <b>Timeline</b> at the top of the panel or
+<kbd>Esc</kbd> goes back to the whole timeline. With the timeline as a
+whole selected the panel has <b>Add</b> (an event, a phase or a group,
+which opens with its name ready to type), <b>Table</b>, <b>Text</b> and
+<b>Color</b>, a <b>Parts</b> tab that reaches every part from the
+keyboard, and a <b>Position</b> tab. Double-click any name to edit it
+where it stands, or the line to add an event at that time. <b>Table</b>
+reopens the wizard's form on the timeline's own table, so a whole schedule
+can be retyped or pasted at once; what the table has no column for (the
+sizes of the marks, the corners of the phases, and the size, weight and
+color of the names and numbers) stays as it was. The times belong to the
+drawing only: nothing else in the app computes from them.</p>
 <p><b>Diagram wizards.</b> <b>Add part &gt; Diagram wizards...</b> (also
 on the Insert menu) builds a whole diagram from a few answers and adds it
 to the open layout as ordinary boxes, arrows and text in one group, so

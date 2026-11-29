@@ -1,6 +1,7 @@
 // Figure parts, slice two (Sep 2026): the Timeline item (named ticks you
 // drag along the line, labels above or below, plain or arrowed ends, phase
-// bands between two ticks, a rail that lists ticks and bands), and the
+// bands between two ticks, a panel whose Parts tab lists ticks and bands,
+// in the charts' form since Nov 2026: tabs, buttons, one strip), and the
 // three diagram templates that use it or the boxes: Timeline over a chart,
 // Study design, Trial sequence. Control: on a tree without the feature the
 // Add part menu has no Timeline entry and case 1 fails.
@@ -39,6 +40,20 @@ await page.evaluate(async () => {
     window.PS_SHELL.addLayout(); await s(800);
     window.PS_SHELL.setWorkspace('layout'); await s(500);
 });
+// The timeline's panel is the charts' panel (Nov 2026): tabs, a row of
+// buttons, and the one strip of the button that is pressed. This opens a
+// tab and a button the way a person does, by clicking them.
+async function gp(tab, chip) {
+    if (tab) {
+        const t = page.locator('#ps-ltl-part [data-gp-tab="' + tab + '"]');
+        if (await t.count() && await t.getAttribute('aria-selected') !== 'true') await t.click();
+    }
+    if (chip) {
+        const c = page.locator('#ps-ltl-part [data-gp-chip="' + chip + '"]');
+        if (await c.getAttribute('aria-pressed') !== 'true') await c.click();
+    }
+    await page.waitForTimeout(80);
+}
 const items = () => page.evaluate(() => window.PS_SHELL.chart().items);
 const itemNode = id => '.ps-litem[data-item-id="' + id + '"]';
 const center = async (selector, fx, fy) => page.evaluate(([sel, fx2, fy2]) => {
@@ -60,17 +75,25 @@ ok(its.length === 1 && tl.kind === 'timeline' && tl.ticks.length === 4 &&
    tl.ticks[0].label === 'Start' && tl.ticks[3].pos === 1,
    'one timeline, 360 x 84, ticks Start .. End at 0 .. 1');
 let rail = await page.evaluate(() => ({
-    title: document.getElementById('ps-layout-selection-title').textContent,
+    title: document.getElementById('ps-ltl-title').textContent,
+    tabs: Array.from(document.querySelectorAll('#ps-ltl-part [data-gp-tab]')).map(t => t.textContent).join(','),
     sec: document.getElementById('ps-layout-timeline-section').style.display,
     text: document.getElementById('ps-layout-text-section').style.display,
-    rows: document.querySelectorAll('#ps-ltl-parts [data-ltl-part="tick"]').length,
-    labels: (document.querySelector('[data-ltl-labels][aria-pressed="true"]') || {}).textContent,
-    ends: (document.querySelector('[data-ltl-ends][aria-pressed="true"]') || {}).textContent,
     ticksDrawn: document.querySelectorAll('.ps-litem[data-kind="timeline"] [data-role="lay-tick"]').length
 }));
-ok(rail.title === 'Timeline' && rail.sec === '' && rail.text === 'none' &&
-   rail.rows === 4 && rail.labels === 'Above' && rail.ends === 'Plain' && rail.ticksDrawn === 4,
-   'the rail shows the Timeline section, four ticks in its Parts list, Above and Plain; the Text section stays away');
+await gp('parts');
+rail.rows = await page.locator('#ps-ltl-parts [data-ltl-part="tick"]').count();
+await gp('timeline', 'labels');
+rail.labels = await page.locator('[data-ltl-labels][aria-pressed="true"]').textContent();
+await page.evaluate(id => window.PS_SHELL.selectTimelinePart(id, 'line', -1), tl.id);
+await gp(null, 'ends');
+rail.ends = await page.locator('[data-ltl-ends][aria-pressed="true"]').textContent();
+await page.click('#ps-ltl-back');
+await page.waitForTimeout(150);
+ok(rail.title === 'Timeline' && rail.tabs === 'Timeline,Parts,Position' && rail.sec === '' &&
+   rail.text === 'none' && rail.rows === 4 && rail.labels === 'Above' && rail.ends === 'Plain' &&
+   rail.ticksDrawn === 4,
+   'the panel is the Timeline (tabs Timeline, Parts, Position), four ticks in its Parts list, Above and Plain; the Text section stays away');
 
 console.log('case 2: dragging a tick slides it along the line; one undo step');
 const t1 = await center(itemNode(tl.id) + ' [data-role="lay-tick"][data-idx="1"]');
@@ -115,19 +138,27 @@ ok(await page.evaluate(() => { const p = window.PS_SHELL.timelinePart(); return 
    'the tick just added is the part open in the side panel');
 await page.click('#ps-ltl-back');
 await page.waitForTimeout(200);
+await gp('timeline', 'add');
 await page.click('#ps-ltl-add-band');
 await page.waitForTimeout(300);
-await page.selectOption('#ps-ltl-part select[data-ltl-band="b"]', '3');
-await page.waitForTimeout(250);
+// The new band opens on its Label tab, name ready to type; its ticks are
+// on the Band tab, under Between.
+ok(await page.evaluate(() => { const f = document.activeElement; return !!f && f.getAttribute('data-ltl-band') === 'label'; }),
+   'the new band opens on its name');
 await page.fill('#ps-ltl-part input[data-ltl-band="label"]', 'Dosing');
 await page.evaluate(() => document.activeElement.blur());
 await page.waitForTimeout(250);
+await gp('band', 'between');
+await page.selectOption('#ps-ltl-part select[data-ltl-band="b"]', '3');
+await page.waitForTimeout(250);
 await page.evaluate(id => window.PS_SHELL.selectTimelinePart(id, 'line', -1), tl.id);
 await page.waitForTimeout(200);
+await gp(null, 'ends');
 await page.click('[data-ltl-ends="arrow"]');
 await page.waitForTimeout(250);
 await page.click('#ps-ltl-back');
 await page.waitForTimeout(200);
+await gp('timeline', 'labels');
 await page.click('[data-ltl-labels="below"]');
 await page.waitForTimeout(250);
 its = await items();
@@ -161,8 +192,9 @@ its = await items();
 ok(its[0].ticks.length === 5 && its[0].bands.length === 1, 'Undo restores tick and band');
 
 console.log('case 6: typed width resizes the line, .pand round trip keeps everything');
-// A timeline's position and size are folded under its own settings.
-await page.click('#ps-layout-pos-section > summary');
+// A timeline's position and size are the Position tab of its panel.
+await page.evaluate(id => window.PS_SHELL.selectTimelinePart(id, null), tl.id);
+await gp('position');
 await page.waitForTimeout(200);
 await page.fill('#ps-ctx-lw', '5');
 await page.dispatchEvent('#ps-ctx-lw', 'change');
