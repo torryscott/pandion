@@ -29648,7 +29648,7 @@
               plan: solo ? layTimelinePlan(solo) : null, st: layTimelineStyle(item),
               ticks: solo && !planned ? layTimelineTicks(solo) : null,
               alone: !!solo && laySelectedIds().length === 1, anyFree: false,
-              o: null, name: "", title: "" };
+              o: null, name: "", head: "" };
     for (i = 0; i < items.length; i++) if (!layTimelineIsPlanned(items[i])) v.anyFree = true;
     var k = v.kind;
     if (k === "event") v.o = v.plan.events[v.idx];
@@ -29657,7 +29657,7 @@
     else if (k === "band") v.o = layGpBand(solo, v.idx);
     v.name = k === "row" ? v.plan.rows[v.idx]
       : k === "tick" || k === "band" ? v.o.label : v.o ? v.o.name : "";
-    v.title = k === "many" ? (items.length > 1 ? items.length + " timelines" : "Timeline")
+    v.head = k === "many" ? (items.length > 1 ? items.length + " timelines" : "Timeline")
       : k === "timeline" || k === "free" ? "Timeline"
       : k === "axis" ? "Axis" : k === "line" ? "Line"
       : LAY_TL_PART_WORDS[k].replace("Phase band", "Band") + (v.name ? " - " + v.name : "");
@@ -30028,7 +30028,7 @@
       var doc = activeChart();
       eb = mkEl("span", "ps-gp-eyebrow", doc && doc.name ? String(doc.name) : "Layout");
     }
-    var nmEl = mkEl("span", "ps-gp-name", v.title);
+    var nmEl = mkEl("span", "ps-gp-name", v.head);
     nmEl.id = "ps-ltl-title";
     crumb.appendChild(eb); crumb.appendChild(nmEl);
     title.appendChild(crumb);
@@ -30057,7 +30057,7 @@
     if (v.tabs.length > 1) {
       var tabs = mkEl("div", "ps-gp-tabs");
       tabs.setAttribute("role", "tablist");
-      tabs.setAttribute("aria-label", v.title);
+      tabs.setAttribute("aria-label", v.head);
       for (i = 0; i < v.tabs.length; i++) {
         var tb = btn("ps-gp-tab", "", "data-gp-tab", v.tabs[i].id, "ps-gp-tab-" + v.tabs[i].id);
         var on = v.tabs[i].id === tab.id;
@@ -30356,7 +30356,7 @@
     }
     var root = q(".ps-gp");
     var title = el("ps-ltl-title"), eyebrow = q("span.ps-gp-eyebrow");
-    if (title) title.textContent = v.title;
+    if (title) title.textContent = v.head;
     if (eyebrow) {
       var doc = activeChart();
       eyebrow.textContent = doc && doc.name ? String(doc.name) : "Layout";
