@@ -299,12 +299,22 @@ binaries:
 ## Usage counters (Sep 2026)
 
 The home page footer carries one settled line ("Browser app used N
-times since <date>") and `usage.html` (its own page, no nav entry) a table of launches and
-downloads. `assets/usage.js` fills both after the page loads: launches
-and portable-file clicks from `GET /api/counts` (our Cloudflare Worker in
-`worker/`, a D1 table of per-day integers), installer and .jmo downloads
-straight from GitHub's public Releases API. Either source failing leaves
-the footer hidden and the table on dashes; the pages never wait on them.
+times since <date>"), filled by `assets/usage.js` from `GET /api/counts`
+(our Cloudflare Worker in `worker/`, a D1 table of per-day integers);
+the same script sends the portable download buttons' click ping.
+`usage.html` (its own page, no nav entry) is a dashboard since Nov 2026,
+run by `assets/usage-page.js`: one period switch (7 days, 30 days, all
+time) for four tiles (Browser app, Downloads, Page readings, Countries)
+and an "Also counted" line (every start of the app, card scans, the
+Bluesky link, Learn films), and one card that shows the chosen count
+over time, by place or as numbers, with "Which downloads", "Which pages"
+or "Which films" closed under it. It reads `GET /api/daily` and
+`/api/places`, and GitHub's public Releases API for the installers and
+the .jmo files (all-time totals; the last 7 or 30 days come from the
+Worker's hourly record of them). A source that fails leaves dashes and
+a status line; the page never waits on one. The pages and films it names
+are listed in the `usage-rows` block at the foot of usage.html: a new
+page needs a row there.
 
 The hosted app sends one empty `POST /api/hit/launch` when it boots (and
 `launch-day` once per browser per day), gated on the pandionplots.com

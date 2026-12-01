@@ -187,48 +187,15 @@
   .principles ul { margin: 0; padding: 0 0 0 18px; color: var(--muted); }
   .principles li { margin: 7px 0; font-size: 14px; }
 
-  /* ---- the history behind each row (Oct 2026) ---- */
+  /* ---- the chart (Oct 2026) ---- */
   .vh {
     position: absolute !important; width: 1px; height: 1px; overflow: hidden;
     clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
   }
-  .prose table.usage tr.uc-armed { cursor: pointer; }
-  .prose table.usage tr.uc-armed:hover td { background: var(--wash); }
-  .prose table.usage tr.uc-open td,
-  .prose table.usage tr.uc-open:hover td { background: #eef4fc; }
-  .usage-row-btn {
-    -webkit-appearance: none; appearance: none; display: inline-flex;
-    align-items: flex-start; gap: 8px; margin: 0; padding: 0; border: 0;
-    background: none; color: inherit; font: inherit; text-align: left;
-    cursor: pointer;
-  }
-  .usage-row-btn .uc-ico {
-    flex: 0 0 auto; width: 16px; height: 16px; margin-top: 3px; color: var(--cobalt);
-  }
-  .usage-row-btn:hover .uc-txt {
-    color: var(--navy); text-decoration: underline; text-underline-offset: 3px;
-  }
-  .usage-row-btn:focus-visible {
-    outline: 3px solid rgba(55, 92, 160, 0.3); outline-offset: 3px; border-radius: 4px;
-  }
-  tr.uc-open .usage-row-btn .uc-txt { color: var(--navy); font-weight: 650; }
-  .usage-chart {
-    margin: 4px 0 24px; padding: 18px 20px 14px;
-    border: 1px solid var(--line); border-radius: 12px; background: #fff;
-    box-shadow: 0 8px 26px rgba(25, 46, 73, 0.07);
-  }
-  .usage-chart[hidden] { display: none; }
-  .uc-head { display: flex; align-items: flex-start; gap: 12px; }
-  .prose .usage-chart h2 { margin: 0; font-size: 18px; line-height: 1.35; }
-  .uc-close, .uc-seg button {
+  .uc-seg button {
     -webkit-appearance: none; appearance: none; font: inherit;
     font-size: 13px; font-weight: 650; color: var(--navy); cursor: pointer;
   }
-  .uc-close {
-    margin-left: auto; flex: 0 0 auto; min-height: 30px; padding: 4px 12px;
-    background: #fff; border: 1px solid #c3d0df; border-radius: 6px;
-  }
-  .uc-close:hover { border-color: var(--cobalt); color: var(--cobalt); }
   .prose p.uc-total { margin: 4px 0 14px; color: var(--muted); font-size: 14px; }
   .uc-total b {
     color: var(--navy); font-size: 24px; font-weight: 800;
@@ -251,7 +218,7 @@
   .uc-seg button[aria-pressed="true"],
   .uc-seg button[aria-pressed="true"]:hover { background: var(--navy); color: #fff; }
   .uc-seg button:disabled { color: #8a96a3; cursor: default; }
-  .uc-close:focus-visible, .uc-seg button:focus-visible {
+  .uc-seg button:focus-visible {
     outline: 3px solid rgba(55, 92, 160, 0.35); outline-offset: -3px;
   }
   .uc-plot { position: relative; min-height: 120px; border-radius: 8px; outline: none; }
@@ -326,12 +293,139 @@
     .cite-select { min-width: 0; max-width: 100%; }
     .up-seg button { padding: 5px 9px; }
   }
+
+  /* ==== the dashboard (Nov 2026): the tiles, the card, the Which line ==== */
+  .dash-page { padding: 44px 0 30px; }
+  .dash-intro { max-width: 780px; }
+  .dash-intro h1 { margin-bottom: 14px; }
+  .prose .dash-intro p.first { margin: 0 0 10px; }
+  .how { margin: 0 0 26px; }
+  .how summary {
+    cursor: pointer; color: var(--cobalt); font-weight: 600; font-size: 14px;
+  }
+  .prose .how p { margin: 10px 0 0; font-size: 14.5px; }
+  .dash-bar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 10px 16px; margin: 0 0 12px;
+  }
+  .prose p.dash-period { margin: 0; color: var(--navy); font-weight: 700; font-size: 15px; }
+  .prose p.dash-period span { color: var(--muted); font-weight: 400; }
+  .tiles {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;
+    margin: 0 0 12px;
+  }
+  .tile {
+    -webkit-appearance: none; appearance: none; font: inherit; color: inherit;
+    text-align: left; cursor: pointer; display: flex; flex-direction: column;
+    min-width: 0; padding: 14px 16px 12px; background: #fff;
+    border: 1px solid var(--line); border-radius: 12px;
+    transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+  .tile:hover { border-color: #b9c8da; box-shadow: 0 6px 18px rgba(25, 46, 73, 0.08); }
+  .tile[aria-pressed="true"] {
+    border-color: var(--navy); background: #fbfcfe;
+    box-shadow: 0 0 0 1px var(--navy), 0 8px 22px rgba(25, 46, 73, 0.10);
+  }
+  .tile:focus-visible { outline: 3px solid rgba(55, 92, 160, 0.35); outline-offset: 2px; }
+  .tile-label { color: var(--navy); font-weight: 700; font-size: 14px; }
+  .tile-n {
+    margin-top: 4px; color: var(--navy); font-size: 30px; font-weight: 800;
+    letter-spacing: -0.015em; line-height: 1.12; font-variant-numeric: tabular-nums;
+  }
+  .tile-sub { color: var(--muted); font-size: 13px; line-height: 1.4; margin-bottom: 10px; }
+  /* pinned to the tile's foot, so the trend lines of a row line up */
+  .tile-spark { display: block; width: 100%; height: 34px; margin-top: auto; }
+  .tile-split b { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
+  /* the download types: a group line with its subtotal, files under it, a bar each */
+  .explorer table.usage tr.nb-group td { color: var(--navy); font-weight: 700; padding-top: 12px; border-bottom-color: #c9d6e4; }
+  .explorer table.usage tr.nb-sub td:first-child { padding-left: 24px; }
+  /* the bar sits on the first line of its row, beside the name and the count, even when a name wraps */
+  .explorer table.usage td.nb-bar-cell { width: 42%; min-width: 90px; vertical-align: top; }
+  .nb-bar { display: block; height: 10px; margin-top: 7px; border-radius: 3px; background: #417499; opacity: 0.85; }
+  .nb-group .nb-bar { background: var(--navy); opacity: 1; }
+  .tile-foot {
+    margin-top: auto; min-height: 34px; display: flex; align-items: flex-end;
+    color: var(--muted); font-size: 12.5px; line-height: 1.35;
+  }
+  /* the quieter counts: visible to everyone, never highlighted */
+  .also {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px;
+    margin: 0 0 18px; color: var(--muted); font-size: 13.5px;
+  }
+  .also-label { font-weight: 700; color: var(--muted); margin-right: 4px; }
+  .also-item {
+    -webkit-appearance: none; appearance: none; font: inherit; color: var(--ink);
+    background: none; border: 0; border-radius: 6px; padding: 3px 7px; cursor: pointer;
+  }
+  .also-item b { color: var(--navy); font-variant-numeric: tabular-nums; }
+  .also-item:hover { background: var(--wash); }
+  .also-item[aria-pressed="true"] { background: #eef4fc; box-shadow: inset 0 0 0 1px #b7cbe4; }
+  .also-item:focus-visible { outline: 3px solid rgba(55, 92, 160, 0.35); outline-offset: 1px; }
+  .also-sep { color: #b6c2cf; }
+  .explorer {
+    margin: 0 0 26px; padding: 18px 20px 14px;
+    border: 1px solid var(--line); border-radius: 12px; background: #fff;
+    box-shadow: 0 8px 26px rgba(25, 46, 73, 0.07);
+  }
+  .ex-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 10px 16px; margin: 0 0 6px;
+  }
+  .prose .explorer h2 { margin: 0; font-size: 18px; line-height: 1.35; }
+  .ex-panel[hidden] { display: none; }
+  .ex-title-wrap { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .ex-back {
+    -webkit-appearance: none; appearance: none; align-self: flex-start; font: inherit;
+    font-size: 13px; font-weight: 650; color: var(--cobalt); background: none; border: 0;
+    padding: 0; cursor: pointer;
+  }
+  .ex-back:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .ex-back[hidden] { display: none; }
+  .ex-back:focus-visible { outline: 3px solid rgba(55, 92, 160, 0.3); outline-offset: 3px; border-radius: 4px; }
+  .explorer table.usage tr.nb-row { cursor: pointer; }
+  .explorer table.usage tr.nb-row:hover td { background: var(--wash); }
+  .nb-row-btn {
+    -webkit-appearance: none; appearance: none; margin: 0; padding: 0; border: 0;
+    background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+  }
+  .nb-row-btn:hover { color: var(--navy); text-decoration: underline; text-underline-offset: 3px; }
+  .nb-row-btn:focus-visible { outline: 3px solid rgba(55, 92, 160, 0.3); outline-offset: 3px; border-radius: 4px; }
+  .uc-seg button[disabled][title] { cursor: help; }
+  .explorer .usage-places .up-seg { display: none; }
+  .prose .explorer .ex-place-note { margin: 0 0 4px; }
+  .explorer .uc-numbers-scroll { max-height: 420px; margin-top: 4px; }
+  .explorer .uc-numbers-scroll.nb-whole { max-height: none; }
+  /* which pages / films / downloads: one closed line under the view until wanted */
+  .ex-which { margin: 14px 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
+  .ex-which[hidden] { display: none; }
+  .ex-which > summary { padding: 2px 0; }
+  .prose p.ex-which-lead { margin: 10px 0 2px; }
+  .ex-which-hint { margin-left: 4px; color: var(--muted); font-weight: 400; font-size: 13.5px; }
+
+  @media (max-width: 860px) {
+    .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 520px) {
+    /* on a phone the quieter counts wrap: chips read better than dots */
+    .also-sep { display: none; }
+    .also-item { background: var(--wash); }
+    /* the card's tables give the names the room: slimmer bars, wrapping headers */
+    .explorer { padding: 14px 14px 10px; }
+    .explorer table.usage th, .explorer table.usage td { padding-left: 7px; padding-right: 7px; }
+    .explorer table.usage th + th { white-space: normal; }
+    .explorer table.usage td.nb-bar-cell { width: 22%; min-width: 36px; }
+    .explorer table.usage tr.nb-sub td:first-child { padding-left: 16px; }
+  }
+  @media (max-width: 420px) {
+    .tile { padding: 12px 12px 10px; }
+    .tile-n { font-size: 24px; }
+  }
 </style>
 <link rel="stylesheet" href="assets/site-nav.css">
 <script src="assets/site-nav.js" defer></script>
-<script src="assets/usage.js" defer></script>
 <script src="assets/usage-places-shapes.js" defer></script>
 <script src="assets/usage-map.js" defer></script>
+<script src="assets/usage-page.js" defer></script>
 </head>
 <body>
 <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -360,223 +454,254 @@
 </header>
 
 <main id="main-content" tabindex="-1">
-  <div class="wrap page">
-    <div class="prose usage-page">
+  <!-- The usage page as a dashboard (Nov 2026): one period switch for four
+       headline tiles and a quieter "Also counted" line, and one card that
+       shows the chosen count over time, by place or as numbers, with the
+       pages, films and download files closed under it until wanted.
+       assets/usage-page.js runs it from GET /api/daily and /api/places
+       (worker/index.js) and GitHub's Releases API. -->
+  <div class="wrap dash-page prose">
+    <div class="dash-intro">
       <p class="kicker">Usage</p>
       <h1>How much Pandion Plots is used.</h1>
       <p class="first">
-        These numbers are the only thing Pandion Plots counts. The
-        browser app at pandionplots.com sends one empty "launched" ping
-        when it starts; it carries no data, no identifier and no cookie,
-        and the desktop app and the portable file send nothing at all.
-        Download counts for the installers and the jamovi module come
-        from GitHub, which serves those files. The pages of this site
-        send the same kind of empty ping when they load, once more with
-        how long they stayed in front (in four coarse bands, no finer),
-        and the Learn films when they start and finish; nothing follows a
-        visitor from one page to the next. The QR code on the printed
-        Pandion cards opens pandionplots.com/card, and the link shared on
-        Bluesky is pandionplots.com/bsky; each counts the visit the same
-        way and goes straight on to the home page. Page readings, days the
-        browser app was opened, card scans and Bluesky link visits are also
-        counted by the country they came from, and by state within the
-        United States, as Cloudflare's network reports it for every request;
-        no address is kept, and a place with fewer than 5 shows only as part
-        of "other". The tables fill in as the page loads. Click a row to see
-        it over time.
+        These numbers are the only thing Pandion Plots counts. Pick a
+        period, then choose a count to see it over time, by place, or as a
+        table.
       </p>
-      <!-- The four columns do not fit a phone; the table scrolls
-           sideways inside its own box rather than the page. -->
-      <div class="usage-scroll">
-      <table class="usage" data-role="usage-table">
-      <thead>
-      <tr><th scope="col">Item</th><th scope="col">Served by</th><th scope="col">Since</th><th scope="col">Count</th></tr>
-      </thead>
-      <tbody>
-      <tr data-kind="launch-day"><td>Browser app, days it was opened (one per browser per day)</td><td>pandionplots.com</td><td>-</td><td>-</td></tr>
-      <tr data-kind="launch"><td>Browser app, every start (reloads included)</td><td>pandionplots.com</td><td>-</td><td>-</td></tr>
-      <tr data-kind="portable"><td>Portable HTML file, download clicks</td><td>pandionplots.com</td><td>-</td><td>-</td></tr>
-      <tr data-kind="card"><td>Printed cards, QR code scans</td><td>pandionplots.com</td><td>-</td><td>-</td></tr>
-      <tr data-kind="bsky"><td>Bluesky link, visits</td><td>pandionplots.com</td><td>-</td><td>-</td></tr>
-      <tr data-asset="Pandion-Plots-macOS.dmg"><td>Desktop app for macOS (.dmg)</td><td>GitHub Releases</td><td>-</td><td>-</td></tr>
-      <tr data-asset="Pandion-Plots-Windows-x64.exe"><td>Desktop app for Windows (.exe)</td><td>GitHub Releases</td><td>-</td><td>-</td></tr>
-      <tr data-asset="pandion-macos-arm64-jamovi28.jmo"><td>jamovi module, macOS (Apple silicon), jamovi 28</td><td>GitHub Releases</td><td>-</td><td>-</td></tr>
-      <tr data-asset="pandion-macos-arm64.jmo"><td>jamovi module, macOS (Apple silicon), jamovi 2.7</td><td>GitHub Releases</td><td>-</td><td>-</td></tr>
-      <tr data-asset="pandion-win-x64-jamovi28.jmo"><td>jamovi module, Windows, jamovi 28</td><td>GitHub Releases</td><td>-</td><td>-</td></tr>
-      <tr data-asset="pandion-win-x64.jmo"><td>jamovi module, Windows, jamovi 2.7</td><td>GitHub Releases</td><td>-</td><td>-</td></tr>
-      </tbody>
-      </table>
-      </div>
-      <p class="usage-note" data-role="usage-status" hidden>The counts could not be loaded right now.</p>
+      <details class="how">
+        <summary>How it is counted</summary>
+        <p>
+          The browser app at pandionplots.com sends one empty
+          "launched" ping when it starts; it carries no data, no
+          identifier and no cookie, and the desktop app and the
+          portable file send nothing at all. Download counts for the
+          installers and the jamovi module come from GitHub, which
+          serves those files. The pages of this site send the same
+          kind of empty ping when they load, once more with how long
+          they stayed in front (in four coarse bands, no finer), and
+          the Learn films when they start and finish; nothing follows
+          a visitor from one page to the next. The QR code on the
+          printed Pandion cards opens pandionplots.com/card, and the
+          link shared on Bluesky is pandionplots.com/bsky; each counts
+          the visit the same way and goes straight on to the home
+          page. Page readings, days the browser app was opened, card
+          scans and Bluesky link visits are also counted by the
+          country they came from, and by state within the United
+          States, as Cloudflare's network reports it for every
+          request; no address is kept, and a place with fewer than 5
+          shows only as part of "other".
+        </p>
+        <p class="usage-note">
+          What the app does and does not send is on the
+          <a href="about.html">About</a> page.
+        </p>
+      </details>
+    </div>
 
-      <!-- Where visitors come from (Nov 2026): the totals behind GET
-           /api/places, drawn by assets/usage-map.js on the outlines in
-           assets/usage-places-shapes.js (Natural Earth, built by
-           build-place-shapes.mjs). The Worker folds every place under 5
-           into "other" before anything reaches this page. -->
-      <h2 id="usage-places-title">Where visitors come from</h2>
-      <p>
-        Darker means more. A place with fewer than 5 stays pale and is
-        counted only in "other", so a few visits from one place cannot be
-        picked out. Point at a place to read it, or focus a map and use
-        the arrow keys.
-      </p>
-      <div class="usage-places" data-role="usage-places">
-        <div class="uc-seg up-seg" role="group" aria-label="Count to show">
-          <button type="button" data-place-kind="page" aria-pressed="true">Page readings</button>
-          <button type="button" data-place-kind="launch-day" aria-pressed="false">Browser app</button>
-          <button type="button" data-place-kind="card" aria-pressed="false">Card scans</button>
-          <button type="button" data-place-kind="bsky" aria-pressed="false">Bluesky link</button>
+    <div class="dash-bar">
+      <p class="dash-period" data-role="dash-period">The last 30 days</p>
+      <div class="uc-seg" role="group" aria-label="Period">
+        <button type="button" data-range="7" aria-pressed="false">7 days</button>
+        <button type="button" data-range="30" aria-pressed="true">30 days</button>
+        <button type="button" data-range="all" aria-pressed="false">All time</button>
+      </div>
+    </div>
+
+    <!-- The four numbers a visitor looks for first, each with a trend line
+         for the period; a tile shows its count in the card below. Countries
+         comes from the place counts, which are running totals, so it is
+         always since counting by place began. -->
+    <div class="tiles" data-role="tiles">
+      <button type="button" class="tile" data-measure="browser" aria-pressed="true">
+        <span class="tile-label">Browser app</span>
+        <span class="tile-n" data-role="tile-n">-</span>
+        <span class="tile-sub">days it was opened</span>
+        <svg class="tile-spark" data-role="tile-spark" viewBox="0 0 120 34" preserveAspectRatio="none" aria-hidden="true" focusable="false"></svg>
+      </button>
+      <button type="button" class="tile" data-measure="downloads" aria-pressed="false">
+        <span class="tile-label">Downloads</span>
+        <span class="tile-n" data-role="tile-n">-</span>
+        <span class="tile-sub tile-split" data-role="tile-split">the desktop app, the jamovi module and the portable file</span>
+        <svg class="tile-spark" data-role="tile-spark" viewBox="0 0 120 34" preserveAspectRatio="none" aria-hidden="true" focusable="false"></svg>
+      </button>
+      <button type="button" class="tile" data-measure="pages" aria-pressed="false">
+        <span class="tile-label">Page readings</span>
+        <span class="tile-n" data-role="tile-n">-</span>
+        <span class="tile-sub">every page of this site</span>
+        <svg class="tile-spark" data-role="tile-spark" viewBox="0 0 120 34" preserveAspectRatio="none" aria-hidden="true" focusable="false"></svg>
+      </button>
+      <button type="button" class="tile" data-measure="countries" aria-pressed="false">
+        <span class="tile-label">Countries</span>
+        <span class="tile-n" data-role="tile-n">-</span>
+        <span class="tile-sub">page readings came from</span>
+        <span class="tile-foot" data-role="tile-foot"></span>
+      </button>
+    </div>
+    <!-- The smaller counts, visible to everyone with their numbers for the
+         period, but not headline tiles; each opens in the card like one. -->
+    <div class="also" data-role="also">
+      <span class="also-label">Also counted</span>
+      <button type="button" class="also-item" data-measure="launch" aria-pressed="false">Every start of the app <b data-role="also-n">-</b></button>
+      <span class="also-sep" aria-hidden="true">&middot;</span>
+      <button type="button" class="also-item" data-measure="card" aria-pressed="false">Card scans <b data-role="also-n">-</b></button>
+      <span class="also-sep" aria-hidden="true">&middot;</span>
+      <button type="button" class="also-item" data-measure="bsky" aria-pressed="false">Bluesky link <b data-role="also-n">-</b></button>
+      <span class="also-sep" aria-hidden="true">&middot;</span>
+      <button type="button" class="also-item" data-measure="films" aria-pressed="false">Learn films <b data-role="also-n">-</b></button>
+    </div>
+    <p class="usage-note" data-role="usage-status" hidden>The counts could not be loaded right now.</p>
+
+    <section class="explorer" aria-labelledby="ex-title" data-role="explorer">
+      <div class="ex-head">
+        <div class="ex-title-wrap">
+          <button type="button" class="ex-back" data-role="ex-back" hidden></button>
+          <h2 id="ex-title" data-role="ex-title">Browser app, days it was opened</h2>
         </div>
-        <p class="up-summary" data-role="up-summary"></p>
-        <h3 class="up-h" id="up-world-title">By country</h3>
-        <div class="up-map" data-role="up-world" role="group" tabindex="0"
-             aria-label="World map by country" aria-describedby="up-keys"></div>
-        <div class="up-legend" data-role="up-world-legend"></div>
-        <details class="uc-numbers">
-          <summary>Show the numbers</summary>
-          <div class="uc-numbers-scroll" role="region" aria-label="Counts by country" tabindex="0">
-            <table class="usage">
-              <thead><tr><th scope="col">Country</th><th scope="col" data-role="up-world-noun">Count</th></tr></thead>
-              <tbody data-role="up-world-rows"></tbody>
-            </table>
-          </div>
-        </details>
-        <h3 class="up-h" id="up-us-title">Within the United States, by state</h3>
-        <div class="up-map" data-role="up-us" role="group" tabindex="0"
-             aria-label="Map of the United States by state" aria-describedby="up-keys"></div>
-        <div class="up-legend" data-role="up-us-legend"></div>
-        <details class="uc-numbers">
-          <summary>Show the numbers</summary>
-          <div class="uc-numbers-scroll" role="region" aria-label="Counts by state" tabindex="0">
-            <table class="usage">
-              <thead><tr><th scope="col">State</th><th scope="col" data-role="up-us-noun">Count</th></tr></thead>
-              <tbody data-role="up-us-rows"></tbody>
-            </table>
-          </div>
-        </details>
-        <span class="vh" id="up-keys">Use the arrow keys to read each place, most first.</span>
-        <span class="vh" data-role="up-live" aria-live="polite"></span>
-        <p class="usage-note up-source">Map outlines: Natural Earth.</p>
-      </div>
-
-      <!-- Where visitors go (Nov 2026): one row per page of the site, from
-           the page:<id> pings; the last column sums the two longest time
-           bands (a minute or more in front). A page nobody has read since
-           counting began keeps its dashes. Click a row for its visits over
-           time. -->
-      <h2 id="usage-pages-title">Where visitors go</h2>
-      <p>
-        Every page of this site counts the times it was read, and how
-        many of those readings kept it in front for a minute or more.
-        A reload counts again; a page open in two tabs counts twice.
-      </p>
-      <div class="usage-scroll">
-      <table class="usage" data-role="usage-pages" aria-labelledby="usage-pages-title">
-      <thead>
-      <tr><th scope="col">Page</th><th scope="col">Since</th><th scope="col">Times read</th><th scope="col">A minute or more</th></tr>
-      </thead>
-      <tbody>
-      <tr data-kind="page:home" data-also="time:home:lt300 time:home:ge300"><td>Home page</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:gallery" data-also="time:gallery:lt300 time:gallery:ge300"><td>Gallery</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:download" data-also="time:download:lt300 time:download:ge300"><td>Download</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:download-jamovi" data-also="time:download-jamovi:lt300 time:download-jamovi:ge300"><td>Download: the jamovi module</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:start" data-also="time:start:lt300 time:start:ge300"><td>Getting started</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:start-jamovi" data-also="time:start-jamovi:lt300 time:start-jamovi:ge300"><td>Getting started in jamovi</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:docs" data-also="time:docs:lt300 time:docs:ge300"><td>User guide</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:learn" data-also="time:learn:lt300 time:learn:ge300"><td>Learn</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:learn-data" data-also="time:learn-data:lt300 time:learn-data:ge300"><td>Learn: the Data workspace</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:learn-charts" data-also="time:learn-charts:lt300 time:learn-charts:ge300"><td>Learn: the Charts workspace</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:learn-notebook" data-also="time:learn-notebook:lt300 time:learn-notebook:ge300"><td>Learn: the Notebook</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:learn-layouts" data-also="time:learn-layouts:lt300 time:learn-layouts:ge300"><td>Learn: Layouts</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:learn-choosing" data-also="time:learn-choosing:lt300 time:learn-choosing:ge300"><td>Learn: choosing a graph</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:learn-statistics" data-also="time:learn-statistics:lt300 time:learn-statistics:ge300"><td>Learn: the statistics</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:learn-repeated-measures" data-also="time:learn-repeated-measures:lt300 time:learn-repeated-measures:ge300"><td>Learn: repeated measures</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:learn-publication" data-also="time:learn-publication:lt300 time:learn-publication:ge300"><td>Learn: figures for publication</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:workshop" data-also="time:workshop:lt300 time:workshop:ge300"><td>Workshop</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:workshop-guide" data-also="time:workshop-guide:lt300 time:workshop-guide:ge300"><td>Workshop: the guide</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:workshop-1" data-also="time:workshop-1:lt300 time:workshop-1:ge300"><td>Workshop, part 1</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:workshop-2" data-also="time:workshop-2:lt300 time:workshop-2:ge300"><td>Workshop, part 2</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:workshop-3" data-also="time:workshop-3:lt300 time:workshop-3:ge300"><td>Workshop, part 3</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:workshop-4" data-also="time:workshop-4:lt300 time:workshop-4:ge300"><td>Workshop, part 4</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:workshop-5" data-also="time:workshop-5:lt300 time:workshop-5:ge300"><td>Workshop, part 5</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:workshop-6" data-also="time:workshop-6:lt300 time:workshop-6:ge300"><td>Workshop, part 6</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:workshop-7" data-also="time:workshop-7:lt300 time:workshop-7:ge300"><td>Workshop, part 7</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:about" data-also="time:about:lt300 time:about:ge300"><td>About (release notes live here)</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:support" data-also="time:support:lt300 time:support:ge300"><td>Contribute</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:accessibility" data-also="time:accessibility:lt300 time:accessibility:ge300"><td>Accessibility</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="page:usage" data-also="time:usage:lt300 time:usage:ge300"><td>This page</td><td>-</td><td>-</td><td>-</td></tr>
-      </tbody>
-      </table>
-      </div>
-
-      <!-- The Learn films: started = the play button first turned to
-           Pause, finished = it first turned to Replay; once each per page
-           view, on the Learn pages and in the home page's tour windows. -->
-      <h2 id="usage-tours-title">Learn films</h2>
-      <p>
-        Each film counts the times it was started and the times it played
-        to the end, on its Learn page and in the windows the home page
-        opens.
-      </p>
-      <div class="usage-scroll">
-      <table class="usage" data-role="usage-tours" aria-labelledby="usage-tours-title">
-      <thead>
-      <tr><th scope="col">Film</th><th scope="col">Since</th><th scope="col">Started</th><th scope="col">Played to the end</th></tr>
-      </thead>
-      <tbody>
-      <tr data-kind="tour:three-rules:start" data-also="tour:three-rules:done"><td>Pandion Plots in three rules (on the Learn page)</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="tour:data:start" data-also="tour:data:done"><td>The Data workspace tour</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="tour:charts:start" data-also="tour:charts:done"><td>The Charts workspace tour</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="tour:notebook:start" data-also="tour:notebook:done"><td>The Notebook tour</td><td>-</td><td>-</td><td>-</td></tr>
-      <tr data-kind="tour:layouts:start" data-also="tour:layouts:done"><td>The Layouts tour</td><td>-</td><td>-</td><td>-</td></tr>
-      </tbody>
-      </table>
-      </div>
-      <!-- The history behind a row (Oct 2026): clicking a row opens this
-           panel, and assets/usage.js draws it from GET /api/daily. -->
-      <section class="usage-chart" id="usage-chart" data-role="usage-chart"
-               aria-labelledby="usage-chart-title" hidden>
-        <div class="uc-head">
-          <h2 id="usage-chart-title" data-role="uc-title"></h2>
-          <button type="button" class="uc-close" data-role="uc-close">Close</button>
+        <div class="uc-seg" role="group" aria-label="Show it" data-role="ex-tabs">
+          <button type="button" data-tab="time" aria-pressed="true">Over time</button>
+          <button type="button" data-tab="place" aria-pressed="false">By place</button>
+          <button type="button" data-tab="numbers" aria-pressed="false">Numbers</button>
         </div>
-        <p class="uc-total" data-role="uc-total"></p>
+      </div>
+      <div class="ex-panel" data-panel="time">
+        <p class="uc-total" data-role="ex-total"></p>
         <div class="uc-controls">
-          <div class="uc-seg" role="group" aria-label="Time range">
-            <button type="button" data-range="7" title="The last 7 days">1W<span class="vh"> (the last 7 days)</span></button>
-            <button type="button" data-range="30" title="The last 30 days">1M<span class="vh"> (the last 30 days)</span></button>
-            <button type="button" data-range="90" title="The last 90 days">3M<span class="vh"> (the last 90 days)</span></button>
-            <button type="button" data-range="365" title="The last year">1Y<span class="vh"> (the last year)</span></button>
-            <button type="button" data-range="all" title="Since counting began">All<span class="vh"> (since counting began)</span></button>
-          </div>
           <div class="uc-seg" role="group" aria-label="Show by">
             <button type="button" data-bin="day">Day</button>
             <button type="button" data-bin="week">Week</button>
             <button type="button" data-bin="month">Month</button>
           </div>
         </div>
-        <div class="uc-plot" data-role="uc-plot" role="group" tabindex="0"
-             aria-describedby="uc-keys"></div>
-        <p class="vh" id="uc-keys">Use the left and right arrow keys to read each point.</p>
-        <p class="vh" data-role="uc-live" aria-live="polite"></p>
-        <p class="uc-note" data-role="uc-note"></p>
-        <details class="uc-numbers">
-          <summary>Show the numbers</summary>
-          <div class="uc-numbers-scroll" role="region" aria-label="The numbers" tabindex="0">
-            <table class="usage">
-              <thead><tr><th scope="col" data-role="uc-period-head">Day</th><th scope="col">Count</th></tr></thead>
-              <tbody data-role="uc-rows"></tbody>
-            </table>
+        <div class="uc-plot" data-role="ex-plot" role="group" tabindex="0" aria-describedby="ex-keys"></div>
+        <span class="vh" id="ex-keys">Use the left and right arrow keys to read each point.</span>
+        <span class="vh" data-role="ex-live" aria-live="polite"></span>
+        <p class="uc-note" data-role="ex-note"></p>
+      </div>
+      <!-- Where visitors come from (Nov 2026): the totals behind GET
+           /api/places, drawn by assets/usage-map.js on the outlines in
+           assets/usage-places-shapes.js (Natural Earth, built by
+           build-place-shapes.mjs). The Worker folds every place under 5
+           into "other" before anything reaches this page. -->
+      <div class="ex-panel" data-panel="place" hidden>
+        <p class="usage-note ex-place-note" data-role="ex-place-note"></p>
+        <p>
+          Darker means more. A place with fewer than 5 stays pale and is
+          counted only in "other", so a few visits from one place cannot be
+          picked out. Point at a place to read it, or focus a map and use
+          the arrow keys.
+        </p>
+        <div class="usage-places" data-role="usage-places">
+          <div class="uc-seg up-seg" role="group" aria-label="Count to show">
+            <button type="button" data-place-kind="page" aria-pressed="true">Page readings</button>
+            <button type="button" data-place-kind="launch-day" aria-pressed="false">Browser app</button>
+            <button type="button" data-place-kind="card" aria-pressed="false">Card scans</button>
+            <button type="button" data-place-kind="bsky" aria-pressed="false">Bluesky link</button>
           </div>
-        </details>
-      </section>
-      <p class="usage-note">
-        What the app does and does not send is on the
-        <a href="about.html">About</a> page.
-      </p>
-    </div>
+          <p class="up-summary" data-role="up-summary"></p>
+          <h3 class="up-h" id="up-world-title">By country</h3>
+          <div class="up-map" data-role="up-world" role="group" tabindex="0"
+               aria-label="World map by country" aria-describedby="up-keys"></div>
+          <div class="up-legend" data-role="up-world-legend"></div>
+          <details class="uc-numbers">
+            <summary>Show the numbers</summary>
+            <div class="uc-numbers-scroll" role="region" aria-label="Counts by country" tabindex="0">
+              <table class="usage">
+                <thead><tr><th scope="col">Country</th><th scope="col" data-role="up-world-noun">Count</th></tr></thead>
+                <tbody data-role="up-world-rows"></tbody>
+              </table>
+            </div>
+          </details>
+          <h3 class="up-h" id="up-us-title">Within the United States, by state</h3>
+          <div class="up-map" data-role="up-us" role="group" tabindex="0"
+               aria-label="Map of the United States by state" aria-describedby="up-keys"></div>
+          <div class="up-legend" data-role="up-us-legend"></div>
+          <details class="uc-numbers">
+            <summary>Show the numbers</summary>
+            <div class="uc-numbers-scroll" role="region" aria-label="Counts by state" tabindex="0">
+              <table class="usage">
+                <thead><tr><th scope="col">State</th><th scope="col" data-role="up-us-noun">Count</th></tr></thead>
+                <tbody data-role="up-us-rows"></tbody>
+              </table>
+            </div>
+          </details>
+          <span class="vh" id="up-keys">Use the arrow keys to read each place, most first.</span>
+          <span class="vh" data-role="up-live" aria-live="polite"></span>
+          <p class="usage-note up-source">Map outlines: Natural Earth.</p>
+        </div>
+      </div>
+      <div class="ex-panel" data-panel="numbers" hidden>
+        <div class="uc-numbers-scroll" role="region" aria-label="The numbers" tabindex="0">
+          <table class="usage" data-role="ex-table">
+            <thead data-role="ex-thead"></thead>
+            <tbody data-role="ex-tbody"></tbody>
+          </table>
+        </div>
+        <p class="uc-note" data-role="ex-table-note"></p>
+      </div>
+      <!-- Which downloads, Which pages, Which films: under a count made of
+           parts, one closed line with every file, page or film for the
+           period. It stays open while the visitor moves between counts. -->
+      <details class="uc-numbers ex-which" data-role="ex-which" hidden>
+        <summary><span data-role="ex-which-label">Which pages</span> <span class="ex-which-hint" data-role="ex-which-hint"></span></summary>
+        <p class="uc-note ex-which-lead" data-role="ex-which-lead" hidden></p>
+        <div class="uc-numbers-scroll" role="region" aria-label="Which ones" data-role="ex-which-scroll" tabindex="0">
+          <table class="usage">
+            <thead data-role="ex-which-thead"></thead>
+            <tbody data-role="ex-which-tbody"></tbody>
+          </table>
+        </div>
+        <p class="uc-note" data-role="ex-which-note"></p>
+      </details>
+    </section>
   </div>
+  <!-- The pages of this site and the Learn films the page lists by name.
+       A new page needs a row here: the Worker counts any page id, and the
+       page shows the ones it can name. A page's last column sums its two
+       longest time bands (time:<id>:lt300 and :ge300, a minute or more in
+       front); a film's "done" kind is its played-to-the-end count. -->
+  <script type="application/json" id="usage-rows">
+  {
+    "pages": [
+      {"kind": "page:home", "name": "Home page"},
+      {"kind": "page:gallery", "name": "Gallery"},
+      {"kind": "page:download", "name": "Download"},
+      {"kind": "page:download-jamovi", "name": "Download: the jamovi module"},
+      {"kind": "page:start", "name": "Getting started"},
+      {"kind": "page:start-jamovi", "name": "Getting started in jamovi"},
+      {"kind": "page:docs", "name": "User guide"},
+      {"kind": "page:learn", "name": "Learn"},
+      {"kind": "page:learn-data", "name": "Learn: the Data workspace"},
+      {"kind": "page:learn-charts", "name": "Learn: the Charts workspace"},
+      {"kind": "page:learn-notebook", "name": "Learn: the Notebook"},
+      {"kind": "page:learn-layouts", "name": "Learn: Layouts"},
+      {"kind": "page:learn-choosing", "name": "Learn: choosing a graph"},
+      {"kind": "page:learn-statistics", "name": "Learn: the statistics"},
+      {"kind": "page:learn-repeated-measures", "name": "Learn: repeated measures"},
+      {"kind": "page:learn-publication", "name": "Learn: figures for publication"},
+      {"kind": "page:workshop", "name": "Workshop"},
+      {"kind": "page:workshop-guide", "name": "Workshop: the guide"},
+      {"kind": "page:workshop-1", "name": "Workshop, part 1"},
+      {"kind": "page:workshop-2", "name": "Workshop, part 2"},
+      {"kind": "page:workshop-3", "name": "Workshop, part 3"},
+      {"kind": "page:workshop-4", "name": "Workshop, part 4"},
+      {"kind": "page:workshop-5", "name": "Workshop, part 5"},
+      {"kind": "page:workshop-6", "name": "Workshop, part 6"},
+      {"kind": "page:workshop-7", "name": "Workshop, part 7"},
+      {"kind": "page:about", "name": "About (release notes live here)"},
+      {"kind": "page:support", "name": "Contribute"},
+      {"kind": "page:accessibility", "name": "Accessibility"},
+      {"kind": "page:usage", "name": "This page"}
+    ],
+    "films": [
+      {"kind": "tour:three-rules:start", "done": "tour:three-rules:done", "name": "Pandion Plots in three rules (on the Learn page)"},
+      {"kind": "tour:data:start", "done": "tour:data:done", "name": "The Data workspace tour"},
+      {"kind": "tour:charts:start", "done": "tour:charts:done", "name": "The Charts workspace tour"},
+      {"kind": "tour:notebook:start", "done": "tour:notebook:done", "name": "The Notebook tour"},
+      {"kind": "tour:layouts:start", "done": "tour:layouts:done", "name": "The Layouts tour"}
+    ]
+  }
+  </script>
 </main>
 
 <footer>

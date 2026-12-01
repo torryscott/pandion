@@ -9,7 +9,7 @@ counters on. Read this before touching `worker/` or `wrangler.jsonc`.
 | --- | --- | --- |
 | Browser app launches at pandionplots.com/app | this Worker | the hosted app sends one empty `POST /api/hit/launch` when it boots, plus `launch-day` once per browser per calendar day |
 | Portable HTML file downloads from the site | this Worker | the "Download HTML app" buttons send `POST /api/hit/portable` on click |
-| Desktop installers and every jamovi .jmo | GitHub | `download_count` per release asset, read by usage.html straight from the public Releases API |
+| Desktop installers and every jamovi .jmo | GitHub | `download_count` per release asset, read by the usage page straight from the public Releases API |
 | Their daily history (Oct 2026) | this Worker, hourly | the scheduled job reads those same public totals every hour and stores how much each grew; see "Daily history" below |
 | jamovi library installs | nobody | jamovi serves those; the module is not listed there yet |
 | Which pages of the site are read (Nov 2026) | this Worker | every page that loads `assets/site-nav.js` sends `POST /api/hit/page:<id>` when it loads (`gallery.html` is `page:gallery`, the home page `page:home`, the guide `page:docs`) |
@@ -35,11 +35,12 @@ Cloudflare flags as a verified bot (`isCountable` in worker/index.js;
 scraper impersonating a browser still gets through, as everywhere.
 GitHub's download counts cannot be filtered; the table says so.
 
-The footer line on the home page and the table on usage.html fetch
-`GET /api/counts` after the page loads and stay hidden (or show dashes)
-when it fails, so the site never depends on the counter. Clicking a row
-of that table fetches `GET /api/daily` for its chart; a failure there
-says so in the chart and nothing else changes.
+The footer line on the home page fetches `GET /api/counts` after the
+page loads and stays hidden when it fails, so the site never depends on
+the counter. The usage page (a dashboard since Nov 2026) fetches
+`GET /api/daily` for its tiles and its chart; a failure there
+leaves dashes and says so in a status line and in the chart, and nothing
+else on the site changes.
 
 ## Daily history (Oct 2026)
 
@@ -52,7 +53,7 @@ says so in the chart and nothing else changes.
 
 A day with no row had zero. `hitsSinceOf` (Nov 2026) gives each kind its
 own first day, because the site pings began weeks after the launch
-counters: the usage page zero-fills a row from its own kind's first day
+counters: the usage page zero-fills a count from its own kind's first day
 (falling back to `hitsSince`) and bins by day, week (Monday start) or
 month, all in UTC days.
 
@@ -123,8 +124,8 @@ which a QR app's own browser may carry), and Cloudflare's verified bots.
 `worker/verify-worker.mjs` case 13 pins every rule. The scan also lands on
 the home page, which sends its own `page:home` ping like any other visit.
 
-The usage page lists the count as "Printed cards, QR code scans" in the
-first table, with the same history chart as every row. The address is
+The usage page lists the count as "Card scans" on its "Also counted"
+line, and charts it as "Printed cards, QR code scans". The address is
 printed on paper: keep `/card` answering for as long as cards are in
 circulation, even if the counter itself is ever retired (a plain redirect
 then).
@@ -155,8 +156,8 @@ Cloudflare verified bot). `worker/verify-worker.mjs` case 15 pins every
 rule. The visit also lands on the home page, which sends its own
 `page:home` ping like any other visit.
 
-The usage page lists the count as "Bluesky link, visits" in the first
-table, with the same history chart as every row. Keep `/bsky` answering
+The usage page lists the count as "Bluesky link" on its "Also counted"
+line, and charts it as "Bluesky link, visits". Keep `/bsky` answering
 for as long as posts link to it, even if the counter itself is ever
 retired (a plain redirect then).
 
@@ -198,7 +199,7 @@ into "other". Before the first place the endpoint answers with nothing
 five minutes, readable from anywhere, like `/api/daily`; `/api/*` already
 runs the Worker first (case 14 pins `/api/places` too).
 
-The usage page draws it as "Where visitors come from": a world map by
+The usage page draws it in its card's "By place" view: a world map by
 country and a US map by state, one count at a time (Page readings, Browser
 app, Card scans, Bluesky link), darker meaning more, a place with no number pale and
 read as "fewer than 5, or none", with the numbers in a table under each
@@ -269,8 +270,9 @@ no address is kept. The app's own About note (shown only by the hosted
 copy) still says only that the launch ping is sent; it should gain the
 same sentence with the next app release, since changing it means
 rebuilding the app copy on the site.
-A new site page needs a row on usage.html (the Worker accepts any
-well-formed page id); a new tour needs a row there and a film frame
+A new site page needs a row in the `usage-rows` block at the foot of
+usage.html (the Worker accepts any well-formed page id); a new tour needs
+a row there and a film frame
 attribute the script recognises. The app's own
 About dialog says the data is never sent and, only on the hosted copy,
 that one launch ping is. Keep those in step with this file.
