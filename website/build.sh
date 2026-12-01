@@ -348,6 +348,24 @@ DRIFT=0
 for page in website/index.html website/about.html website/download.html website/download-jamovi.html; do
     grep -q "$VERSION" "$page" || { echo "WARN: $page does not mention version $VERSION" >&2; DRIFT=1; }
 done
+# Every page's footer states the release ("Version x.y.z · GPL-3.0"). The
+# loop above only asks four pages to mention the version somewhere, which
+# the footers of every Learn, Workshop and Start page slipped past from
+# 3.1.2 through 3.3.0 (found Nov 2026). Pages are found by the footer's
+# marker, the way scripts/release-version.mjs finds them to rewrite, so a
+# page added later is checked the day it lands, and a footer span that no
+# longer reads "Version x.y.z &middot;" counts as stale.
+FOOTERS=0
+for page in website/*.html; do
+    spans=$(grep -o 'data-role="foot-meta"' "$page" | wc -l | tr -d ' ')
+    [ "$spans" = "0" ] && continue
+    FOOTERS=$((FOOTERS + 1))
+    current=$(grep -oF "data-role=\"foot-meta\">Version $VERSION &middot;" "$page" | wc -l | tr -d ' ')
+    [ "$current" = "$spans" ] || {
+        echo "WARN: the footer of $page does not say Version $VERSION" >&2; DRIFT=1; }
+done
+[ "$FOOTERS" -gt 0 ] || {
+    echo "WARN: no site page carries a data-role=\"foot-meta\" footer" >&2; DRIFT=1; }
 grep -q "version: \"$VERSION\"" CITATION.cff || {
     echo "WARN: CITATION.cff is not at version $VERSION" >&2; DRIFT=1; }
 # The app reports its own version in Help and diagnostics; about.html
@@ -418,6 +436,7 @@ fi
 
 if [ "$DRIFT" = "0" ]; then
     echo "version $VERSION consistent across the site + CITATION.cff"
+    echo "every page footer says Version $VERSION ($FOOTERS pages)"
     echo "license $LICENSE_ID consistent across the desktop app, citation, About and DESCRIPTION"
     echo "release links point at the current build (no stale tags)"
 else

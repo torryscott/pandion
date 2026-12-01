@@ -79,6 +79,57 @@ function replaceExactly(rel, regex, replacement, expected, label) {
     write(rel, before.replace(matcher, replacement));
 }
 
+// Source pages on which every x.y.z IS the product version: set rewrites
+// all of them and check requires all of them to agree. Generated copies
+// under website/app, website/docs, and website/pandion-plots.html are
+// refreshed by website/build.sh and deliberately are not edited here.
+const PRODUCT_VERSION_PAGES = [
+    'docs/user-guide.html',
+    'website/index.html',
+    'website/about.html',
+    'website/download.html',
+    'website/download-jamovi.html',
+    'website/gallery.html',
+    'website/support.html'
+];
+
+// Every site page's footer states the release:
+//   <span data-role="foot-meta">Version x.y.z &middot; <a ...>GPL-3.0</a></span>
+// The pages are FOUND by that marker, not listed. Until Nov 2026 only the
+// website pages in the list above moved; the list was extended by hand
+// once (download-jamovi.html, Sep 2026) and missed every other page added
+// after it, so the Learn, Workshop and Start pages said 3.1.1 from 3.1.2
+// through 3.3.0 and the Usage page kept the 3.1.3 it was copied with.
+// Only the number inside the footer span is rewritten: those pages are
+// free to quote other x.y.z numbers (a jamovi or R build) that are not
+// the product's.
+const FOOTER_MARK = 'data-role="foot-meta"';
+const FOOTER_VERSION =
+    /(<span data-role="foot-meta">Version )(\d+\.\d+\.\d+)( &middot;)/g;
+
+function footerPages() {
+    const pages = fs.readdirSync(filePath('website'))
+        .filter(name => name.endsWith('.html'))
+        .sort()
+        .map(name => `website/${name}`)
+        .filter(rel => read(rel).includes(FOOTER_MARK));
+    if (pages.length === 0)
+        throw new Error(`website: no page carries a ${FOOTER_MARK} footer`);
+    return pages;
+}
+
+// The version each footer span on a page states. A span that does not
+// read "Version x.y.z &middot;" is an error rather than a skip, or a
+// reworded footer would drop out of both set and check without a word.
+function footerVersions(rel) {
+    const text = read(rel);
+    const spans = text.split(FOOTER_MARK).length - 1;
+    const versions = [...text.matchAll(FOOTER_VERSION)].map(match => match[2]);
+    if (versions.length !== spans)
+        throw new Error(`${rel}: ${spans} footer span(s), but ${versions.length} read "Version x.y.z &middot;"`);
+    return versions;
+}
+
 function setVersion() {
     replaceExactly('DESCRIPTION', /^Version:\s*\S+\s*$/m,
         `Version: ${version}`, 1, 'DESCRIPTION Version');
@@ -121,24 +172,16 @@ function setVersion() {
     shell = shell.replace(notes, `$1${version}$2${monthYear}$3`);
     write('standalone/js/ps-shell.js', shell);
 
-    // These source pages contain product versions only. Generated copies under
-    // website/app, website/docs, and website/pandion-plots.html are refreshed
-    // by website/build.sh and deliberately are not edited here.
-    const allProductVersionPages = [
-        'docs/user-guide.html',
-        'website/index.html',
-        'website/about.html',
-        'website/download.html',
-        'website/download-jamovi.html',
-        'website/gallery.html',
-        'website/support.html'
-    ];
-    for (const rel of allProductVersionPages) {
+    for (const rel of PRODUCT_VERSION_PAGES) {
         const before = read(rel);
         const matches = [...before.matchAll(/\b\d+\.\d+\.\d+\b/g)];
         if (matches.length === 0)
             throw new Error(`${rel}: no product version references found`);
         write(rel, before.replace(/\b\d+\.\d+\.\d+\b/g, version));
+    }
+    for (const rel of footerPages()) {
+        footerVersions(rel); // refuses a footer span it cannot read
+        write(rel, read(rel).replace(FOOTER_VERSION, `$1${version}$3`));
     }
 }
 
@@ -184,20 +227,19 @@ function checkVersion() {
             'newest release-note version'),
         'newest release-note version');
 
-    const allProductVersionPages = [
-        'docs/user-guide.html',
-        'website/index.html',
-        'website/about.html',
-        'website/download.html',
-        'website/download-jamovi.html',
-        'website/gallery.html',
-        'website/support.html'
-    ];
-    for (const rel of allProductVersionPages) {
+    for (const rel of PRODUCT_VERSION_PAGES) {
         expectAll(rel,
             captured(rel, /\b(\d+\.\d+\.\d+)\b/g, 'product version'),
             'product version');
     }
+    // Every lagging footer is named at once: they fall behind together.
+    const lagging = footerPages()
+        .map(rel => [rel, [...new Set(footerVersions(rel))]])
+        .filter(([, found]) => found.some(value => value !== version));
+    if (lagging.length)
+        throw new Error(`footer version must be ${version} on every site page; ` +
+            `${lagging.length} page(s) differ:\n  ` +
+            lagging.map(([rel, found]) => `${rel} (${found.join(', ')})`).join('\n  '));
 
     const manifestDate = captured('jamovi/0000.yaml',
         /^date:\s*['"]?(\d{4}-\d{2}-\d{2})['"]?\s*$/gm,

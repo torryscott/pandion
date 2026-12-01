@@ -71,7 +71,16 @@ try {
         // without it the sync died on a missing file and this check went red).
         'NUMERICAL-CHANGES.md'
     ];
-    for (const rel of versionFiles) {
+    // Every site page with a footer. release-version finds them by the
+    // footer's marker rather than a list (Nov 2026: a hand-kept list left
+    // twenty footers behind), so the copy carries them all and the sync
+    // below has to move every one.
+    const footerPages = fs.readdirSync(path.join(root, 'website'))
+        .filter(name => name.endsWith('.html'))
+        .sort()
+        .map(name => `website/${name}`)
+        .filter(rel => read(rel).includes('data-role="foot-meta"'));
+    for (const rel of new Set([...versionFiles, ...footerPages])) {
         const target = path.join(versionTemp, rel);
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.copyFileSync(path.join(root, rel), target);
@@ -85,6 +94,29 @@ try {
         'scripts/release-version.mjs', 'check', future, '--root', versionTemp
     ]);
     ok(result.status === 0, 'the synchronized source copy passes the version contract');
+    const footerSpan = v => `data-role="foot-meta">Version ${v} &middot;`;
+    const unmoved = footerPages.filter(rel =>
+        !fs.readFileSync(path.join(versionTemp, rel), 'utf8').includes(footerSpan(future)));
+    ok(footerPages.length > 0 && unmoved.length === 0,
+        `the sync moves every page footer (${footerPages.length} pages)` +
+        (unmoved.length ? `; still behind: ${unmoved.join(', ')}` : ''));
+    // Controls: a footer left on the previous version (what the Learn,
+    // Workshop and Start pages did from 3.1.2 through 3.3.0), and a footer
+    // reworded out of the pattern, each fail the contract by name.
+    const lagging = footerPages.find(rel => !versionFiles.includes(rel)) || footerPages[0];
+    const laggingPath = path.join(versionTemp, lagging);
+    const synced = fs.readFileSync(laggingPath, 'utf8');
+    for (const [stale, label] of [
+        [footerSpan(version), 'a page footer left on the previous version'],
+        [`data-role="foot-meta">v${future} &middot;`, 'a page footer reworded out of "Version x.y.z"']
+    ]) {
+        fs.writeFileSync(laggingPath, synced.replace(footerSpan(future), stale));
+        result = run('node', [
+            'scripts/release-version.mjs', 'check', future, '--root', versionTemp
+        ]);
+        ok(result.status !== 0 && result.stderr.includes(lagging),
+            `${label} fails the version contract (${lagging})`, result);
+    }
 } finally {
     fs.rmSync(versionTemp, { recursive: true, force: true });
 }

@@ -194,7 +194,14 @@ These are asserted in several places and go stale silently, so
 - **Version** appears in the footer of every page, in the downloads
   release line, in the two citation blocks on `about.html`, and in
   `CITATION.cff` at the repo root. The source of truth is `Version:` in
-  `DESCRIPTION`.
+  `DESCRIPTION`. Footers are found, not listed: at release time
+  `scripts/release-version.mjs set` rewrites the number in every
+  `<span data-role="foot-meta">Version x.y.z &middot;` it finds in
+  `website/*.html`, and both its `check` and `build.sh` refuse a footer
+  that disagrees or no longer reads that way. A new page only has to
+  copy the footer span. (Until Nov 2026 the release rewrote a hand-kept
+  list of six pages, and the Learn, Workshop, Start and Usage footers
+  kept the 3.1.1 or 3.1.3 they were copied with.)
 - **License** is GPL-3.0 (`LICENSE` at the repo root), stated in every
   footer and in the About page's License section.
 - **Citation** lives at `about.html#cite` (APA + BibTeX, with copy
