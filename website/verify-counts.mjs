@@ -14,13 +14,16 @@
 // file:// page cannot fetch at all).
 //
 // Cases:
-//   1. The usage page with every source answering, on a fixed clock: each
-//      tile and Also counted number sums the last 30 days; the Downloads
-//      tile splits into the desktop app, the jamovi module and the portable
-//      file; All time takes GitHub's own totals, old plotstudio-*.jmo names
-//      folded into the jamovi 2.7 files, feeds and archives left out; Which
-//      downloads lists every file under its kind; the status line stays
-//      hidden; Countries shows a dash without /api/places.
+//   1. The usage page with every source answering, on a fixed clock: it
+//      opens on All time, with the Browser app tile counting every start;
+//      All time takes GitHub's own totals for the downloads, old
+//      plotstudio-*.jmo names folded into the jamovi 2.7 files, feeds and
+//      archives left out; the Downloads tile splits into the desktop app,
+//      the jamovi module and the portable file; 30 days sums the hourly
+//      record; the Also counted line shows the days the app was opened,
+//      card scans, the Bluesky link and Learn films; Which downloads lists
+//      every file under its kind; the status line stays hidden; Countries
+//      shows a dash without /api/places.
 //   2. Every source failing: the tiles and the Also counted line keep their
 //      dashes, the status line shows, the chart says so, no page error.
 //   3. Home: the footer line shows the launch count and date; hidden when
@@ -28,8 +31,9 @@
 //      POST /api/hit/portable with no body on click.
 //   4. A count over time in the card (Oct 2026 chart, Nov 2026 card), on a
 //      fixed clock with /api/daily routed to a fixture: the page opens on
-//      browser-days by day from the first counted day; a count opens in the
-//      card titled as it is named; Numbers lists every day newest first,
+//      every start of the browser app, all time, by day from the first
+//      counted day; the days the app was opened count browser-days; a count
+//      opens in the card titled as it is named; Numbers lists every day newest first,
 //      zeros included; the period and Day/Week/Month rebin it (sums checked
 //      against an independent count here), a grouping that would leave one
 //      point is disabled and a chosen grouping survives the period switch;
@@ -58,7 +62,8 @@
 //      than 5, or none"; the legend, the summary line and both tables (with
 //      the "other" and "not known" rows, and a listed country too small for
 //      the outlines) match; the Countries tile counts every country; the
-//      tiles and the Also counted line switch the maps; the pointer and the
+//      tiles and the Also counted line switch the maps, the Browser app
+//      tile showing the days the app was opened and saying so; the pointer and the
 //      arrow keys read a place; a count whose United States total is under
 //      5 withholds the states; no single place under 5 is ever written;
 //      /api/places failing still draws the outlines and says so; nothing
@@ -229,21 +234,22 @@ try {
     await runCase('Case 1', async () => {
         const { ctx, page, errors } = await open(browser, 'usage.html', { releases: RELEASES, daily: DAILY, now: NOW });
         let d = await dash(page);
-        const s30 = sumDays(launch, day0, today);
-        ok(d.tiles.browser && d.period === 'The last 30 days' && d.tiles.browser.pressed, 'Usage page: four tiles under the period switch, the last 30 days and Browser app chosen (' + JSON.stringify([d.period, Object.keys(d.tiles)]) + ')');
-        ok(d.tiles.browser.n === fmt(sumDays(launchDay, day0, today)), 'Usage page: the Browser app tile counts browser-days over the last 30 days (' + d.tiles.browser.n + ')');
-        ok(d.tiles.downloads.n === '13' && d.tiles.downloads.sub === 'Desktop app 6 · jamovi module 7 · portable file 0',
-           'Usage page: the Downloads tile sums the hourly record for the period and splits it by kind, the old jamovi name folded in (' + JSON.stringify(d.tiles.downloads) + ')');
+        const sAll = sumDays(launch, day0, today), dAll = sumDays(launchDay, day0, today);
+        ok(d.tiles.browser && d.period === 'All time' && d.tiles.browser.pressed, 'Usage page: four tiles under the period switch, All time and Browser app chosen (' + JSON.stringify([d.period, Object.keys(d.tiles)]) + ')');
+        ok(d.tiles.browser.n === fmt(sAll) && d.tiles.browser.sub === 'every start, reloads included', 'Usage page: the Browser app tile counts every start since counting began (' + JSON.stringify(d.tiles.browser) + ')');
+        ok(d.tiles.downloads.n === '201' && d.tiles.downloads.sub === 'Desktop app 65 · jamovi module 136 · portable file 0',
+           'Usage page: All time takes GitHub\'s own totals, summed across releases, old names folded in, feeds and archives left out (' + JSON.stringify(d.tiles.downloads) + ')');
         ok(d.tiles.pages.n === '0', 'Usage page: Page readings with no page read is a zero (' + d.tiles.pages.n + ')');
         ok(d.tiles.countries.n === '-', 'Usage page: Countries keeps its dash while /api/places does not answer (' + d.tiles.countries.n + ')');
-        ok(d.also.launch === fmt(s30) && d.also.card === '5' && d.also.bsky === '3' && d.also.films === '0',
-           'Usage page: the Also counted line shows every start, card scans, Bluesky link visits and Learn films for the period (' + JSON.stringify(d.also) + ')');
+        ok(d.also.days === fmt(dAll) && d.also.card === '5' && d.also.bsky === '3' && d.also.films === '0',
+           'Usage page: the Also counted line shows the days the app was opened, card scans, Bluesky link visits and Learn films (' + JSON.stringify(d.also) + ')');
         ok(d.status === null, 'Usage page: the status line stays hidden when the sources answer');
-        await page.click('[data-range="all"]');
+        await page.click('[data-range="30"]');
         d = await dash(page);
-        ok(d.period === 'All time' && d.tiles.downloads.n === '201' && d.tiles.downloads.sub === 'Desktop app 65 · jamovi module 136 · portable file 0',
-           'Usage page: All time takes GitHub\'s own totals, summed across releases, old names folded in, feeds and archives left out (' + JSON.stringify(d.tiles.downloads) + ')');
-        ok(d.tiles.browser.n === fmt(sumDays(launchDay, day0, today)) && d.also.launch === fmt(s30), 'Usage page: All time counts everything since counting began');
+        ok(d.period === 'The last 30 days' && d.tiles.downloads.n === '13' && d.tiles.downloads.sub === 'Desktop app 6 · jamovi module 7 · portable file 0',
+           'Usage page: 30 days sums the hourly record and splits it by kind, the old jamovi name folded in (' + JSON.stringify(d.tiles.downloads) + ')');
+        ok(d.tiles.browser.n === fmt(sAll) && d.also.days === fmt(dAll), 'Usage page: every day of this history falls in the last 30 days, so those counts stay');
+        await page.click('[data-range="all"]');
         await pick(page, 'downloads');
         d = await dash(page);
         ok(d.which && d.which.open === false && d.which.summary === 'Which downloads all 9 files, by kind', 'Usage page: Downloads has a closed Which line naming its files (' + JSON.stringify(d.which && d.which.summary) + ')');
@@ -296,14 +302,16 @@ try {
     await runCase('Case 4', async () => {
         const { ctx, page, errors } = await open(browser, 'usage.html', { releases: RELEASES, daily: DAILY, now: NOW });
         let c = await card(page);
-        ok(c.title === 'Browser app, days it was opened' && c.tab === 'Over time' && c.range === '30 days' && c.bin === 'Day' && c.points === 26 && c.line,
-           'History: the page opens on browser-days over the last 30 days by day, from the first counted day: 26 points (' + JSON.stringify([c.title, c.tab, c.range, c.bin, c.points]) + ')');
-        ok(c.total === fmt(sumDays(launchDay, day0, today)) + ' browser-days in the last 30 days (counting began 25 Sep 2026)', 'History: the total says what the window holds and when counting began (' + c.total + ')');
-
-        await pick(page, 'launch'); c = await card(page);
         const s30 = sumDays(launch, day0, today);
-        ok(c.title === 'Browser app, every start (reloads included)' && c.total === fmt(s30) + ' starts in the last 30 days (counting began 25 Sep 2026)',
-           'History: Every start of the app opens in the card under its own name (' + c.title + ' / ' + c.total + ')');
+        ok(c.title === 'Browser app, every start (reloads included)' && c.tab === 'Over time' && c.range === 'All time' && c.bin === 'Day' && c.points === 26 && c.line,
+           'History: the page opens on every start of the browser app, all time by day, from the first counted day: 26 points (' + JSON.stringify([c.title, c.tab, c.range, c.bin, c.points]) + ')');
+        ok(c.total === fmt(s30) + ' starts since 25 Sep 2026', 'History: the total says what it counts and since when (' + c.total + ')');
+        await pick(page, 'days'); c = await card(page);
+        ok(c.title === 'Browser app, days it was opened (one per browser per day)' && c.total === fmt(sumDays(launchDay, day0, today)) + ' browser-days since 25 Sep 2026',
+           'History: the days the app was opened count browser-days (' + c.title + ' / ' + c.total + ')');
+        await pick(page, 'browser'); await page.click('[data-range="30"]'); c = await card(page);
+        ok(c.range === '30 days' && c.total === fmt(s30) + ' starts in the last 30 days (counting began 25 Sep 2026)',
+           'History: 30 days says what the window holds and when counting began (' + c.total + ')');
         await page.click('[data-tab="numbers"]'); c = await card(page);
         ok(c.tab === 'Numbers' && c.numbers.length === 26 && c.numbers[0][0] === 'Tue 20 Oct 2026, so far' && c.numbers[0][1] === String(launch['2026-10-20']) && c.numbers[25][0] === 'Fri 25 Sep 2026',
            'History: Numbers lists every day, newest first, today marked so far (' + JSON.stringify(c.numbers[0]) + ')');
@@ -414,14 +422,13 @@ try {
            'History: before the first hourly check a file says it has no history yet (' + JSON.stringify([e1c.title, e1c.empty, e1c.note]) + ')');
         await e1.ctx.close();
         const e2 = await open(browser, 'usage.html', { releases: RELEASES, daily: null, now: NOW });
-        await pick(e2.page, 'launch');
         const e2c = await card(e2.page);
         ok(e2c.empty === 'The history could not be loaded right now.' && e2.errors.length === 0, 'History: with /api/daily down the chart says so, with no page error (' + e2c.empty + ')');
         await e2.ctx.close();
 
         // A phone: the page and the chart fit the column.
         const ph = await open(browser, 'usage.html', { releases: RELEASES, daily: DAILY, now: NOW, width: 320 });
-        await pick(ph.page, 'launch');
+        await pick(ph.page, 'browser');
         await openWhich(ph.page);
         const over = await ph.page.evaluate(() => [document.documentElement.scrollWidth - document.documentElement.clientWidth,
             document.querySelectorAll('[data-role="ex-plot"] [data-role="uc-point"]').length,
@@ -495,9 +502,9 @@ try {
         ok(/A reload counts again; a page open in two tabs counts twice\./.test(ud.which.lead || ''), 'Usage: Which pages says what a reading is (' + ud.which.lead + ')');
         await whichRow(u.page, 'Gallery');
         const uc = await card(u.page);
-        // The 30-day window reaches back past 3 Nov, so the total says
-        // when counting began, as it does for the launch counters.
-        ok(uc.title === 'Gallery' && uc.total === '40 readings in the last 30 days (counting began 3 Nov 2026)' && uc.points === 8 && uc.back === '‹ All pages',
+        // All time starts on the page's own first day, 3 Nov, not on the
+        // launch counters' first day.
+        ok(uc.title === 'Gallery' && uc.total === '40 readings since 3 Nov 2026' && uc.points === 8 && uc.back === '‹ All pages',
            'Usage: the gallery chart counts readings from its own first day, 3 Nov, not the launch counters\' (' + JSON.stringify(uc) + ')');
         await pick(u.page, 'films');
         ud = await dash(u.page);
@@ -601,11 +608,16 @@ try {
         // Another count: Germany only, and the states withheld.
         await pick(a.page, 'browser');
         st = await state(a.page);
+        const pnote = await a.page.evaluate(() => document.querySelector('[data-role="ex-place-note"]').textContent);
+        ok(/this map counts the days the app was opened, not every start/.test(pnote), 'Places: the Browser app tile, which counts every start, says its map counts the days the app was opened (' + pnote + ')');
         ok(st.pressed === 'page=false launch-day=true card=false bsky=false', 'Places: the count buttons say which is shown (' + st.pressed + ')');
         ok(st.world.join() === 'DE' && st.us.join() === '', 'Places: browser-days shade Germany alone and no state (' + st.world.join() + ' / ' + st.us.join() + ')');
         ok(/^Since 15 Nov 2026: 11 browser-days \(a browser counts once on each day it opens the app\) from 2 countries\.$/.test(st.summary), 'Places: the summary explains the unit (' + st.summary + ')');
         ok(st.usRows.length === 1 && /fewer than 5 so far, or none, so no state is shown/.test(st.usRows[0][0]),
            'Places: with the United States under 5 the state table says so and lists nothing (' + JSON.stringify(st.usRows) + ')');
+        await pick(a.page, 'days');
+        const st2 = await state(a.page);
+        ok(st2.pressed === 'page=false launch-day=true card=false bsky=false' && st2.world.join() === 'DE', 'Places: the days the app was opened show the same map (' + st2.pressed + ')');
         await pick(a.page, 'card');
         st = await state(a.page);
         ok(st.world.length === 0 && /no card scans have been counted by place yet/.test(st.summary), 'Places: a count with nothing yet says so (' + st.summary + ')');

@@ -500,11 +500,11 @@
     </div>
 
     <div class="dash-bar">
-      <p class="dash-period" data-role="dash-period">The last 30 days</p>
+      <p class="dash-period" data-role="dash-period">All time</p>
       <div class="uc-seg" role="group" aria-label="Period">
         <button type="button" data-range="7" aria-pressed="false">7 days</button>
-        <button type="button" data-range="30" aria-pressed="true">30 days</button>
-        <button type="button" data-range="all" aria-pressed="false">All time</button>
+        <button type="button" data-range="30" aria-pressed="false">30 days</button>
+        <button type="button" data-range="all" aria-pressed="true">All time</button>
       </div>
     </div>
 
@@ -516,7 +516,7 @@
       <button type="button" class="tile" data-measure="browser" aria-pressed="true">
         <span class="tile-label">Browser app</span>
         <span class="tile-n" data-role="tile-n">-</span>
-        <span class="tile-sub">days it was opened</span>
+        <span class="tile-sub">every start, reloads included</span>
         <svg class="tile-spark" data-role="tile-spark" viewBox="0 0 120 34" preserveAspectRatio="none" aria-hidden="true" focusable="false"></svg>
       </button>
       <button type="button" class="tile" data-measure="downloads" aria-pressed="false">
@@ -542,7 +542,7 @@
          period, but not headline tiles; each opens in the card like one. -->
     <div class="also" data-role="also">
       <span class="also-label">Also counted</span>
-      <button type="button" class="also-item" data-measure="launch" aria-pressed="false">Every start of the app <b data-role="also-n">-</b></button>
+      <button type="button" class="also-item" data-measure="days" aria-pressed="false">Days the app was opened <b data-role="also-n">-</b></button>
       <span class="also-sep" aria-hidden="true">&middot;</span>
       <button type="button" class="also-item" data-measure="card" aria-pressed="false">Card scans <b data-role="also-n">-</b></button>
       <span class="also-sep" aria-hidden="true">&middot;</span>
@@ -556,7 +556,7 @@
       <div class="ex-head">
         <div class="ex-title-wrap">
           <button type="button" class="ex-back" data-role="ex-back" hidden></button>
-          <h2 id="ex-title" data-role="ex-title">Browser app, days it was opened</h2>
+          <h2 id="ex-title" data-role="ex-title">Browser app, every start (reloads included)</h2>
         </div>
         <div class="uc-seg" role="group" aria-label="Show it" data-role="ex-tabs">
           <button type="button" data-tab="time" aria-pressed="true">Over time</button>

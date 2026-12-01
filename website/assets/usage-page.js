@@ -98,13 +98,16 @@
   var TOUR_NOUN = { day: ['start', 'starts'], span: ['start', 'starts'] };
 
   var MEASURES = {
-    browser: { title: 'Browser app, days it was opened', kinds: ['launch-day'], noun: NOUNS['launch-day'], place: 'launch-day' },
+    // The Browser app tile counts every start. Places are noted once per
+    // browser per day, so its map shows the days the app was opened, and says so.
+    browser: { title: NAME.launch, kinds: ['launch'], noun: NOUNS.launch, place: 'launch-day',
+      placeNote: 'Places are noted once per browser per day, so this map counts the days the app was opened, not every start.' },
     downloads: { title: 'Downloads: the desktop app, the jamovi module and the portable file', assets: Object.keys(LABELS),
       kinds: ['portable'], noun: DOWNLOAD_NOUN, numbers: 'downloads', drillLabel: 'All downloads' },
     pages: { title: 'Page readings, every page of this site', prefix: 'page:', noun: PAGE_NOUN, place: 'page',
       numbers: 'pages', drillLabel: 'All pages' },
     countries: { title: 'Countries page readings came from', place: 'page', noTime: true, numbers: 'countries' },
-    launch: { title: NAME.launch || 'Browser app, every start (reloads included)', kinds: ['launch'], noun: NOUNS.launch },
+    days: { title: NAME['launch-day'], kinds: ['launch-day'], noun: NOUNS['launch-day'], place: 'launch-day' },
     card: { title: NAME.card || 'Printed cards, QR code scans', kinds: ['card'], noun: NOUNS.card, place: 'card' },
     bsky: { title: NAME.bsky || 'Bluesky link, visits', kinds: ['bsky'], noun: NOUNS.bsky, place: 'bsky' },
     films: { title: 'Learn films, times started', prefix: 'tour:', suffix: ':start', noun: TOUR_NOUN,
@@ -139,7 +142,7 @@
   // parent (a tile), shown in the card with a link back to the parent.
   // which: the "Which pages / films / downloads" line is open (it stays open
   // while you move between counts); prevTab: the view to go back to after a drill.
-  var state = { range: '30', key: 'browser', m: MEASURES.browser, drill: null, tab: 'time', bin: null,
+  var state = { range: 'all', key: 'browser', m: MEASURES.browser, drill: null, tab: 'time', bin: null,
     which: false, prevTab: 'time',
     daily: null, dailyFailed: false, gh: null, ghFailed: false, places: null, placesFailed: false };
 
@@ -538,7 +541,7 @@
   // By place: usage-map.js draws it; this only picks its count.
   function renderPlace() {
     var since = state.places && state.places.since;
-    placeNote.textContent = 'These maps always count everything since counting by place began' +
+    placeNote.textContent = (state.m.placeNote ? state.m.placeNote + ' ' : '') + 'These maps always count everything since counting by place began' +
       (since ? ', on ' + fmtDate(since) : '') + ', so the period switch above does not change them.';
     var btn = root.querySelector('[data-place-kind="' + state.m.place + '"]');
     if (btn && btn.getAttribute('aria-pressed') !== 'true') btn.click();
