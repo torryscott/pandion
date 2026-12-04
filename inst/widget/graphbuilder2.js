@@ -1686,6 +1686,144 @@
         }
         return root;
     }
+    // Marks that may draw whole across the categorical data clip's edge
+    // (see the edge pass at the end of redraw): the raw-value points,
+    // their hidden-point ghosts and selection ring, line/dot markers, and
+    // the outlier dots and rings. Hit halos are left out on purpose: they
+    // are larger than the mark. Each mark adds ITS OWN outline to the
+    // clip (a disk for a filled circle, a ring for an unfilled one, the
+    // box of anything else, grown by half its stroke), so a bar or error
+    // bar that runs past the axis can show only where the mark itself
+    // sits on top of it, exactly as it does inside the plot.
+    function _gb2ClipEdgeMarks(clipEl, group) {
+        if (!clipEl || !group) return 0;
+        var SEL = '[data-role="data-point"],' +
+            '[data-role="data-point-hidden"],[data-role="data-point-selected"],' +
+            '[data-role="line-marker"],[data-role="box-outlier"],' +
+            '[data-role="box-outlier-ring"],[data-role="bar-outlier"],' +
+            '[data-role="bar-outlier-dot"]';
+        var NS = "http://www.w3.org/2000/svg";
+        var olds = clipEl.querySelectorAll('[data-gb2-edge-mark="1"]');
+        for (var oi = 0; oi < olds.length; oi++) {
+            if (olds[oi].parentNode) olds[oi].parentNode.removeChild(olds[oi]);
+        }
+        var base = null;
+        for (var ci = 0; ci < clipEl.childNodes.length; ci++) {
+            var cn = clipEl.childNodes[ci];
+            if (cn.nodeType === 1 && String(cn.tagName).toLowerCase() === "rect") {
+                base = cn; break;
+            }
+        }
+        if (!base) return 0;
+        var x0 = parseFloat(base.getAttribute("x")),
+            y0 = parseFloat(base.getAttribute("y")),
+            x1 = x0 + parseFloat(base.getAttribute("width")),
+            y1 = y0 + parseFloat(base.getAttribute("height"));
+        if (!isFinite(x0) || !isFinite(y0) || !isFinite(x1) || !isFinite(y1)) return 0;
+        // A value exactly on the end of the axis maps to the edge up to
+        // floating-point noise; anything further out is out of range.
+        var TOL = 0.05, AA = 0.5;
+        var marks = group.querySelectorAll(SEL);
+        var gInv = null, add = [];
+        function relMatrix(el) {
+            if (el.parentNode === group && !el.getAttribute("transform")) return null;
+            try {
+                if (!gInv) gInv = group.getCTM().inverse();
+                var m = gInv.multiply(el.getCTM());
+                if (m.a === 1 && m.b === 0 && m.c === 0 && m.d === 1 &&
+                    m.e === 0 && m.f === 0) return null;
+                return m;
+            } catch (_eM) { return null; }
+        }
+        function strokeHalf(el) {
+            var st = el.getAttribute("stroke");
+            if (!st || st === "none") return 0;
+            var w = parseFloat(el.getAttribute("stroke-width"));
+            return (isFinite(w) && w > 0 ? w : 1) / 2;
+        }
+        for (var mi = 0; mi < marks.length; mi++) {
+            var el = marks[mi];
+            var tag = String(el.tagName).toLowerCase();
+            var m = relMatrix(el);
+            var sh = strokeHalf(el);
+            if (tag === "circle") {
+                var cx = parseFloat(el.getAttribute("cx")),
+                    cy = parseFloat(el.getAttribute("cy")),
+                    r = parseFloat(el.getAttribute("r"));
+                if (!isFinite(cx) || !isFinite(cy) || !isFinite(r) || r <= 0) continue;
+                if (m) {
+                    var ncx = m.a * cx + m.c * cy + m.e, ncy = m.b * cx + m.d * cy + m.f;
+                    var sc = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) || 1;
+                    cx = ncx; cy = ncy; r *= sc; sh *= sc;
+                }
+                if (cx < x0 - TOL || cx > x1 + TOL || cy < y0 - TOL || cy > y1 + TOL) continue;
+                var ro = r + sh + AA;
+                if (cx - ro >= x0 && cy - ro >= y0 && cx + ro <= x1 && cy + ro <= y1) continue;
+                var fillA = el.getAttribute("fill");
+                var ri = (fillA === "none") ? Math.max(0, r - sh - AA) : 0;
+                add.push({ cx: cx, cy: cy, ro: ro, ri: ri });
+                continue;
+            }
+            var bb;
+            try { bb = el.getBBox(); } catch (_eBb) { continue; }
+            if (!bb || (!bb.width && !bb.height)) continue;
+            var bx = bb.x, by = bb.y, bw = bb.width, bh = bb.height;
+            if (tag === "g") sh = 1;
+            if (m) {
+                var xs = [], ys = [];
+                var pts = [[bx, by], [bx + bw, by], [bx, by + bh], [bx + bw, by + bh]];
+                for (var pi = 0; pi < 4; pi++) {
+                    xs.push(m.a * pts[pi][0] + m.c * pts[pi][1] + m.e);
+                    ys.push(m.b * pts[pi][0] + m.d * pts[pi][1] + m.f);
+                }
+                bx = Math.min.apply(null, xs); by = Math.min.apply(null, ys);
+                bw = Math.max.apply(null, xs) - bx; bh = Math.max.apply(null, ys) - by;
+            }
+            if (!isFinite(bx) || !isFinite(by) || !isFinite(bw) || !isFinite(bh)) continue;
+            var mx = bx + bw / 2, my = by + bh / 2;
+            if (mx < x0 - TOL || mx > x1 + TOL || my < y0 - TOL || my > y1 + TOL) continue;
+            var pd = sh + AA;
+            if (bx - pd >= x0 && by - pd >= y0 &&
+                bx + bw + pd <= x1 && by + bh + pd <= y1) continue;
+            add.push({ x: bx - pd, y: by - pd, w: bw + 2 * pd, h: bh + 2 * pd });
+        }
+        // Measure everything first, then write: a write between getBBox
+        // calls would force a fresh layout for every mark.
+        for (var ai = 0; ai < add.length; ai++) {
+            var f = add[ai], node;
+            if (f.ro != null) {
+                if (f.ri > 0) {
+                    // A ring: two circles, the inner one subtracted by
+                    // the even-odd rule.
+                    var d = "";
+                    var rads = [f.ro, f.ri];
+                    for (var ri2 = 0; ri2 < 2; ri2++) {
+                        var R = rads[ri2];
+                        d += "M" + (f.cx - R) + "," + f.cy +
+                             "a" + R + "," + R + " 0 1,0 " + (2 * R) + ",0" +
+                             "a" + R + "," + R + " 0 1,0 " + (-2 * R) + ",0Z";
+                    }
+                    node = document.createElementNS(NS, "path");
+                    node.setAttribute("d", d);
+                    node.setAttribute("clip-rule", "evenodd");
+                } else {
+                    node = document.createElementNS(NS, "circle");
+                    node.setAttribute("cx", String(f.cx));
+                    node.setAttribute("cy", String(f.cy));
+                    node.setAttribute("r", String(f.ro));
+                }
+            } else {
+                node = document.createElementNS(NS, "rect");
+                node.setAttribute("x", String(f.x));
+                node.setAttribute("y", String(f.y));
+                node.setAttribute("width", String(f.w));
+                node.setAttribute("height", String(f.h));
+            }
+            node.setAttribute("data-gb2-edge-mark", "1");
+            clipEl.appendChild(node);
+        }
+        return add.length;
+    }
     function _gb2ExportSafePaints(root) {
         if (!root || typeof root.getElementsByTagName !== "function") return root;
         var attrs = ["fill", "stroke", "stop-color"];
@@ -48830,6 +48968,38 @@
                     }
                 }
             } catch (e) {}
+
+            // ---- Points on the plot edge draw whole (Dec 4 2026) ----
+            // The categorical data clip (gb2-cat-data-clip, set near the
+            // top of redraw) trims the data layer to the plot rect, which
+            // slices a point whose value sits exactly on an end of the
+            // value axis in half: a 1-5 rating pinned to Max 5, or any 0
+            // on an axis that starts at 0 (Torry's student report). A
+            // clipPath is the UNION of its shapes, so every in-range
+            // point-like mark that crosses the rect adds its own small
+            // footprint to the clip: the mark draws whole while bars,
+            // lines, error bars and boxes still stop flush at the edge.
+            // A mark whose CENTRE lies outside the rect is out of range
+            // and stays clipped exactly as before (the range badge
+            // counts it). Run now and again next frame, like the passes
+            // above, for marks whose bbox is not measurable on the first
+            // try; each run replaces the previous run's footprints.
+            try {
+                var _edgeClipEl = dataGroup.getAttribute("clip-path")
+                    ? document.getElementById(
+                        "gb2-cat-data-clip-" + elementId) : null;
+                if (_edgeClipEl) {
+                    _gb2ClipEdgeMarks(_edgeClipEl, dataGroup);
+                    if (typeof requestAnimationFrame === "function") {
+                        requestAnimationFrame(function () {
+                            try {
+                                if (_edgeClipEl.isConnected)
+                                    _gb2ClipEdgeMarks(_edgeClipEl, dataGroup);
+                            } catch (_eEdge2) {}
+                        });
+                    }
+                }
+            } catch (_eEdge) {}
 
             // ---- Out-of-range data point warning badge ------------
             // Remove the previous render's badge (if any), then mount
