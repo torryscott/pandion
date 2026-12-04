@@ -216,6 +216,14 @@ else
     if [ "$rc" -eq 2 ]; then echo "   skipped: jmvcore not available"; else exit "$rc"; fi
 fi
 
+echo "== points on the plot edge draw whole (bars and error bars still stop at it)"
+if GB2_EDGE_OUT="$OUT-edgepoints" GB2_BUNDLE="$BUNDLE" GB2_INLINE_BUNDLE=1 Rscript "$HERE/edgepoints-render.R"; then
+    GB2_EDGE_OUT="$OUT-edgepoints" GB2_BUNDLE="$BUNDLE" node "$HERE/edgepoints-check.mjs"
+else
+    rc=$?
+    if [ "$rc" -eq 2 ]; then echo "   skipped: jmvcore not available"; else exit "$rc"; fi
+fi
+
 echo "== colour gate, end to end (hostile .omv values through R into the engine)"
 if GB2_COLORGATE_OUT="$OUT-colorgate" GB2_BUNDLE="$BUNDLE" Rscript "$HERE/colorgate-render.R"; then
     GB2_COLORGATE_OUT="$OUT-colorgate" GB2_BUNDLE="$BUNDLE" node "$HERE/colorgate-client-check.mjs"
