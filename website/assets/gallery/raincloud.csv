@@ -1,0 +1,59 @@
+Condition,Score
+Control,37
+Control,42.5
+Control,45
+Control,47.5
+Control,49
+Control,51
+Control,52.5
+Control,54
+Control,55
+Control,56
+Control,57.5
+Control,58.5
+Control,60
+Control,61.5
+Control,63
+Control,64.5
+Control,66
+Control,68.5
+Control,71
+Low dose,52
+Low dose,62
+Low dose,63.5
+Low dose,64
+Low dose,64.5
+Low dose,65
+Low dose,65.5
+Low dose,66.5
+Low dose,67
+Low dose,68
+Low dose,69
+Low dose,70
+Low dose,70.5
+Low dose,71
+Low dose,72
+Low dose,72.5
+Low dose,73
+Low dose,74
+Low dose,76
+High dose,63
+High dose,68
+High dose,70.5
+High dose,72
+High dose,74
+High dose,75.5
+High dose,77
+High dose,78.5
+High dose,79
+High dose,80
+High dose,81.5
+High dose,82.5
+High dose,84
+High dose,85.5
+High dose,87
+High dose,89
+High dose,91
+High dose,94
+High dose,99
+

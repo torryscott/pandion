@@ -16,7 +16,10 @@
 // their captions would then contradict. Leaving them alone is deliberate.
 //
 // Figures come out of the app's own export pipeline rather than a page
-// screenshot, so they carry real DPI metadata and no app chrome.
+// screenshot, so they carry real DPI metadata and no app chrome. Each of
+// the six also gets a <stem>.pand project and a <stem>.csv of its data
+// (Dec 2026), for the gallery's "Open this chart" and "Data" links. The
+// chart-type section further down the page is gallery-types.mjs.
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -35,7 +38,10 @@ function loadPlaywright() {
 const PORT = process.argv[2] || '8792';
 const OUT = path.resolve(new URL('.', import.meta.url).pathname, 'assets/gallery');
 const { chromium } = loadPlaywright();
-const browser = await chromium.launch();
+// PW_CHROME: a Chrome to use where playwright's own browser is not
+// installed.
+const browser = await chromium.launch(
+    process.env.PW_CHROME ? { executablePath: process.env.PW_CHROME } : {});
 const problems = [];
 
 // Each figure names the claims its caption makes that can only be checked
@@ -294,6 +300,18 @@ for (const fig of FIGURES) {
     fs.writeFileSync(dest, Buffer.from(b64, 'base64'));
     const kb = Math.round(fs.statSync(dest).size / 1024);
     console.log(`  ${fig.file}  ${kb} KB`);
+
+    // Beside each figure: the project that drew it, which the gallery's
+    // "Open this chart" link hands to the app (app/?project=...), and its
+    // data as CSV for the "Data" link. Written from the same session as the
+    // export, so the project is exactly the chart in the picture.
+    const side = await page.evaluate(() => {
+        const pand = window.PS_SHELL.projectText();
+        return { pand, csv: window.PS_SHELL.tableToCsv(JSON.parse(pand).project.table) };
+    });
+    const stem = fig.file.replace(/\.png$/, '');
+    fs.writeFileSync(path.join(OUT, stem + '.pand'), side.pand);
+    fs.writeFileSync(path.join(OUT, stem + '.csv'), side.csv + '\n');
 
     await ctx.close();
 }
