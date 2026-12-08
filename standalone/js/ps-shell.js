@@ -36917,23 +36917,39 @@
                       e.key === "ArrowDown" ? step : 0);
     });
     el("ps-lpage").addEventListener("change", function () {
-      var val = this.value;
-      layApplyPage(val, Number(el("ps-lpage-w").value),
-                         Number(el("ps-lpage-h").value));
+      // A preset brings its own size. "Custom" keeps the page exactly as it
+      // is: the W and H boxes show the user's unit, so handing their numbers
+      // over as pixels turned a Letter page in inches into 8.5 x 11 px,
+      // clamped to the 320 x 240 floor, and scaled the figure down to fit.
+      var p = layPage();
+      layApplyPage(this.value, p.w, p.h);
     });
     function customPageChange() {
-      // Typed in the user's unit; the page model is pixels.
-      layApplyPage("custom", unitToPx(el("ps-lpage-w").value),
-                             unitToPx(el("ps-lpage-h").value));
+      // Typed in the user's unit; the page model is pixels. Only the box the
+      // user edited is converted. The other side keeps its stored pixels,
+      // because re-deriving it from its ROUNDED display drifted it (in cm
+      // the 1008 px Canvas width shows as 26.7 and came back as 1009).
+      var p = layPage();
+      layApplyPage("custom",
+                   this.id === "ps-lpage-w" ? unitToPx(this.value) : p.w,
+                   this.id === "ps-lpage-h" ? unitToPx(this.value) : p.h);
     }
     el("ps-lpage-w").addEventListener("change", customPageChange);
     el("ps-lpage-h").addEventListener("change", customPageChange);
     el("ps-lmargin").addEventListener("change", function () {
       var p = layPage();
-      p.margin = Math.round(layClamp(unitToPx(this.value), 0,
-                                     Math.min(p.w, p.h) / 3));
-      this.value = pxToUnit(p.margin);
+      var m = Math.round(layClamp(unitToPx(this.value), 0,
+                                  Math.min(p.w, p.h) / 3));
+      // The margin is part of the page, which is in the undo snapshot, so
+      // changing it is an undo step like the page size (a run of spinner
+      // clicks folds into one). Before, Cmd+Z skipped straight past it.
+      if (isFinite(m) && m !== p.margin) {
+        laySnapshot("margin", "margin");
+        p.margin = m;
+      }
       persist(); laySyncMarginGuide();
+      // The field shows the stored value, and Undo/Redo follow the new step.
+      laySyncToolbar();
     });
     var pageEdges = el("ps-lpage-edges");
     if (pageEdges) {
