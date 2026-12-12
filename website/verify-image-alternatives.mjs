@@ -94,9 +94,10 @@ for (const [label, relative] of publicPages) {
 }
 
 ok(imageCount > 0, 'the audit examined public images');
-// Eight featured figures plus the 35 chart-type cards (gallery-types.mjs).
-ok(dataCount === 43,
-   'all 43 gallery charts expose substantive linked descriptions',
+// The 35 chart-type cards (gallery-types.mjs, six of them featured
+// figures from gallery-featured.html).
+ok(dataCount === 35,
+   'all 35 gallery charts expose substantive linked descriptions',
    String(dataCount));
 ok(pageErrors.length === 0, 'the image-alternative matrix has no page errors',
    pageErrors.join(' | '));
