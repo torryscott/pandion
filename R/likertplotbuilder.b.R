@@ -225,6 +225,31 @@ likertplotbuilderClass <- if (requireNamespace('jmvcore', quietly = TRUE)) R6::R
             numeric_codes <- !continuous && length(lv_codes) >= 2 &&
                 all(is.finite(lv_codes)) && all(diff(lv_codes) > 0)
 
+            # Reverse scoring on numbers reflects around the ends of the
+            # scale (lowest + highest - x) for the means and alpha, but the
+            # chart mirrors a response across the LEVELS. The two agree
+            # only when every reflected code is a level: with answers 1, 2
+            # and 5 a reversed 2 stayed at 2 in the bars while the mean
+            # counted it as 4 (Dec 2026 outside review, issue 05). When any
+            # item is reverse-scored the reflected codes join the scale as
+            # empty levels, so the levels are symmetric and both agree.
+            # Mirrors standalone/js/ps-data.js.
+            rev_for_scale <- as.character(unlist(spec$likertReverseItems))
+            if (numeric_codes && any(items %in% rev_for_scale)) {
+                refl_all <- lv_codes[1] + lv_codes[length(lv_codes)]
+                refl <- signif(refl_all - lv_codes, 12)
+                add_code <- numeric(0)
+                for (rc in refl) {
+                    if (!any(abs(c(lv_codes, add_code) - rc) < 1e-9))
+                        add_code <- c(add_code, rc)
+                }
+                if (length(add_code) > 0) {
+                    ord <- order(c(lv_codes, add_code))
+                    lv_all <- c(lv_all, as.character(add_code))[ord]
+                    lv_codes <- c(lv_codes, add_code)[ord]
+                }
+            }
+
             agg_sig <- list(items = items, cols = cols,
                             levels = lv_all, ci = ci_level,
                             cont = continuous)

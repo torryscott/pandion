@@ -3667,7 +3667,12 @@
         if (!isFinite(v)) return "";
         if (Math.abs(v) < 1e-12) return "0";
         if (!isFinite(step) || step <= 0) return String(+(+v).toPrecision(12));
-        if (step >= 1) return Math.round(v).toString();
+        // Whole numbers only for a whole-number step: a typed step of 2.5
+        // used to print its ticks 0, 3, 5, 8 (Dec 2026 outside review,
+        // issue 04) - right bars, wrong numbers, in the SVG too. A
+        // fractional step of 1 or more falls through to the decimal path.
+        if (step >= 1 && Math.abs(step - Math.round(step)) <= step * 1e-9)
+            return Math.round(v).toString();
         var dp = Math.max(0, Math.ceil(-Math.log(step) / Math.LN10));
         // log10 under-counts for steps like 0.25 (1 dp would label its
         // ticks 0.3/0.5/0.8) — widen until the step itself round-trips.
@@ -29956,8 +29961,13 @@
             }
             var r = (method === "spearman") ? _xyPearsonR(_xyRankArr(xs), _xyRankArr(ys)) : _xyPearsonR(xs, ys);
             if (r == null || !isFinite(r)) return null;
-            if (Math.abs(r) >= 1) return { r: r, p: 0 };
             var df = n - 2; if (df < 1) return { r: r, p: NaN };
+            // The |r| = 1 shortcut below (p = 0, the t statistic's limit)
+            // must not run before tie-free Spearman's exact route: perfect
+            // ranks in four cases are 2 of 24 orders, p = .083, not < .001
+            // (Dec 2026 outside review, issue 02). ps-stat's spearmanTest
+            // already took the exact route, so the first render after a
+            // method switch and the redraw now agree.
             if (method === "spearman") {
                 // Tie-free spearman takes R's AS 89 route (exact n <= 9,
                 // Edgeworth to n = 1290); ties keep the t approximation,
@@ -29977,6 +29987,7 @@
                     return { r: r, p: Math.max(0, Math.min(1, Math.min(2 * p1S, 1))) };
                 }
             }
+            if (Math.abs(r) >= 1) return { r: r, p: 0 };
             var t = r * Math.sqrt(df / (1 - r * r));
             var p = _gb2Stats._tTailP(t, df, "two");
             return { r: r, p: Math.max(0, Math.min(1, p)) };

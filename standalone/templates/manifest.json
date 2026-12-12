@@ -28,9 +28,9 @@
     "channels": ["likertAlpha", "likertCells", "likertCodes", "likertItems", "likertLevels", "likertMeans", "missingNote"]
   },
   "__stamp": {
-    "marshalMd5": "ccb4870c8b52e2ec6392793a21d5fcc5",
+    "marshalMd5": "d6cde540236cc94d57cefc15884c5b57",
     "marshalFiles": ["R/widget.R", "R/spec_explode.R", "R/utils.R", "R/plotbuilder.b.R", "R/distplotbuilder.b.R", "R/freqplotbuilder.b.R", "R/xyplotbuilder.b.R", "R/rmplotbuilder.b.R", "R/corrplotbuilder.b.R", "R/likertplotbuilder.b.R"],
-    "engineMd5": "746bde892cb07cd702aeceb45d35a5c0",
-    "generated": "2026-11-21"
+    "engineMd5": "6abc81df47c320799b67ba1ad751b689",
+    "generated": "2026-12-12"
   }
 }
