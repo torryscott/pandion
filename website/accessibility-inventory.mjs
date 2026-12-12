@@ -1,10 +1,17 @@
 // Every HTML delivery path is either scanned here or assigned to an app gate.
 // New teaching/workshop pages are discovered without maintaining a short list.
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 
 export function websiteInventory(root) {
     const entries = [];
+    // Files named in .assetsignore are never deployed (build-time inputs
+    // such as gallery-featured.html, a fragment spliced into gallery.html),
+    // so they are not delivery paths.
+    const ignoreFile = path.join(root, '.assetsignore');
+    const notDeployed = new Set(existsSync(ignoreFile)
+        ? readFileSync(ignoreFile, 'utf8').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'))
+        : []);
     function visit(directory, prefix = '') {
         for (const entry of readdirSync(directory, { withFileTypes: true })) {
             if (entry.isSymbolicLink())
@@ -12,6 +19,7 @@ export function websiteInventory(root) {
             if (entry.isDirectory()) visit(path.join(directory, entry.name), prefix + entry.name + '/');
             else if (entry.name.endsWith('.html')) {
                 const file = prefix + entry.name;
+                if (notDeployed.has(file)) continue;
                 // app-<name>/ is a temporary copy of the app built from an
                 // unreleased branch (app-experimental, app-estimation). It is
                 // the application, not a website page, and it takes the

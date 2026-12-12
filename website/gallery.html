@@ -90,6 +90,10 @@
     box-shadow: 0 14px 34px rgba(25, 46, 73, 0.12);
   }
   .g-frame img { display: block; width: 100%; height: auto; }
+  /* One frame shape per card, so a row of chart types lines up even when
+     an image is a little wider or taller than its neighbours. */
+  .tgrid .g-frame { aspect-ratio: 3 / 2; background: #fff; }
+  .tgrid .g-frame img { height: 100%; object-fit: contain; }
   figure.g figcaption { margin-top: 10px; font-size: 13.5px; color: var(--muted); }
   figure.g figcaption b {
     display: block; color: var(--navy); font-size: 14.5px; margin-bottom: 1px;
@@ -210,159 +214,18 @@
     <h1>Real charts, straight from the app.</h1>
     <p class="page-lede">
       Every figure below is an unretouched Pandion Plots render using
-      the default styling. This is where your first draft begins.
+      the default styling, one of each chart the app draws.
       Open any of them in the app to start from that exact chart.
     </p>
-    <p class="page-jump"><a href="#types-heading">See every chart type</a></p>
-  </div>
-
-  <div class="wrap grid">
-    <figure class="g">
-      <div class="g-frame"><img width="1460" height="974" src="assets/gallery/raincloud.png"
-        data-image-kind="data-bearing"
-        aria-describedby="gallery-raincloud-desc"
-        alt="Raincloud plot of score for control, low-dose, and high-dose conditions"></div>
-      <figcaption id="gallery-raincloud-desc"><b>Raincloud</b>
-        Every raw observation, the box summary, and the shape of the
-        distribution in one figure. The red ring flags a potential
-        outlier.
-        <span class="sr-only">Scores rise across the three conditions: the medians are about
-        56 for control, 68 for low dose, and 80 for high dose. The
-        high-dose group also spans the highest values, and a red ring
-        identifies a low-dose score near 53 as a potential outlier.
-        Raw points, box plots, and half-density shapes show the
-        observations and distributions together.</span>
-        <span class="recipe">Compare Groups &middot; X (categories): Condition &middot; Y (values): Score &middot; Raincloud</span></figcaption>
-      <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/raincloud.pand">Open this chart<span class="sr-only">: Raincloud</span></a>
-        <a class="g-data" href="assets/gallery/raincloud.csv" download>Data (CSV)<span class="sr-only">: Raincloud</span></a></p>
-    </figure>
-    <figure class="g">
-      <div class="g-frame"><img width="1475" height="980" src="assets/gallery/rm-line.png"
-        data-image-kind="data-bearing"
-        aria-describedby="gallery-rm-desc"
-        alt="Repeated-measures chart for placebo and treatment groups across baseline, week four, and week eight"></div>
-      <figcaption id="gallery-rm-desc"><b>Repeated measures</b>
-        The same people measured across time: group means joined by
-        lines, with error bars corrected for the within-subject design.
-        <span class="sr-only">Both groups improve over time, but treatment rises more: from
-        about 58 at baseline to 74 at week eight, compared with roughly
-        61 to 67 for placebo. Treatment begins below placebo, crosses
-        it by week four, and finishes about seven points higher.
-        Points are means with Cousineau-Morey-corrected error bars.</span>
-        <span class="recipe">Repeated Measures &middot; Measures: Baseline, Week 4, Week 8 &middot; Between Groups: Group &middot; Line, within-subject error bars</span></figcaption>
-      <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/rm-line.pand">Open this chart<span class="sr-only">: Repeated measures</span></a>
-        <a class="g-data" href="assets/gallery/rm-line.csv" download>Data (CSV)<span class="sr-only">: Repeated measures</span></a></p>
-    </figure>
-    <figure class="g">
-      <div class="g-frame"><img width="1475" height="976" src="assets/gallery/scatter-marginals.png"
-        data-image-kind="data-bearing"
-        aria-describedby="gallery-scatter-desc"
-        alt="Scatterplot of stress and cortisol for adolescent and adult age groups"></div>
-      <figcaption id="gallery-scatter-desc"><b>Scatter by group</b>
-        The relationship between two measures, one point per
-        observation, colored by group.
-        <span class="sr-only">Cortisol generally increases as stress increases. Adult
-        observations tend to occupy the higher cortisol range, while
-        adolescent observations cluster more heavily around cortisol
-        values from the mid-30s to mid-60s.</span>
-        <span class="recipe">Scatter &middot; X: Stress &middot; Y: Cortisol &middot; Group By: Age group</span></figcaption>
-      <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/scatter-marginals.pand">Open this chart<span class="sr-only">: Scatter by group</span></a>
-        <a class="g-data" href="assets/gallery/scatter-marginals.csv" download>Data (CSV)<span class="sr-only">: Scatter by group</span></a></p>
-    </figure>
-    <figure class="g">
-      <div class="g-frame"><img width="1168" height="784" src="assets/gallery/corr-matrix.png"
-        data-image-kind="data-bearing"
-        aria-describedby="gallery-corr-desc"
-        alt="Correlation matrix for anxiety, stress, sleep, openness, and rumination"></div>
-      <figcaption id="gallery-corr-desc"><b>Correlation matrix</b>
-        Every pairwise relationship at a glance: value, direction, and
-        strength, on a diverging scale that does not lean on color
-        alone.
-        <span class="sr-only">The strongest positive relationship is anxiety with stress
-        (r = .64); the strongest negative is sleep with rumination
-        (r = -.55). Anxiety is also negatively related to sleep
-        (r = -.48), while openness has only weak relationships with
-        the other variables (absolute r values from .08 to .21).
-        Cell values and a diverging scale communicate direction and
-        strength without relying on color alone.</span></figcaption>
-      <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/corr-mixed.pand">Open a similar chart<span class="sr-only">: Correlation matrix, with the app's example data</span></a></p>
-    </figure>
-    <figure class="g">
-      <div class="g-frame"><img width="1168" height="784" src="assets/gallery/likert.png"
-        data-image-kind="data-bearing"
-        aria-describedby="gallery-likert-desc"
-        alt="Diverging Likert chart for five survey items"></div>
-      <figcaption id="gallery-likert-desc"><b>Likert battery</b>
-        The response mix for each item, centered on neutral:
-        disagreement grows to the left, agreement to the right, so
-        items compare at a glance.
-        <span class="sr-only">“Would recommend” has the strongest favorable response:
-        26% agree and 48% strongly agree. “Too fast paced” leans in
-        the opposite direction, with 18% strongly disagreeing and 35%
-        disagreeing. The five response categories are centered on
-        neutral, with negative responses to the left and positive
-        responses to the right.</span></figcaption>
-      <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/likert-diverging.pand">Open a similar chart<span class="sr-only">: Likert battery, with the app's example data</span></a></p>
-    </figure>
-    <figure class="g">
-      <div class="g-frame"><img width="1475" height="980" src="assets/gallery/grouped-bar.png"
-        data-image-kind="data-bearing"
-        aria-describedby="gallery-bars-desc"
-        alt="Grouped bar chart of recall by test time and practice condition"></div>
-      <figcaption id="gallery-bars-desc"><b>Grouped bars</b>
-        Means side by side with error bars, so a second factor can be
-        compared within each category.
-        <span class="sr-only">Spaced practice produces higher recall than massed practice
-        both immediately (about 69 versus 59) and after one week
-        (about 65 versus 48). Recall declines for both conditions, but
-        the decline is much larger after massed practice. Bars show
-        condition means with standard-error bars.</span>
-        <span class="recipe">Compare Groups &middot; X (categories): Test &middot; Y (values): Recall &middot; Group By: Practice &middot; Bar, means with standard errors</span></figcaption>
-      <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/grouped-bar.pand">Open this chart<span class="sr-only">: Grouped bars</span></a>
-        <a class="g-data" href="assets/gallery/grouped-bar.csv" download>Data (CSV)<span class="sr-only">: Grouped bars</span></a></p>
-    </figure>
-    <figure class="g">
-      <div class="g-frame"><img width="1476" height="976" src="assets/gallery/histdensity.png"
-        data-image-kind="data-bearing"
-        aria-describedby="gallery-hist-desc"
-        alt="Histogram and density curve of reaction time"></div>
-      <figcaption id="gallery-hist-desc"><b>Histogram + density</b>
-        The shape of a single variable: binned counts with a smoothed
-        curve over them.
-        <span class="sr-only">Most reaction times fall between about 60 and 90, with the
-        highest concentration in the low-to-mid 70s. A sparse lower
-        tail reaches into the 20s and 30s, while the upper tail extends
-        just past 100. Bars show counts and the overlaid curve shows
-        the estimated distribution shape.</span>
-        <span class="recipe">Distribution &middot; Variable: Reaction time &middot; Histogram + density, counts</span></figcaption>
-      <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/histdensity.pand">Open this chart<span class="sr-only">: Histogram + density</span></a>
-        <a class="g-data" href="assets/gallery/histdensity.csv" download>Data (CSV)<span class="sr-only">: Histogram + density</span></a></p>
-    </figure>
-    <figure class="g">
-      <div class="g-frame"><img width="1455" height="960" src="assets/gallery/donut.png"
-        data-image-kind="data-bearing"
-        aria-describedby="gallery-donut-desc"
-        alt="Donut chart of student majors"></div>
-      <figcaption id="gallery-donut-desc"><b>Donut</b>
-        Category shares of a whole, with direct percentage labels so the
-        legend never needs decoding.
-        <span class="sr-only">Psychology is the largest major at 34%, followed by biology at
-        26%, nursing at 18%, education at 12%, and other majors at 10%.
-        Direct percentage labels and a coordinated legend provide both
-        values and category names.</span>
-        <span class="recipe">Frequencies &middot; Variable: Major &middot; Donut</span></figcaption>
-      <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/donut.pand">Open this chart<span class="sr-only">: Donut</span></a>
-        <a class="g-data" href="assets/gallery/donut.csv" download>Data (CSV)<span class="sr-only">: Donut</span></a></p>
-    </figure>
   </div>
 
   <!-- gallery-types:start (generated by gallery-types.mjs; do not hand-edit) -->
   <section class="wrap types" aria-labelledby="types-heading">
     <h2 id="types-heading">Every chart type</h2>
     <p class="page-lede">
-      One of each chart the app draws, made from the example data that
-      comes with it. Open any of them to start from that exact chart, or
-      download the data to see every value behind it.
+      One of each chart the app draws, most of them made from the example
+      data that comes with it. Open any of them to start from that exact
+      chart, or download the data to see every value behind it.
     </p>
     <ul class="fam-nav" aria-label="Chart families">
       <li><a href="#types-compare-groups">Compare Groups</a></li>
@@ -377,19 +240,22 @@
     <section class="fam" id="types-compare-groups" aria-labelledby="types-compare-groups-h">
       <h3 id="types-compare-groups-h">Compare Groups</h3>
       <div class="tgrid">
-        <figure class="g t">
-          <div class="g-frame"><img width="1095" height="735" loading="lazy" decoding="async"
-            src="assets/gallery/types/cg-bar.png" data-image-kind="data-bearing"
-            aria-describedby="t-cg-bar-desc"
-            alt="Bar chart (Compare Groups) of score by condition, by site"></div>
-          <figcaption id="t-cg-bar-desc"><b>Bar</b>
-            Group means as bars with error bars, the most familiar way to compare a numeric outcome across categories.
-            <span class="recipe">X (categories): condition &middot; Y (values): score &middot; Group By: site</span>
-            <span class="sr-only">Drawn from the Dose response study example
-            (25 rows). Every value in this chart is in that table,
-            linked below as a CSV file.</span></figcaption>
-          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/cg-bar.pand">Open this chart<span class="sr-only">: Bar, Compare Groups</span></a>
-            <a class="g-data" href="assets/gallery/data/dose-response-study.csv" download>Data (CSV)<span class="sr-only">: Dose response study</span></a></p>
+        <figure class="g t" data-replaces="cg-bar">
+          <div class="g-frame"><img width="1475" height="980" src="assets/gallery/grouped-bar.png"
+            data-image-kind="data-bearing"
+            aria-describedby="gallery-bars-desc"
+            alt="Grouped bar chart of recall by test time and practice condition"></div>
+          <figcaption id="gallery-bars-desc"><b>Grouped bars</b>
+            Means side by side with error bars, so a second factor can be
+            compared within each category.
+            <span class="sr-only">Spaced practice produces higher recall than massed practice
+            both immediately (about 69 versus 59) and after one week
+            (about 65 versus 48). Recall declines for both conditions, but
+            the decline is much larger after massed practice. Bars show
+            condition means with standard-error bars.</span>
+            <span class="recipe">Compare Groups &middot; X (categories): Test &middot; Y (values): Recall &middot; Group By: Practice &middot; Bar, means with standard errors</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/grouped-bar.pand">Open this chart<span class="sr-only">: Grouped bars</span></a>
+            <a class="g-data" href="assets/gallery/grouped-bar.csv" download>Data (CSV)<span class="sr-only">: Grouped bars</span></a></p>
         </figure>
         <figure class="g t">
           <div class="g-frame"><img width="1095" height="735" loading="lazy" decoding="async"
@@ -447,19 +313,24 @@
           <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/cg-violin.pand">Open this chart<span class="sr-only">: Violin, Compare Groups</span></a>
             <a class="g-data" href="assets/gallery/data/dose-response-study.csv" download>Data (CSV)<span class="sr-only">: Dose response study</span></a></p>
         </figure>
-        <figure class="g t">
-          <div class="g-frame"><img width="1095" height="730" loading="lazy" decoding="async"
-            src="assets/gallery/types/cg-raincloud.png" data-image-kind="data-bearing"
-            aria-describedby="t-cg-raincloud-desc"
-            alt="Raincloud chart (Compare Groups) of score by condition, by site"></div>
-          <figcaption id="t-cg-raincloud-desc"><b>Raincloud</b>
-            Raw points, a box summary and a half-density shape together, so nothing about the groups is hidden.
-            <span class="recipe">X (categories): condition &middot; Y (values): score &middot; Group By: site</span>
-            <span class="sr-only">Drawn from the Dose response study example
-            (25 rows). Every value in this chart is in that table,
-            linked below as a CSV file.</span></figcaption>
-          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/cg-raincloud.pand">Open this chart<span class="sr-only">: Raincloud, Compare Groups</span></a>
-            <a class="g-data" href="assets/gallery/data/dose-response-study.csv" download>Data (CSV)<span class="sr-only">: Dose response study</span></a></p>
+        <figure class="g t" data-replaces="cg-raincloud">
+          <div class="g-frame"><img width="1460" height="974" src="assets/gallery/raincloud.png"
+            data-image-kind="data-bearing"
+            aria-describedby="gallery-raincloud-desc"
+            alt="Raincloud plot of score for control, low-dose, and high-dose conditions"></div>
+          <figcaption id="gallery-raincloud-desc"><b>Raincloud</b>
+            Every raw observation, the box summary, and the shape of the
+            distribution in one figure. The red ring flags a potential
+            outlier.
+            <span class="sr-only">Scores rise across the three conditions: the medians are about
+            56 for control, 68 for low dose, and 80 for high dose. The
+            high-dose group also spans the highest values, and a red ring
+            identifies a low-dose score near 53 as a potential outlier.
+            Raw points, box plots, and half-density shapes show the
+            observations and distributions together.</span>
+            <span class="recipe">Compare Groups &middot; X (categories): Condition &middot; Y (values): Score &middot; Raincloud</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/raincloud.pand">Open this chart<span class="sr-only">: Raincloud</span></a>
+            <a class="g-data" href="assets/gallery/raincloud.csv" download>Data (CSV)<span class="sr-only">: Raincloud</span></a></p>
         </figure>
         <figure class="g t">
           <div class="g-frame"><img width="1095" height="735" loading="lazy" decoding="async"
@@ -481,19 +352,22 @@
     <section class="fam" id="types-repeated-measures" aria-labelledby="types-repeated-measures-h">
       <h3 id="types-repeated-measures-h">Repeated Measures</h3>
       <div class="tgrid">
-        <figure class="g t">
-          <div class="g-frame"><img width="1085" height="735" loading="lazy" decoding="async"
-            src="assets/gallery/types/rm-line.png" data-image-kind="data-bearing"
-            aria-describedby="t-rm-line-desc"
-            alt="Line chart (Repeated Measures) of stress_wk1, stress_wk6 and stress_wk12, by residence"></div>
-          <figcaption id="t-rm-line-desc"><b>Line</b>
-            Means at each occasion joined by lines, one line per group, for change over time.
-            <span class="recipe">Measures: stress_wk1, stress_wk6, stress_wk12 &middot; Between Groups: residence</span>
-            <span class="sr-only">Drawn from the Student wellbeing survey example
-            (164 rows). Every value in this chart is in that table,
-            linked below as a CSV file.</span></figcaption>
-          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/rm-line.pand">Open this chart<span class="sr-only">: Line, Repeated Measures</span></a>
-            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        <figure class="g t" data-replaces="rm-line">
+          <div class="g-frame"><img width="1475" height="980" src="assets/gallery/rm-line.png"
+            data-image-kind="data-bearing"
+            aria-describedby="gallery-rm-desc"
+            alt="Repeated-measures chart for placebo and treatment groups across baseline, week four, and week eight"></div>
+          <figcaption id="gallery-rm-desc"><b>Repeated measures</b>
+            The same people measured across time: group means joined by
+            lines, with error bars corrected for the within-subject design.
+            <span class="sr-only">Both groups improve over time, but treatment rises more: from
+            about 58 at baseline to 74 at week eight, compared with roughly
+            61 to 67 for placebo. Treatment begins below placebo, crosses
+            it by week four, and finishes about seven points higher.
+            Points are means with Cousineau-Morey-corrected error bars.</span>
+            <span class="recipe">Repeated Measures &middot; Measures: Baseline, Week 4, Week 8 &middot; Between Groups: Group &middot; Line, within-subject error bars</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/rm-line.pand">Open this chart<span class="sr-only">: Repeated measures</span></a>
+            <a class="g-data" href="assets/gallery/rm-line.csv" download>Data (CSV)<span class="sr-only">: Repeated measures</span></a></p>
         </figure>
         <figure class="g t">
           <div class="g-frame"><img width="1085" height="735" loading="lazy" decoding="async"
@@ -543,19 +417,21 @@
     <section class="fam" id="types-scatter" aria-labelledby="types-scatter-h">
       <h3 id="types-scatter-h">Scatter</h3>
       <div class="tgrid">
-        <figure class="g t">
-          <div class="g-frame"><img width="1100" height="732" loading="lazy" decoding="async"
-            src="assets/gallery/types/xy-groups.png" data-image-kind="data-bearing"
-            aria-describedby="t-xy-groups-desc"
-            alt="Scatter by group chart (Scatter) of gpa against sleep_hours, by residence"></div>
-          <figcaption id="t-xy-groups-desc"><b>Scatter by group</b>
-            One point per case, colored by group, to see whether a relationship differs between groups.
-            <span class="recipe">X: sleep_hours &middot; Y: gpa &middot; Group By: residence</span>
-            <span class="sr-only">Drawn from the Student wellbeing survey example
-            (164 rows). Every value in this chart is in that table,
-            linked below as a CSV file.</span></figcaption>
-          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/xy-groups.pand">Open this chart<span class="sr-only">: Scatter by group, Scatter</span></a>
-            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        <figure class="g t" data-replaces="xy-groups">
+          <div class="g-frame"><img width="1475" height="976" src="assets/gallery/scatter-marginals.png"
+            data-image-kind="data-bearing"
+            aria-describedby="gallery-scatter-desc"
+            alt="Scatterplot of stress and cortisol for adolescent and adult age groups"></div>
+          <figcaption id="gallery-scatter-desc"><b>Scatter by group</b>
+            The relationship between two measures, one point per
+            observation, colored by group.
+            <span class="sr-only">Cortisol generally increases as stress increases. Adult
+            observations tend to occupy the higher cortisol range, while
+            adolescent observations cluster more heavily around cortisol
+            values from the mid-30s to mid-60s.</span>
+            <span class="recipe">Scatter &middot; X: Stress &middot; Y: Cortisol &middot; Group By: Age group</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/scatter-marginals.pand">Open this chart<span class="sr-only">: Scatter by group</span></a>
+            <a class="g-data" href="assets/gallery/scatter-marginals.csv" download>Data (CSV)<span class="sr-only">: Scatter by group</span></a></p>
         </figure>
         <figure class="g t">
           <div class="g-frame"><img width="1095" height="732" loading="lazy" decoding="async"
@@ -619,19 +495,22 @@
           <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/dist-density.pand">Open this chart<span class="sr-only">: Density, Distribution</span></a>
             <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
         </figure>
-        <figure class="g t">
-          <div class="g-frame"><img width="1175" height="732" loading="lazy" decoding="async"
-            src="assets/gallery/types/dist-histdensity.png" data-image-kind="data-bearing"
-            aria-describedby="t-dist-histdensity-desc"
-            alt="Histogram + density chart (Distribution) of screen_hours"></div>
-          <figcaption id="t-dist-histdensity-desc"><b>Histogram + density</b>
-            Binned counts with the smoothed curve drawn over them.
-            <span class="recipe">Variable: screen_hours</span>
-            <span class="sr-only">Drawn from the Student wellbeing survey example
-            (164 rows). Every value in this chart is in that table,
-            linked below as a CSV file.</span></figcaption>
-          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/dist-histdensity.pand">Open this chart<span class="sr-only">: Histogram + density, Distribution</span></a>
-            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        <figure class="g t" data-replaces="dist-histdensity">
+          <div class="g-frame"><img width="1476" height="976" src="assets/gallery/histdensity.png"
+            data-image-kind="data-bearing"
+            aria-describedby="gallery-hist-desc"
+            alt="Histogram and density curve of reaction time"></div>
+          <figcaption id="gallery-hist-desc"><b>Histogram + density</b>
+            The shape of a single variable: binned counts with a smoothed
+            curve over them.
+            <span class="sr-only">Most reaction times fall between about 60 and 90, with the
+            highest concentration in the low-to-mid 70s. A sparse lower
+            tail reaches into the 20s and 30s, while the upper tail extends
+            just past 100. Bars show counts and the overlaid curve shows
+            the estimated distribution shape.</span>
+            <span class="recipe">Distribution &middot; Variable: Reaction time &middot; Histogram + density, counts</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/histdensity.pand">Open this chart<span class="sr-only">: Histogram + density</span></a>
+            <a class="g-data" href="assets/gallery/histdensity.csv" download>Data (CSV)<span class="sr-only">: Histogram + density</span></a></p>
         </figure>
         <figure class="g t">
           <div class="g-frame"><img width="1095" height="732" loading="lazy" decoding="async"
@@ -765,19 +644,21 @@
           <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/freq-pie.pand">Open this chart<span class="sr-only">: Pie, Frequencies</span></a>
             <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
         </figure>
-        <figure class="g t">
-          <div class="g-frame"><img width="1085" height="720" loading="lazy" decoding="async"
-            src="assets/gallery/types/freq-donut.png" data-image-kind="data-bearing"
-            aria-describedby="t-freq-donut-desc"
-            alt="Donut chart (Frequencies) of class_year"></div>
-          <figcaption id="t-freq-donut-desc"><b>Donut</b>
-            Category shares of a whole as a ring, labeled directly.
-            <span class="recipe">Variable: class_year</span>
-            <span class="sr-only">Drawn from the Student wellbeing survey example
-            (164 rows). Every value in this chart is in that table,
-            linked below as a CSV file.</span></figcaption>
-          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/freq-donut.pand">Open this chart<span class="sr-only">: Donut, Frequencies</span></a>
-            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        <figure class="g t" data-replaces="freq-donut">
+          <div class="g-frame"><img width="1455" height="960" src="assets/gallery/donut.png"
+            data-image-kind="data-bearing"
+            aria-describedby="gallery-donut-desc"
+            alt="Donut chart of student majors"></div>
+          <figcaption id="gallery-donut-desc"><b>Donut</b>
+            Category shares of a whole, with direct percentage labels so the
+            legend never needs decoding.
+            <span class="sr-only">Psychology is the largest major at 34%, followed by biology at
+            26%, nursing at 18%, education at 12%, and other majors at 10%.
+            Direct percentage labels and a coordinated legend provide both
+            values and category names.</span>
+            <span class="recipe">Frequencies &middot; Variable: Major &middot; Donut</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/donut.pand">Open this chart<span class="sr-only">: Donut</span></a>
+            <a class="g-data" href="assets/gallery/donut.csv" download>Data (CSV)<span class="sr-only">: Donut</span></a></p>
         </figure>
         <figure class="g t">
           <div class="g-frame"><img width="1148" height="735" loading="lazy" decoding="async"

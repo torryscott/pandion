@@ -19,9 +19,16 @@
 //
 // The recipes are the user guide's (scripts/guide-shots.mjs), so the guide
 // and the gallery show the same charts. Captions here describe what each
-// chart TYPE shows and never state numbers about the data: the featured
-// figures above them carry verified numeric captions (gallery-shots.mjs);
-// these instead link the full data table, which is the text alternative.
+// chart TYPE shows and never state numbers about the data; they instead
+// link the full data table, which is the text alternative.
+//
+// Six types show a featured figure instead (gallery-featured.html): its
+// image, project and data come from gallery-shots.mjs and its caption
+// states verified numbers, so it is hand-written there. Each featured card
+// names the stem it replaces with data-replaces="<stem>"; this script does
+// not render that stem and splices the featured card into the same place
+// in the family's order. A data-replaces naming a stem that is not in
+// FAMILIES is reported as a problem.
 //
 // It renders against website/app/, the build the live site serves, so a
 // .pand written here opens in the app a visitor actually reaches.
@@ -44,6 +51,7 @@ const HERE = new URL('.', import.meta.url).pathname;
 const OUT = path.resolve(HERE, 'assets/gallery/types');
 const DATA_OUT = path.resolve(HERE, 'assets/gallery/data');
 const PAGE = path.resolve(HERE, 'gallery.html');
+const FEATURED = path.resolve(HERE, 'gallery-featured.html');
 // 144 DPI: a card is about a third of the page wide, so this is still
 // sharp on a 2x screen at roughly half the bytes of the guide's 192.
 const DPI = 144;
@@ -67,6 +75,26 @@ const FQ = { example: 'wellbeing', module: 'freqplotbuilder', roles: { var: 'cla
 const CO = { example: 'wellbeing', module: 'corrplotbuilder', roles: { vars: ['sleep_hours', 'screen_hours', 'gpa', 'exam_score'] } };
 const LK = { example: 'wellbeing', module: 'likertplotbuilder', roles: { items: ['q1_belonging', 'q2_support', 'q3_workload', 'q4_facilities', 'q5_recommend'] } };
 const fig = (base, extra) => Object.assign({}, base, extra);
+
+// Featured cards from gallery-featured.html, by the stem each replaces.
+// Re-indented to the card depth the section uses (8 spaces).
+function readFeatured() {
+    const out = {};
+    const text = fs.readFileSync(FEATURED, 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+    const re = /^([ \t]*)<figure\b[^>]*\bdata-replaces="([^"]+)"[^>]*>[\s\S]*?<\/figure>/gm;
+    let m;
+    while ((m = re.exec(text))) {
+        const indent = m[1].length;
+        const block = m[0].split('\n').map((l, i) => {
+            if (i === 0) return l.slice(indent);
+            const lead = l.length - l.trimStart().length;
+            return l.slice(Math.min(indent, lead));
+        }).map(l => l ? '        ' + l : l).join('\n');
+        if (out[m[2]]) problems.push(`gallery-featured.html: two cards replace ${m[2]}`);
+        out[m[2]] = block + '\n';
+    }
+    return out;
+}
 
 // Families in the app's own order (MODULE_ORDER in ps-shell.js). `name` is
 // the chart type as the chart-type menu words it; `about` says what the
@@ -229,6 +257,11 @@ async function draw(page, f) {
 // PNG size from its IHDR chunk, so the page can reserve the box.
 function pngSize(buf) { return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) }; }
 
+const featured = readFeatured();
+const stems = new Set(FAMILIES.flatMap(fam => fam.figures.map(f => f.stem)));
+for (const s of Object.keys(featured))
+    if (!stems.has(s)) problems.push(`gallery-featured.html: data-replaces="${s}" is not a figure stem in FAMILIES`);
+
 fs.mkdirSync(OUT, { recursive: true });
 fs.mkdirSync(DATA_OUT, { recursive: true });
 let roleLabels = null;
@@ -237,6 +270,7 @@ const rendered = {};
 
 for (const fam of FAMILIES) {
     for (const f of fam.figures) {
+        if (featured[f.stem]) continue;
         const { ctx, page } = await session();
         try {
             await draw(page, f);
@@ -303,9 +337,9 @@ const nav = FAMILIES.map(fam =>
 html += `  <section class="wrap types" aria-labelledby="types-heading">
     <h2 id="types-heading">Every chart type</h2>
     <p class="page-lede">
-      One of each chart the app draws, made from the example data that
-      comes with it. Open any of them to start from that exact chart, or
-      download the data to see every value behind it.
+      One of each chart the app draws, most of them made from the example
+      data that comes with it. Open any of them to start from that exact
+      chart, or download the data to see every value behind it.
     </p>
     <ul class="fam-nav" aria-label="Chart families">
 ${nav}
@@ -319,6 +353,7 @@ for (const fam of FAMILIES) {
       <div class="tgrid">
 `;
     for (const f of fam.figures) {
+        if (featured[f.stem]) { html += featured[f.stem]; continue; }
         const sz = rendered[f.stem];
         if (!sz) continue;
         const ex = EXAMPLES[f.example];
@@ -352,7 +387,8 @@ const a = pageText.indexOf(START), b = pageText.indexOf(END);
 if (a < 0 || b < a) problems.push('gallery.html has no gallery-types markers');
 else {
     fs.writeFileSync(PAGE, pageText.slice(0, a + START.length) + '\n' + html + '  ' + pageText.slice(b));
-    console.log(`\nwrote ${Object.keys(rendered).length} cards into gallery.html`);
+    console.log(`\nwrote ${Object.keys(rendered).length} generated and `
+        + `${Object.keys(featured).filter(s => stems.has(s)).length} featured cards into gallery.html`);
 }
 
 if (problems.length) {
