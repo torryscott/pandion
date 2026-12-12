@@ -13,6 +13,11 @@
 //   05 a reversed numeric item with a gap in its codes (1, 2, 5) puts all
 //      of B = [2, 2, 2, 2] at 4 in the bars, matching its mean of 4;
 //   06 literal inch marks (62") stay in their cell: four records stay four.
+// Follow-ups found while fixing them:
+//   07 a chart title committed on Chart 1 must not show (or export) on
+//      Chart 2 opened inside the engine's 4 s title guard;
+//   08 a quote that opens a field and is never closed is reported in the
+//      import preview with its line, instead of silently eating the rest.
 //
 // Usage: node standalone/verify/outside-review-dec2026-check.mjs
 
@@ -306,6 +311,66 @@ const CORR_HELPERS = `
     ok(JSON.stringify(cases.escaped) === JSON.stringify([['a', 'she said "hi"'], ['b', 'plain']]), '06: escaped quotes in a quoted field still unescape (' + JSON.stringify(cases.escaped) + ')');
     ok(JSON.stringify(cases.multiline) === JSON.stringify([['1', 'line one\nline two'], ['2', 'x']]), '06: a quoted field still carries an embedded line break (' + JSON.stringify(cases.multiline) + ')');
     ok(JSON.stringify(cases.quotedDelim) === JSON.stringify([['1', 'a, b'], ['2', 'c']]), '06: a quoted field still carries the delimiter (' + JSON.stringify(cases.quotedDelim) + ')');
+    await ctx.close();
+}
+
+// ---- 07: a just-committed title stays on its own chart ----
+{
+    const { ctx, page } = await boot();
+    await page.evaluate(async () => {
+        const s = ms => new Promise(r => setTimeout(r, ms)); const S = window.PS_SHELL;
+        S.loadTable('t', ['g', 'y'], [['A', 1], ['A', 2], ['B', 5], ['B', 6]], { g: 'nominal', y: 'continuous' });
+        S.setModule('plotbuilder'); S.setRoles('plotbuilder', { xvar: 'g', yvar: 'y' }); await s(1000);
+        window.__id1 = S.chart().id;
+        S.addChart('plotbuilder'); S.setRoles('plotbuilder', { xvar: 'g', yvar: 'y' }); await s(1000);
+        window.__id2 = S.chart().id;
+        S.switchChart(window.__id1); await s(1000);
+    });
+    const zone = page.locator('.graphbuilder2-host div', { hasText: /^Click to add title$/ }).last();
+    await zone.click({ force: true }); await page.waitForTimeout(300);
+    await page.keyboard.type('Leaky title'); await page.keyboard.press('Enter');
+    await page.waitForTimeout(150);
+    const r = await page.evaluate(async () => {
+        const s = ms => new Promise(r => setTimeout(r, ms)); const S = window.PS_SHELL;
+        const t1 = window.gb2_undo.getData().chartTitle;
+        S.switchChart(window.__id2); await s(500);
+        const d2 = window.gb2_undo.getData().chartTitle;
+        const host = document.querySelector('.graphbuilder2-host');
+        let svg = ''; try { svg = String(host.__gb2_serializeSvg()); } catch (e) {}
+        S.switchChart(window.__id1); await s(500);
+        const back1 = window.gb2_undo.getData().chartTitle;
+        return { t1, d2, svgLeak: svg.includes('Leaky'), back1 };
+    });
+    ok(r.t1 === 'Leaky title', '07: the title lands on chart 1 (' + r.t1 + ')');
+    ok(!r.d2 && !r.svgLeak, '07: chart 2 opened inside the guard window shows and exports no such title (' + JSON.stringify(r.d2) + ', svg ' + r.svgLeak + ')');
+    ok(r.back1 === 'Leaky title', '07: chart 1 still has it when it comes back (' + r.back1 + ')');
+    await ctx.close();
+}
+
+// ---- 08: an unclosed opening quote is reported, not swallowed ----
+{
+    const { ctx, page } = await boot();
+    const r = await page.evaluate(() => {
+        const S = window.PS_SHELL;
+        const run = t => { const p = S.parseTableText(t, 'auto', true, 0); return p ? { rows: p.rows.length, line: p.unclosedQuoteLine } : null; };
+        return {
+            stray: run('id,label\n1,a\n2,"oops\n3,c\n4,d\n'),
+            fine: run('id,note\n1,"line one\nline two"\n2,x\n'),
+            inch: run('ID\tHeight\n1\t62"\n2\t66"\n')
+        };
+    });
+    ok(r.stray && r.stray.line === 3, '08: a quote opened on line 3 and never closed is reported with its line (' + JSON.stringify(r.stray) + ')');
+    ok(r.fine && !r.fine.line && r.fine.rows === 2, '08: a properly closed multiline field reports nothing (' + JSON.stringify(r.fine) + ')');
+    ok(r.inch && !r.inch.line && r.inch.rows === 2, '08: inch marks after data report nothing (' + JSON.stringify(r.inch) + ')');
+    await page.evaluate(() => { const b = document.getElementById('ps-welcome-paste'); if (b) b.click(); });
+    await page.waitForTimeout(300);
+    const opened = await page.evaluate(() => getComputedStyle(document.getElementById('ps-loader')).display !== 'none');
+    if (!opened) await page.evaluate(() => { document.getElementById('ps-load') && document.getElementById('ps-load').click(); });
+    await page.waitForTimeout(300);
+    await page.fill('#ps-paste', 'id,label\n1,a\n2,"oops\n3,c\n4,d\n');
+    await page.click('#ps-paste-use'); await page.waitForTimeout(300);
+    const note = await page.evaluate(() => { const w = document.querySelector('#ps-import-preview [data-import-warning="unclosed-quote"]'); return w ? w.textContent : ''; });
+    ok(/line 3 is never closed/.test(note), '08: the preview says so (' + note.trim() + ')');
     await ctx.close();
 }
 
