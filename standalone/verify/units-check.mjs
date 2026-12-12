@@ -252,6 +252,53 @@ ok(prox.equal <= 1,
 await page.click('#ps-lunit-in');
 await page.waitForTimeout(400);
 
+// Oct 2026, found in a read-through of the Layout code. Choosing "Custom"
+// from the Size menu handed the W and H boxes' DISPLAY numbers to the page
+// as pixels, so in inches or centimetres the page collapsed to the 320 x
+// 240 px floor and the figure was scaled down to fit it.
+console.log('case 9: choosing Custom from the Size menu keeps the page as it is');
+const layoutState = () => page.evaluate(() => {
+    const c = window.PS_SHELL.chart();
+    return { w: c.page.w, h: c.page.h, preset: c.page.preset,
+             items: JSON.stringify(c.items.map(i => [i.x, i.y, i.w, i.h])) };
+});
+await page.selectOption('#ps-lpage', 'letterp');
+await page.waitForTimeout(600);
+await page.click('#ps-lunit-cm');
+await page.waitForTimeout(500);
+const beforeCustom = await layoutState();
+await page.selectOption('#ps-lpage', 'custom');
+await page.waitForTimeout(700);
+const afterCustom = await layoutState();
+ok(afterCustom.preset === 'custom',
+   'in centimetres, the menu now says Custom');
+ok(afterCustom.w === beforeCustom.w && afterCustom.h === beforeCustom.h,
+   `and the page is still ${beforeCustom.w} x ${beforeCustom.h} px, not ` +
+   `collapsed to the floor (${afterCustom.w} x ${afterCustom.h})`);
+ok(afterCustom.items === beforeCustom.items,
+   'and nothing on it was scaled to fit a smaller page');
+
+// The same read-through: typing one side re-derived the OTHER side from its
+// rounded display, so the side the user never touched moved. In cm the
+// 1008 px Canvas width shows as 26.7, and 26.7 cm is 1009 px.
+console.log('case 10: typing one side leaves the other side exactly alone');
+await page.selectOption('#ps-lpage', 'canvas');
+await page.waitForTimeout(700);
+const canvasPage = await layoutState();
+await page.evaluate(() => {
+    const box = document.getElementById('ps-lpage-h');
+    box.value = '15';
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+});
+await page.waitForTimeout(700);
+const oneSide = await layoutState();
+ok(canvasPage.w === 1008 && oneSide.w === 1008,
+   `the width nobody typed in is still exactly 1008 px (${oneSide.w})`);
+ok(oneSide.h === Math.round(15 * 96 / 2.54),
+   `and the height is the 15 cm that was typed (${oneSide.h} px)`);
+await page.click('#ps-lunit-in');
+await page.waitForTimeout(400);
+
 if (errors.length) throw new Error('page errors: ' + errors.join(' | '));
 console.log('UNITS CHECK PASS');
 await browser.close();

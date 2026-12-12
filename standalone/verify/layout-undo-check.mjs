@@ -197,6 +197,48 @@ if ((await layoutPage()).w !== pageBefore.w)
     throw new Error('the toolbar Undo button did not revert the page change');
 console.log('  ok  the toolbar Undo and Redo buttons drive the same history');
 
+// ---- 6b. the margin inset is history, like the page it belongs to ----
+// (Oct 2026) A margin edit changed the page without recording anything, so
+// Undo skipped straight past it and undid whatever came before instead (here,
+// the nudge from case 3, which happens to carry the old margin with it, so
+// the margin alone is no evidence: what else moved is).
+const marginOf = () => page.evaluate(() =>
+    window.PS_SHELL.charts().find(d => Array.isArray(d.items)).page.margin);
+const marginBefore = await marginOf();
+const itemsBefore = JSON.stringify(await items());
+const fieldBefore = await page.evaluate(() =>
+    document.getElementById('ps-lmargin').value);
+if ((await histBtns()).redo)
+    throw new Error('setup: expected the page change from case 6 to be redoable here');
+await page.evaluate(() => {
+    const box = document.getElementById('ps-lmargin');
+    box.value = String(Number(box.value) + 0.5);   // in the user's unit
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+});
+await page.waitForTimeout(200);
+const marginSet = await marginOf();
+if (marginSet === marginBefore)
+    throw new Error('setup: the inset field did not change the margin');
+if (!(await histBtns()).redo)
+    throw new Error('the margin edit left the old redo in place, so it was not ' +
+                    'recorded as a change of its own');
+await page.click('#ps-lundo');
+await page.waitForTimeout(250);
+if ((await marginOf()) !== marginBefore)
+    throw new Error('undo did not restore the margin: ' + (await marginOf()) +
+                    ' px vs ' + marginBefore + ' px');
+if (JSON.stringify(await items()) !== itemsBefore)
+    throw new Error('undo after a margin edit reverted something else as well: ' +
+                    'the margin edit had no undo step of its own');
+if ((await page.evaluate(() =>
+        document.getElementById('ps-lmargin').value)) !== fieldBefore)
+    throw new Error('undo restored the margin but the inset field kept the new value');
+await page.click('#ps-lredo');
+await page.waitForTimeout(250);
+if ((await marginOf()) !== marginSet)
+    throw new Error('redo did not put the margin back');
+console.log('  ok  a margin edit is one undo step, and redo puts it back');
+
 // ---- 7. the Edit menu names what the key will actually do ----
 async function editMenuUndoLabel() {
     await page.click('[data-ps-menu="edit"]');
