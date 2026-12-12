@@ -2239,6 +2239,42 @@
     try { delete window.__gb2_rmSeStash; } catch (e) {}
     try { delete window.__gb2_freqBarStash; } catch (e) {}
   }
+  // The engine's method guards (correlation matrix method, scatter r/p
+  // method, fit line, 2-D density levels) hold a just-picked setting for
+  // 4 s so a late result cannot revert it. They are window globals that
+  // do not know which chart set them, and this shell runs every chart in
+  // one window, so a different chart drawn inside those 4 s took the other
+  // chart's method: Chart 1 showed, and exported, Chart 2's Spearman
+  // numbers (Dec 2026 outside review, issue 01). jamovi is immune (one
+  // window per analysis). So the guards belong to the chart that was on
+  // the engine when they were set: they are parked when the engine moves
+  // to another chart, snapshot passes included, and handed back if that
+  // chart returns while they are still live (they expire on their own).
+  var ENGINE_GUARD_KEYS = ["__gb2_corrMethGuard", "__gb2_statsGuard",
+                           "__gb2_fitGuard", "__gb2_d2dGuard"];
+  var ENGINE_GUARD_OWNER = null;
+  var ENGINE_GUARD_PARKED = Object.create(null);
+  function engineGuardsFollowChart(id) {
+    if (id == null || id === ENGINE_GUARD_OWNER) return;
+    var k, i, parked = null;
+    for (i = 0; i < ENGINE_GUARD_KEYS.length; i++) {
+      k = ENGINE_GUARD_KEYS[i];
+      try {
+        if (window[k] != null) { parked = parked || {}; parked[k] = window[k]; }
+        delete window[k];
+      } catch (e) {}
+    }
+    if (ENGINE_GUARD_OWNER != null) {
+      if (parked) ENGINE_GUARD_PARKED[ENGINE_GUARD_OWNER] = parked;
+      else delete ENGINE_GUARD_PARKED[ENGINE_GUARD_OWNER];
+    }
+    var back = ENGINE_GUARD_PARKED[id];
+    if (back) {
+      for (k in back) try { window[k] = back[k]; } catch (e) {}
+      delete ENGINE_GUARD_PARKED[id];
+    }
+    ENGINE_GUARD_OWNER = id;
+  }
   // Column names are data, including Object.prototype property names.
   // JSON preserves own keys but does not preserve null prototypes, so redo
   // and project loading restore these dictionaries before any mutation.
@@ -4613,11 +4649,15 @@
       if (lines[li].trim() !== "") { firstLine = lines[li]; break; }
     var best = ",", bestN = -1, cands = [",", ";", "\t"];
     for (var c = 0; c < cands.length; c++) {
-      var cnt = 0, inQ = false;
+      var cnt = 0, inQ = false, atStart = true;
       for (var p = 0; p < firstLine.length; p++) {
         var ch = firstLine[p];
-        if (ch === '"') inQ = !inQ;
-        else if (!inQ && ch === cands[c]) cnt++;
+        // Same rule as the parser below: a quote opens quoting only at
+        // the start of a field, so 62" is an inch mark, not a quote.
+        if (inQ) { if (ch === '"') inQ = false; }
+        else if (ch === '"' && atStart) { inQ = true; atStart = false; }
+        else if (ch === cands[c]) { cnt++; atStart = true; }
+        else atStart = false;
       }
       if (cnt > bestN) { bestN = cnt; best = cands[c]; }
     }
@@ -4630,8 +4670,14 @@
     text = text.replace(/\r\n?/g, "\n");
     var delim = !delimiter || delimiter === "auto"
       ? sniffDelimiter(text) : delimiter;
-    // Field parse with quote handling ("" escapes a quote).
-    var rows = [], row = [], field = "", q = false, i;
+    // Field parse with quote handling ("" escapes a quote). A quote opens
+    // quoting only at the START of a field (RFC 4180, and what R and Excel
+    // do): a quote after data is a literal character. Plain text with inch
+    // marks (ID<tab>62") used to open quoting mid-cell, swallow the line
+    // break and fold the next record into this cell - four rows came out
+    // as two, both still two columns wide, so no warning fired (Dec 2026
+    // outside review, issue 06).
+    var rows = [], row = [], field = "", q = false, started = false, i;
     for (i = 0; i < text.length; i++) {
       var chr = text[i];
       if (q) {
@@ -4639,10 +4685,10 @@
           if (text[i + 1] === '"') { field += '"'; i++; }
           else q = false;
         } else field += chr;
-      } else if (chr === '"') q = true;
-      else if (chr === delim) { row.push(field); field = ""; }
-      else if (chr === "\n") { row.push(field); field = ""; rows.push(row); row = []; }
-      else field += chr;
+      } else if (chr === '"' && !started) { q = true; started = true; }
+      else if (chr === delim) { row.push(field); field = ""; started = false; }
+      else if (chr === "\n") { row.push(field); field = ""; started = false; rows.push(row); row = []; }
+      else { field += chr; started = true; }
     }
     if (field !== "" || row.length) { row.push(field); rows.push(row); }
     var before = rows.length;
@@ -12236,6 +12282,7 @@
     // idempotent, so a settled chart costs nothing.
     try { fitSchedule(); } catch (e) {}
     try { buildDebugOverlay(); } catch (e) {}   // t4-16, if it is switched on
+    try { var _gOwner = activeChartTab(); engineGuardsFollowChart(_gOwner && _gOwner.id); } catch (e) {}
     try {
       window.GraphBuilder2.render("psroot", built.payload);
       window.setTimeout(dockChartZoomInToolbar, 0);
@@ -40573,10 +40620,20 @@
     var value = el("ps-import-delimiter").value;
     return value === "tab" ? "\t" : value;
   }
+  // True while the preview on screen was read from the paste box (re-renders
+  // of that same text for a Delimiter or First row change keep it). Any other
+  // text - a file, a link - clears it; the paste button sets it after its
+  // render. See syncPastePreviewStale.
+  var PASTE_SOURCED = false;
+  var PASTE_STALE_MSG = "The pasted text has changed since this preview. " +
+    "Press Preview again to check your edits before importing.";
   function renderImportPreview(name, text) {
     // A different file is a different question; only a re-render of the SAME
     // text keeps the answer the user gave.
-    if (String(text || "") !== IMPORT_SOURCE_TEXT) IMPORT_SKIP_ROWS = 0;
+    if (String(text || "") !== IMPORT_SOURCE_TEXT) {
+      IMPORT_SKIP_ROWS = 0;
+      PASTE_SOURCED = false;
+    }
     IMPORT_SOURCE_TEXT = String(text || "");
     IMPORT_SOURCE_NAME = name || "pasted-data";
     var parsed = parseTableText(IMPORT_SOURCE_TEXT, importDelimiterValue(),
@@ -40681,6 +40738,9 @@
     el("ps-import-use").style.display = "";
     el("ps-loader-msg").textContent = "";
     syncLoaderMode();
+    // A Delimiter / First row re-render of an already-stale paste preview
+    // must not bring Import data back.
+    syncPastePreviewStale();
   }
   // The dialog shows what is being imported: the paste box while pasting,
   // and only the file's preview once a file (opened, dropped or fetched
@@ -40829,6 +40889,9 @@
     IMPORT_SOURCE_TEXT = "";
     IMPORT_SKIP_ROWS = 0;
     IMPORT_SOURCE_NAME = "pasted-data";
+    PASTE_SOURCED = false;
+    el("ps-import-preview").style.opacity = "";
+    el("ps-import-preview").removeAttribute("data-stale");
     el("ps-import-preview").innerHTML = "";
     el("ps-import-preview").style.display = "none";
     el("ps-import-use").style.display = "none";
@@ -40878,6 +40941,28 @@
   function syncPasteButton() {
     var has = !!String(el("ps-paste").value || "").trim();
     el("ps-paste-use").style.display = has ? "" : "none";
+  }
+  // Dec 2026 outside review, issue 03: editing the paste box after a preview
+  // left Import data live, and Import adopted the OLD preview - a corrected
+  // value and an added case were thrown away without a word. A preview of
+  // pasted text now goes stale the moment the text differs from what it
+  // read: Import data hides, the preview dims, and the message says why.
+  // Typing the text back to what was previewed makes it current again.
+  // File and link previews never read the box, so they are untouched.
+  function pastePreviewIsStale() {
+    return PASTE_SOURCED && !!IMPORT_PENDING &&
+      String(el("ps-paste").value || "") !== IMPORT_SOURCE_TEXT;
+  }
+  function syncPastePreviewStale() {
+    if (!PASTE_SOURCED || !IMPORT_PENDING) return;
+    var stale = pastePreviewIsStale();
+    var root = el("ps-import-preview"), msg = el("ps-loader-msg");
+    el("ps-import-use").style.display = stale ? "none" : "";
+    root.style.opacity = stale ? "0.45" : "";
+    if (stale) root.setAttribute("data-stale", "true");
+    else root.removeAttribute("data-stale");
+    if (stale) msg.textContent = PASTE_STALE_MSG;
+    else if (msg.textContent === PASTE_STALE_MSG) msg.textContent = "";
   }
   function closeLoader() {
     PENDING_LINK_SOURCE = null;   // a cancelled link import tags nothing later
@@ -40961,7 +41046,10 @@
       if (!f) return;
       readPickedFile(f);
     });
-    el("ps-paste").addEventListener("input", syncPasteButton);
+    el("ps-paste").addEventListener("input", function () {
+      syncPasteButton();
+      syncPastePreviewStale();
+    });
     // Cancelling the chooser with nothing in the dialog closes it, so Open
     // behaves like a plain chooser; opened from the welcome, the welcome
     // comes back.
@@ -41004,10 +41092,18 @@
       }
       IMPORT_SOURCE_FILE = null;
       XLSX_SHEETS = null;
+      el("ps-import-preview").style.opacity = "";
+      el("ps-import-preview").removeAttribute("data-stale");
+      if (el("ps-loader-msg").textContent === PASTE_STALE_MSG)
+        el("ps-loader-msg").textContent = "";
       renderImportPreview("pasted-data", el("ps-paste").value);
+      PASTE_SOURCED = !!IMPORT_PENDING;
     });
     el("ps-import-use").addEventListener("click", function () {
       if (!IMPORT_PENDING) return;
+      // Belt and braces for issue 03: a stale paste preview is never adopted,
+      // even if something showed the button again.
+      if (pastePreviewIsStale()) { syncPastePreviewStale(); return; }
       var pending = IMPORT_PENDING;
       IMPORT_PENDING = null;
       // Item 9: buildTable + retype + persist + the first render, all
