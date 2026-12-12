@@ -90,9 +90,53 @@
     box-shadow: 0 14px 34px rgba(25, 46, 73, 0.12);
   }
   .g-frame img { display: block; width: 100%; height: auto; }
+  /* One frame shape per card, so a row of chart types lines up even when
+     an image is a little wider or taller than its neighbours. */
+  .tgrid .g-frame { aspect-ratio: 3 / 2; background: #fff; }
+  .tgrid .g-frame img { height: 100%; object-fit: contain; }
   figure.g figcaption { margin-top: 10px; font-size: 13.5px; color: var(--muted); }
   figure.g figcaption b {
     display: block; color: var(--navy); font-size: 14.5px; margin-bottom: 1px;
+  }
+
+  /* How it's made, and the two ways into it (Dec 2026). */
+  .recipe {
+    display: block; margin-top: 6px; font-size: 12.5px; line-height: 1.5;
+    color: #4a5a6a;
+  }
+  .g-actions {
+    margin: 10px 0 0; display: flex; flex-wrap: wrap; gap: 8px 16px;
+    align-items: center; font-size: 14px;
+  }
+  .g-open {
+    display: inline-flex; align-items: center; padding: 6px 13px;
+    border-radius: 7px; font-weight: 700; text-decoration: none;
+    color: #fff; background: var(--navy);
+  }
+  .g-open:hover { background: #24405f; }
+  .g-data { font-weight: 600; }
+  .g-actions a:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+  .page-jump { margin: 0; font-size: 15px; font-weight: 600; }
+
+  .types { padding-top: 8px; }
+  .types h2 {
+    margin: 24px 0 8px; padding-top: 36px; border-top: 1px solid var(--line);
+    color: var(--navy); font-size: clamp(24px, 3vw, 30px); letter-spacing: -0.01em;
+  }
+  .fam-nav {
+    list-style: none; margin: 18px 0 0; padding: 0;
+    display: flex; flex-wrap: wrap; gap: 8px;
+  }
+  .fam-nav a {
+    display: inline-block; padding: 6px 13px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--wash);
+    color: var(--navy); font-size: 14px; font-weight: 600; text-decoration: none;
+  }
+  .fam-nav a:hover { border-color: var(--cobalt); color: var(--cobalt); }
+  .fam h3 { margin: 40px 0 4px; color: var(--navy); font-size: 21px; }
+  .tgrid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 36px 22px;
+    padding: 14px 0 8px;
   }
 
   .try-band {
@@ -120,8 +164,12 @@
   .foot-links a { color: var(--muted); text-decoration: none; }
   .foot-links a:hover { color: var(--cobalt); }
 
+  @media (max-width: 960px) {
+    .tgrid { grid-template-columns: 1fr 1fr; }
+  }
   @media (max-width: 760px) {
     .grid { grid-template-columns: 1fr; }
+    .tgrid { grid-template-columns: 1fr; }
     .try-band .btn { margin-left: 0; }
     /* Do NOT hide the nav on phones: it used to leave only the
        CTA, stranding Gallery/Docs/About. Wrap it under the brand. */
@@ -166,129 +214,580 @@
     <h1>Real charts, straight from the app.</h1>
     <p class="page-lede">
       Every figure below is an unretouched Pandion Plots render using
-      the default styling. This is where your first draft begins.
+      the default styling, one of each chart the app draws.
+      Open any of them in the app to start from that exact chart.
     </p>
   </div>
 
-  <div class="wrap grid">
-    <figure class="g">
-      <div class="g-frame"><img width="1460" height="974" src="assets/gallery/raincloud.png"
-        data-image-kind="data-bearing"
-        aria-describedby="gallery-raincloud-desc"
-        alt="Raincloud plot of score for control, low-dose, and high-dose conditions"></div>
-      <figcaption id="gallery-raincloud-desc"><b>Raincloud</b>
-        Every raw observation, the box summary, and the shape of the
-        distribution in one figure. The red ring flags a potential
-        outlier.
-        <span class="sr-only">Scores rise across the three conditions: the medians are about
-        56 for control, 68 for low dose, and 80 for high dose. The
-        high-dose group also spans the highest values, and a red ring
-        identifies a low-dose score near 53 as a potential outlier.
-        Raw points, box plots, and half-density shapes show the
-        observations and distributions together.</span></figcaption>
-    </figure>
-    <figure class="g">
-      <div class="g-frame"><img width="1475" height="980" src="assets/gallery/rm-line.png"
-        data-image-kind="data-bearing"
-        aria-describedby="gallery-rm-desc"
-        alt="Repeated-measures chart for placebo and treatment groups across baseline, week four, and week eight"></div>
-      <figcaption id="gallery-rm-desc"><b>Repeated measures</b>
-        The same people measured across time: group means joined by
-        lines, with error bars corrected for the within-subject design.
-        <span class="sr-only">Both groups improve over time, but treatment rises more: from
-        about 58 at baseline to 74 at week eight, compared with roughly
-        61 to 67 for placebo. Treatment begins below placebo, crosses
-        it by week four, and finishes about seven points higher.
-        Points are means with Cousineau-Morey-corrected error bars.</span></figcaption>
-    </figure>
-    <figure class="g">
-      <div class="g-frame"><img width="1475" height="976" src="assets/gallery/scatter-marginals.png"
-        data-image-kind="data-bearing"
-        aria-describedby="gallery-scatter-desc"
-        alt="Scatterplot of stress and cortisol for adolescent and adult age groups"></div>
-      <figcaption id="gallery-scatter-desc"><b>Scatter by group</b>
-        The relationship between two measures, one point per
-        observation, colored by group.
-        <span class="sr-only">Cortisol generally increases as stress increases. Adult
-        observations tend to occupy the higher cortisol range, while
-        adolescent observations cluster more heavily around cortisol
-        values from the mid-30s to mid-60s.</span></figcaption>
-    </figure>
-    <figure class="g">
-      <div class="g-frame"><img width="1168" height="784" src="assets/gallery/corr-matrix.png"
-        data-image-kind="data-bearing"
-        aria-describedby="gallery-corr-desc"
-        alt="Correlation matrix for anxiety, stress, sleep, openness, and rumination"></div>
-      <figcaption id="gallery-corr-desc"><b>Correlation matrix</b>
-        Every pairwise relationship at a glance: value, direction, and
-        strength, on a diverging scale that does not lean on color
-        alone.
-        <span class="sr-only">The strongest positive relationship is anxiety with stress
-        (r = .64); the strongest negative is sleep with rumination
-        (r = -.55). Anxiety is also negatively related to sleep
-        (r = -.48), while openness has only weak relationships with
-        the other variables (absolute r values from .08 to .21).
-        Cell values and a diverging scale communicate direction and
-        strength without relying on color alone.</span></figcaption>
-    </figure>
-    <figure class="g">
-      <div class="g-frame"><img width="1168" height="784" src="assets/gallery/likert.png"
-        data-image-kind="data-bearing"
-        aria-describedby="gallery-likert-desc"
-        alt="Diverging Likert chart for five survey items"></div>
-      <figcaption id="gallery-likert-desc"><b>Likert battery</b>
-        The response mix for each item, centered on neutral:
-        disagreement grows to the left, agreement to the right, so
-        items compare at a glance.
-        <span class="sr-only">“Would recommend” has the strongest favorable response:
-        26% agree and 48% strongly agree. “Too fast paced” leans in
-        the opposite direction, with 18% strongly disagreeing and 35%
-        disagreeing. The five response categories are centered on
-        neutral, with negative responses to the left and positive
-        responses to the right.</span></figcaption>
-    </figure>
-    <figure class="g">
-      <div class="g-frame"><img width="1475" height="980" src="assets/gallery/grouped-bar.png"
-        data-image-kind="data-bearing"
-        aria-describedby="gallery-bars-desc"
-        alt="Grouped bar chart of recall by test time and practice condition"></div>
-      <figcaption id="gallery-bars-desc"><b>Grouped bars</b>
-        Means side by side with error bars, so a second factor can be
-        compared within each category.
-        <span class="sr-only">Spaced practice produces higher recall than massed practice
-        both immediately (about 69 versus 59) and after one week
-        (about 65 versus 48). Recall declines for both conditions, but
-        the decline is much larger after massed practice. Bars show
-        condition means with standard-error bars.</span></figcaption>
-    </figure>
-    <figure class="g">
-      <div class="g-frame"><img width="1476" height="976" src="assets/gallery/histdensity.png"
-        data-image-kind="data-bearing"
-        aria-describedby="gallery-hist-desc"
-        alt="Histogram and density curve of reaction time"></div>
-      <figcaption id="gallery-hist-desc"><b>Histogram + density</b>
-        The shape of a single variable: binned counts with a smoothed
-        curve over them.
-        <span class="sr-only">Most reaction times fall between about 60 and 90, with the
-        highest concentration in the low-to-mid 70s. A sparse lower
-        tail reaches into the 20s and 30s, while the upper tail extends
-        just past 100. Bars show counts and the overlaid curve shows
-        the estimated distribution shape.</span></figcaption>
-    </figure>
-    <figure class="g">
-      <div class="g-frame"><img width="1455" height="960" src="assets/gallery/donut.png"
-        data-image-kind="data-bearing"
-        aria-describedby="gallery-donut-desc"
-        alt="Donut chart of student majors"></div>
-      <figcaption id="gallery-donut-desc"><b>Donut</b>
-        Category shares of a whole, with direct percentage labels so the
-        legend never needs decoding.
-        <span class="sr-only">Psychology is the largest major at 34%, followed by biology at
-        26%, nursing at 18%, education at 12%, and other majors at 10%.
-        Direct percentage labels and a coordinated legend provide both
-        values and category names.</span></figcaption>
-    </figure>
-  </div>
+  <!-- gallery-types:start (generated by gallery-types.mjs; do not hand-edit) -->
+  <section class="wrap types" aria-labelledby="types-heading">
+    <h2 id="types-heading">Every chart type</h2>
+    <p class="page-lede">
+      One of each chart the app draws, most of them made from the example
+      data that comes with it. Open any of them to start from that exact
+      chart, or download the data to see every value behind it.
+    </p>
+    <ul class="fam-nav" aria-label="Chart families">
+      <li><a href="#types-compare-groups">Compare Groups</a></li>
+      <li><a href="#types-repeated-measures">Repeated Measures</a></li>
+      <li><a href="#types-scatter">Scatter</a></li>
+      <li><a href="#types-distribution">Distribution</a></li>
+      <li><a href="#types-frequencies">Frequencies</a></li>
+      <li><a href="#types-correlation">Correlation Matrix</a></li>
+      <li><a href="#types-likert">Likert / Survey</a></li>
+    </ul>
+
+    <section class="fam" id="types-compare-groups" aria-labelledby="types-compare-groups-h">
+      <h3 id="types-compare-groups-h">Compare Groups</h3>
+      <div class="tgrid">
+        <figure class="g t" data-replaces="cg-bar">
+          <div class="g-frame"><img width="1475" height="980" src="assets/gallery/grouped-bar.png"
+            data-image-kind="data-bearing"
+            aria-describedby="gallery-bars-desc"
+            alt="Grouped bar chart of recall by test time and practice condition"></div>
+          <figcaption id="gallery-bars-desc"><b>Grouped bars</b>
+            Means side by side with error bars, so a second factor can be
+            compared within each category.
+            <span class="sr-only">Spaced practice produces higher recall than massed practice
+            both immediately (about 69 versus 59) and after one week
+            (about 65 versus 48). Recall declines for both conditions, but
+            the decline is much larger after massed practice. Bars show
+            condition means with standard-error bars.</span>
+            <span class="recipe">Compare Groups &middot; X (categories): Test &middot; Y (values): Recall &middot; Group By: Practice &middot; Bar, means with standard errors</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/grouped-bar.pand">Open this chart<span class="sr-only">: Grouped bars</span></a>
+            <a class="g-data" href="assets/gallery/grouped-bar.csv" download>Data (CSV)<span class="sr-only">: Grouped bars</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1095" height="735" loading="lazy" decoding="async"
+            src="assets/gallery/types/cg-line.png" data-image-kind="data-bearing"
+            aria-describedby="t-cg-line-desc"
+            alt="Line chart (Compare Groups) of score by condition, by site"></div>
+          <figcaption id="t-cg-line-desc"><b>Line</b>
+            Group means joined by lines, which makes a trend or an interaction between two factors easy to follow.
+            <span class="recipe">X (categories): condition &middot; Y (values): score &middot; Group By: site</span>
+            <span class="sr-only">Drawn from the Dose response study example
+            (25 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/cg-line.pand">Open this chart<span class="sr-only">: Line, Compare Groups</span></a>
+            <a class="g-data" href="assets/gallery/data/dose-response-study.csv" download>Data (CSV)<span class="sr-only">: Dose response study</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1095" height="735" loading="lazy" decoding="async"
+            src="assets/gallery/types/cg-dot.png" data-image-kind="data-bearing"
+            aria-describedby="t-cg-dot-desc"
+            alt="Dot chart (Compare Groups) of score by condition, by site"></div>
+          <figcaption id="t-cg-dot-desc"><b>Dot</b>
+            Each group mean as a point with its error bar, a lighter alternative to bars.
+            <span class="recipe">X (categories): condition &middot; Y (values): score &middot; Group By: site</span>
+            <span class="sr-only">Drawn from the Dose response study example
+            (25 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/cg-dot.pand">Open this chart<span class="sr-only">: Dot, Compare Groups</span></a>
+            <a class="g-data" href="assets/gallery/data/dose-response-study.csv" download>Data (CSV)<span class="sr-only">: Dose response study</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1095" height="735" loading="lazy" decoding="async"
+            src="assets/gallery/types/cg-box.png" data-image-kind="data-bearing"
+            aria-describedby="t-cg-box-desc"
+            alt="Box chart (Compare Groups) of score by condition, by site"></div>
+          <figcaption id="t-cg-box-desc"><b>Box</b>
+            Median, quartiles and range for each group, with potential outliers marked.
+            <span class="recipe">X (categories): condition &middot; Y (values): score &middot; Group By: site</span>
+            <span class="sr-only">Drawn from the Dose response study example
+            (25 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/cg-box.pand">Open this chart<span class="sr-only">: Box, Compare Groups</span></a>
+            <a class="g-data" href="assets/gallery/data/dose-response-study.csv" download>Data (CSV)<span class="sr-only">: Dose response study</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1095" height="735" loading="lazy" decoding="async"
+            src="assets/gallery/types/cg-violin.png" data-image-kind="data-bearing"
+            aria-describedby="t-cg-violin-desc"
+            alt="Violin chart (Compare Groups) of score by condition, by site"></div>
+          <figcaption id="t-cg-violin-desc"><b>Violin</b>
+            The full shape of each group’s distribution, mirrored, with a box summary inside.
+            <span class="recipe">X (categories): condition &middot; Y (values): score &middot; Group By: site</span>
+            <span class="sr-only">Drawn from the Dose response study example
+            (25 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/cg-violin.pand">Open this chart<span class="sr-only">: Violin, Compare Groups</span></a>
+            <a class="g-data" href="assets/gallery/data/dose-response-study.csv" download>Data (CSV)<span class="sr-only">: Dose response study</span></a></p>
+        </figure>
+        <figure class="g t" data-replaces="cg-raincloud">
+          <div class="g-frame"><img width="1460" height="974" src="assets/gallery/raincloud.png"
+            data-image-kind="data-bearing"
+            aria-describedby="gallery-raincloud-desc"
+            alt="Raincloud plot of score for control, low-dose, and high-dose conditions"></div>
+          <figcaption id="gallery-raincloud-desc"><b>Raincloud</b>
+            Every raw observation, the box summary, and the shape of the
+            distribution in one figure. The red ring flags a potential
+            outlier.
+            <span class="sr-only">Scores rise across the three conditions: the medians are about
+            56 for control, 68 for low dose, and 80 for high dose. The
+            high-dose group also spans the highest values, and a red ring
+            identifies a low-dose score near 53 as a potential outlier.
+            Raw points, box plots, and half-density shapes show the
+            observations and distributions together.</span>
+            <span class="recipe">Compare Groups &middot; X (categories): Condition &middot; Y (values): Score &middot; Raincloud</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/raincloud.pand">Open this chart<span class="sr-only">: Raincloud</span></a>
+            <a class="g-data" href="assets/gallery/raincloud.csv" download>Data (CSV)<span class="sr-only">: Raincloud</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1095" height="735" loading="lazy" decoding="async"
+            src="assets/gallery/types/cg-facets.png" data-image-kind="data-bearing"
+            aria-describedby="t-cg-facets-desc"
+            alt="Bar in panels chart (Compare Groups) of score by condition, in panels by site"></div>
+          <figcaption id="t-cg-facets-desc"><b>Bar in panels</b>
+            The same comparison repeated in side-by-side panels, one for each level of a third variable.
+            <span class="recipe">X (categories): condition &middot; Y (values): score &middot; Panels: site</span>
+            <span class="sr-only">Drawn from the Dose response study example
+            (25 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/cg-facets.pand">Open this chart<span class="sr-only">: Bar in panels, Compare Groups</span></a>
+            <a class="g-data" href="assets/gallery/data/dose-response-study.csv" download>Data (CSV)<span class="sr-only">: Dose response study</span></a></p>
+        </figure>
+      </div>
+    </section>
+
+    <section class="fam" id="types-repeated-measures" aria-labelledby="types-repeated-measures-h">
+      <h3 id="types-repeated-measures-h">Repeated Measures</h3>
+      <div class="tgrid">
+        <figure class="g t" data-replaces="rm-line">
+          <div class="g-frame"><img width="1475" height="980" src="assets/gallery/rm-line.png"
+            data-image-kind="data-bearing"
+            aria-describedby="gallery-rm-desc"
+            alt="Repeated-measures chart for placebo and treatment groups across baseline, week four, and week eight"></div>
+          <figcaption id="gallery-rm-desc"><b>Repeated measures</b>
+            The same people measured across time: group means joined by
+            lines, with error bars corrected for the within-subject design.
+            <span class="sr-only">Both groups improve over time, but treatment rises more: from
+            about 58 at baseline to 74 at week eight, compared with roughly
+            61 to 67 for placebo. Treatment begins below placebo, crosses
+            it by week four, and finishes about seven points higher.
+            Points are means with Cousineau-Morey-corrected error bars.</span>
+            <span class="recipe">Repeated Measures &middot; Measures: Baseline, Week 4, Week 8 &middot; Between Groups: Group &middot; Line, within-subject error bars</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/rm-line.pand">Open this chart<span class="sr-only">: Repeated measures</span></a>
+            <a class="g-data" href="assets/gallery/rm-line.csv" download>Data (CSV)<span class="sr-only">: Repeated measures</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1085" height="735" loading="lazy" decoding="async"
+            src="assets/gallery/types/rm-bar.png" data-image-kind="data-bearing"
+            aria-describedby="t-rm-bar-desc"
+            alt="Bar chart (Repeated Measures) of stress_wk1, stress_wk6 and stress_wk12, by residence"></div>
+          <figcaption id="t-rm-bar-desc"><b>Bar</b>
+            Means at each occasion as bars, grouped so the between-groups factor compares within each occasion.
+            <span class="recipe">Measures: stress_wk1, stress_wk6, stress_wk12 &middot; Between Groups: residence</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/rm-bar.pand">Open this chart<span class="sr-only">: Bar, Repeated Measures</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1085" height="735" loading="lazy" decoding="async"
+            src="assets/gallery/types/rm-dot.png" data-image-kind="data-bearing"
+            aria-describedby="t-rm-dot-desc"
+            alt="Dot chart (Repeated Measures) of stress_wk1, stress_wk6 and stress_wk12, by residence"></div>
+          <figcaption id="t-rm-dot-desc"><b>Dot</b>
+            Means at each occasion as points with error bars, without the visual weight of bars.
+            <span class="recipe">Measures: stress_wk1, stress_wk6, stress_wk12 &middot; Between Groups: residence</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/rm-dot.pand">Open this chart<span class="sr-only">: Dot, Repeated Measures</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1085" height="735" loading="lazy" decoding="async"
+            src="assets/gallery/types/rm-sessions.png" data-image-kind="data-bearing"
+            aria-describedby="t-rm-sessions-desc"
+            alt="Line across four sessions chart (Repeated Measures) of session1, session2, session3 and session4, by group"></div>
+          <figcaption id="t-rm-sessions-desc"><b>Line across four sessions</b>
+            The same people measured on four sessions, with two training groups compared across them.
+            <span class="recipe">Measures: session1, session2, session3, session4 &middot; Between Groups: group</span>
+            <span class="sr-only">Drawn from the Reaction time practice example
+            (17 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/rm-sessions.pand">Open this chart<span class="sr-only">: Line across four sessions, Repeated Measures</span></a>
+            <a class="g-data" href="assets/gallery/data/reaction-time-practice.csv" download>Data (CSV)<span class="sr-only">: Reaction time practice</span></a></p>
+        </figure>
+      </div>
+    </section>
+
+    <section class="fam" id="types-scatter" aria-labelledby="types-scatter-h">
+      <h3 id="types-scatter-h">Scatter</h3>
+      <div class="tgrid">
+        <figure class="g t" data-replaces="xy-groups">
+          <div class="g-frame"><img width="1475" height="976" src="assets/gallery/scatter-marginals.png"
+            data-image-kind="data-bearing"
+            aria-describedby="gallery-scatter-desc"
+            alt="Scatterplot of stress and cortisol for adolescent and adult age groups"></div>
+          <figcaption id="gallery-scatter-desc"><b>Scatter by group</b>
+            The relationship between two measures, one point per
+            observation, colored by group.
+            <span class="sr-only">Cortisol generally increases as stress increases. Adult
+            observations tend to occupy the higher cortisol range, while
+            adolescent observations cluster more heavily around cortisol
+            values from the mid-30s to mid-60s.</span>
+            <span class="recipe">Scatter &middot; X: Stress &middot; Y: Cortisol &middot; Group By: Age group</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/scatter-marginals.pand">Open this chart<span class="sr-only">: Scatter by group</span></a>
+            <a class="g-data" href="assets/gallery/scatter-marginals.csv" download>Data (CSV)<span class="sr-only">: Scatter by group</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1095" height="732" loading="lazy" decoding="async"
+            src="assets/gallery/types/xy-fit.png" data-image-kind="data-bearing"
+            aria-describedby="t-xy-fit-desc"
+            alt="Scatter with fit line chart (Scatter) of gpa against sleep_hours"></div>
+          <figcaption id="t-xy-fit-desc"><b>Scatter with fit line</b>
+            One point per case with a linear fit and its confidence band, for the direction and strength of a relationship.
+            <span class="recipe">X: sleep_hours &middot; Y: gpa</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/xy-fit.pand">Open this chart<span class="sr-only">: Scatter with fit line, Scatter</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1095" height="732" loading="lazy" decoding="async"
+            src="assets/gallery/types/xy-heatmap.png" data-image-kind="data-bearing"
+            aria-describedby="t-xy-heatmap-desc"
+            alt="Binned heatmap chart (Scatter) of gpa against sleep_hours"></div>
+          <figcaption id="t-xy-heatmap-desc"><b>Binned heatmap</b>
+            Points counted into square bins and shaded by count, which stays readable when points overlap heavily.
+            <span class="recipe">X: sleep_hours &middot; Y: gpa</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/xy-heatmap.pand">Open this chart<span class="sr-only">: Binned heatmap, Scatter</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+      </div>
+    </section>
+
+    <section class="fam" id="types-distribution" aria-labelledby="types-distribution-h">
+      <h3 id="types-distribution-h">Distribution</h3>
+      <div class="tgrid">
+        <figure class="g t">
+          <div class="g-frame"><img width="1095" height="732" loading="lazy" decoding="async"
+            src="assets/gallery/types/dist-histogram.png" data-image-kind="data-bearing"
+            aria-describedby="t-dist-histogram-desc"
+            alt="Histogram chart (Distribution) of screen_hours"></div>
+          <figcaption id="t-dist-histogram-desc"><b>Histogram</b>
+            Values counted into bins, the standard first look at a variable’s shape.
+            <span class="recipe">Variable: screen_hours</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/dist-histogram.pand">Open this chart<span class="sr-only">: Histogram, Distribution</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1095" height="732" loading="lazy" decoding="async"
+            src="assets/gallery/types/dist-density.png" data-image-kind="data-bearing"
+            aria-describedby="t-dist-density-desc"
+            alt="Density chart (Distribution) of screen_hours"></div>
+          <figcaption id="t-dist-density-desc"><b>Density</b>
+            A smoothed estimate of the distribution’s shape, without the choice of bins.
+            <span class="recipe">Variable: screen_hours</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/dist-density.pand">Open this chart<span class="sr-only">: Density, Distribution</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+        <figure class="g t" data-replaces="dist-histdensity">
+          <div class="g-frame"><img width="1476" height="976" src="assets/gallery/histdensity.png"
+            data-image-kind="data-bearing"
+            aria-describedby="gallery-hist-desc"
+            alt="Histogram and density curve of reaction time"></div>
+          <figcaption id="gallery-hist-desc"><b>Histogram + density</b>
+            The shape of a single variable: binned counts with a smoothed
+            curve over them.
+            <span class="sr-only">Most reaction times fall between about 60 and 90, with the
+            highest concentration in the low-to-mid 70s. A sparse lower
+            tail reaches into the 20s and 30s, while the upper tail extends
+            just past 100. Bars show counts and the overlaid curve shows
+            the estimated distribution shape.</span>
+            <span class="recipe">Distribution &middot; Variable: Reaction time &middot; Histogram + density, counts</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/histdensity.pand">Open this chart<span class="sr-only">: Histogram + density</span></a>
+            <a class="g-data" href="assets/gallery/histdensity.csv" download>Data (CSV)<span class="sr-only">: Histogram + density</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1095" height="732" loading="lazy" decoding="async"
+            src="assets/gallery/types/dist-qq.png" data-image-kind="data-bearing"
+            aria-describedby="t-dist-qq-desc"
+            alt="Q-Q plot chart (Distribution) of screen_hours"></div>
+          <figcaption id="t-dist-qq-desc"><b>Q-Q plot</b>
+            Observed quantiles against a normal distribution’s, with a reference band, to judge normality.
+            <span class="recipe">Variable: screen_hours</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/dist-qq.pand">Open this chart<span class="sr-only">: Q-Q plot, Distribution</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1095" height="732" loading="lazy" decoding="async"
+            src="assets/gallery/types/dist-ecdf.png" data-image-kind="data-bearing"
+            aria-describedby="t-dist-ecdf-desc"
+            alt="Cumulative (ECDF) chart (Distribution) of screen_hours"></div>
+          <figcaption id="t-dist-ecdf-desc"><b>Cumulative (ECDF)</b>
+            The share of cases at or below each value, which reads percentiles straight off the curve.
+            <span class="recipe">Variable: screen_hours</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/dist-ecdf.pand">Open this chart<span class="sr-only">: Cumulative (ECDF), Distribution</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1095" height="720" loading="lazy" decoding="async"
+            src="assets/gallery/types/dist-box.png" data-image-kind="data-bearing"
+            aria-describedby="t-dist-box-desc"
+            alt="Box chart (Distribution) of screen_hours"></div>
+          <figcaption id="t-dist-box-desc"><b>Box</b>
+            Median, quartiles and range of one variable, with potential outliers marked.
+            <span class="recipe">Variable: screen_hours</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/dist-box.pand">Open this chart<span class="sr-only">: Box, Distribution</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1095" height="720" loading="lazy" decoding="async"
+            src="assets/gallery/types/dist-violin.png" data-image-kind="data-bearing"
+            aria-describedby="t-dist-violin-desc"
+            alt="Violin chart (Distribution) of screen_hours"></div>
+          <figcaption id="t-dist-violin-desc"><b>Violin</b>
+            The distribution’s shape mirrored around a box summary.
+            <span class="recipe">Variable: screen_hours</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/dist-violin.pand">Open this chart<span class="sr-only">: Violin, Distribution</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1080" height="730" loading="lazy" decoding="async"
+            src="assets/gallery/types/dist-raincloud.png" data-image-kind="data-bearing"
+            aria-describedby="t-dist-raincloud-desc"
+            alt="Raincloud chart (Distribution) of screen_hours"></div>
+          <figcaption id="t-dist-raincloud-desc"><b>Raincloud</b>
+            Every value, a box summary and a half-density shape in one figure.
+            <span class="recipe">Variable: screen_hours</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/dist-raincloud.pand">Open this chart<span class="sr-only">: Raincloud, Distribution</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1100" height="720" loading="lazy" decoding="async"
+            src="assets/gallery/types/dist-dot.png" data-image-kind="data-bearing"
+            aria-describedby="t-dist-dot-desc"
+            alt="Dot chart (Distribution) of screen_hours, by chronotype"></div>
+          <figcaption id="t-dist-dot-desc"><b>Dot</b>
+            Each group’s mean with every raw value drawn beside it.
+            <span class="recipe">Variable: screen_hours &middot; Group By: chronotype</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/dist-dot.pand">Open this chart<span class="sr-only">: Dot, Distribution</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+      </div>
+    </section>
+
+    <section class="fam" id="types-frequencies" aria-labelledby="types-frequencies-h">
+      <h3 id="types-frequencies-h">Frequencies</h3>
+      <div class="tgrid">
+        <figure class="g t">
+          <div class="g-frame"><img width="1100" height="735" loading="lazy" decoding="async"
+            src="assets/gallery/types/freq-stacked.png" data-image-kind="data-bearing"
+            aria-describedby="t-freq-stacked-desc"
+            alt="Stacked bar chart (Frequencies) of class_year, by residence"></div>
+          <figcaption id="t-freq-stacked-desc"><b>Stacked bar</b>
+            Counts for each category, split by a second variable and stacked.
+            <span class="recipe">Variable: class_year &middot; Group By: residence</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/freq-stacked.pand">Open this chart<span class="sr-only">: Stacked bar, Frequencies</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1100" height="814" loading="lazy" decoding="async"
+            src="assets/gallery/types/freq-fill-facets.png" data-image-kind="data-bearing"
+            aria-describedby="t-freq-fill-facets-desc"
+            alt="Proportions in panels chart (Frequencies) of class_year, by residence, in panels by chronotype"></div>
+          <figcaption id="t-freq-fill-facets-desc"><b>Proportions in panels</b>
+            Each bar filled to 100% so proportions compare directly, repeated in panels for a third variable.
+            <span class="recipe">Variable: class_year &middot; Group By: residence &middot; Panels: chronotype</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/freq-fill-facets.pand">Open this chart<span class="sr-only">: Proportions in panels, Frequencies</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1085" height="720" loading="lazy" decoding="async"
+            src="assets/gallery/types/freq-pie.png" data-image-kind="data-bearing"
+            aria-describedby="t-freq-pie-desc"
+            alt="Pie chart (Frequencies) of class_year"></div>
+          <figcaption id="t-freq-pie-desc"><b>Pie</b>
+            Category shares of a whole, labeled directly.
+            <span class="recipe">Variable: class_year</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/freq-pie.pand">Open this chart<span class="sr-only">: Pie, Frequencies</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+        <figure class="g t" data-replaces="freq-donut">
+          <div class="g-frame"><img width="1455" height="960" src="assets/gallery/donut.png"
+            data-image-kind="data-bearing"
+            aria-describedby="gallery-donut-desc"
+            alt="Donut chart of student majors"></div>
+          <figcaption id="gallery-donut-desc"><b>Donut</b>
+            Category shares of a whole, with direct percentage labels so the
+            legend never needs decoding.
+            <span class="sr-only">Psychology is the largest major at 34%, followed by biology at
+            26%, nursing at 18%, education at 12%, and other majors at 10%.
+            Direct percentage labels and a coordinated legend provide both
+            values and category names.</span>
+            <span class="recipe">Frequencies &middot; Variable: Major &middot; Donut</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/donut.pand">Open this chart<span class="sr-only">: Donut</span></a>
+            <a class="g-data" href="assets/gallery/donut.csv" download>Data (CSV)<span class="sr-only">: Donut</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1148" height="735" loading="lazy" decoding="async"
+            src="assets/gallery/types/freq-pareto.png" data-image-kind="data-bearing"
+            aria-describedby="t-freq-pareto-desc"
+            alt="Pareto chart (Frequencies) of study_spot"></div>
+          <figcaption id="t-freq-pareto-desc"><b>Pareto</b>
+            Categories sorted from most to least common, with the cumulative share as a line.
+            <span class="recipe">Variable: study_spot</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/freq-pareto.pand">Open this chart<span class="sr-only">: Pareto, Frequencies</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+      </div>
+    </section>
+
+    <section class="fam" id="types-correlation" aria-labelledby="types-correlation-h">
+      <h3 id="types-correlation-h">Correlation Matrix</h3>
+      <div class="tgrid">
+        <figure class="g t">
+          <div class="g-frame"><img width="1080" height="720" loading="lazy" decoding="async"
+            src="assets/gallery/types/corr-heatmap.png" data-image-kind="data-bearing"
+            aria-describedby="t-corr-heatmap-desc"
+            alt="Heatmap chart (Correlation Matrix) of sleep_hours, screen_hours, gpa and exam_score"></div>
+          <figcaption id="t-corr-heatmap-desc"><b>Heatmap</b>
+            Every pairwise correlation as a shaded cell on a diverging scale.
+            <span class="recipe">Variables: sleep_hours, screen_hours, gpa, exam_score</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/corr-heatmap.pand">Open this chart<span class="sr-only">: Heatmap, Correlation Matrix</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1080" height="720" loading="lazy" decoding="async"
+            src="assets/gallery/types/corr-circles.png" data-image-kind="data-bearing"
+            aria-describedby="t-corr-circles-desc"
+            alt="Circles chart (Correlation Matrix) of sleep_hours, screen_hours, gpa and exam_score"></div>
+          <figcaption id="t-corr-circles-desc"><b>Circles</b>
+            Every pairwise correlation as a circle whose size and shade show its strength.
+            <span class="recipe">Variables: sleep_hours, screen_hours, gpa, exam_score</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/corr-circles.pand">Open this chart<span class="sr-only">: Circles, Correlation Matrix</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1080" height="720" loading="lazy" decoding="async"
+            src="assets/gallery/types/corr-numbers.png" data-image-kind="data-bearing"
+            aria-describedby="t-corr-numbers-desc"
+            alt="Numbers chart (Correlation Matrix) of sleep_hours, screen_hours, gpa and exam_score"></div>
+          <figcaption id="t-corr-numbers-desc"><b>Numbers</b>
+            Every pairwise correlation written as a number, with significance stars.
+            <span class="recipe">Variables: sleep_hours, screen_hours, gpa, exam_score</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/corr-numbers.pand">Open this chart<span class="sr-only">: Numbers, Correlation Matrix</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1080" height="720" loading="lazy" decoding="async"
+            src="assets/gallery/types/corr-mixed.png" data-image-kind="data-bearing"
+            aria-describedby="t-corr-mixed-desc"
+            alt="Mixed chart (Correlation Matrix) of sleep_hours, screen_hours, gpa and exam_score"></div>
+          <figcaption id="t-corr-mixed-desc"><b>Mixed</b>
+            Numbers on one side of the diagonal and shaded shapes on the other.
+            <span class="recipe">Variables: sleep_hours, screen_hours, gpa, exam_score</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/corr-mixed.pand">Open this chart<span class="sr-only">: Mixed, Correlation Matrix</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+      </div>
+    </section>
+
+    <section class="fam" id="types-likert" aria-labelledby="types-likert-h">
+      <h3 id="types-likert-h">Likert / Survey</h3>
+      <div class="tgrid">
+        <figure class="g t">
+          <div class="g-frame"><img width="1080" height="720" loading="lazy" decoding="async"
+            src="assets/gallery/types/likert-diverging.png" data-image-kind="data-bearing"
+            aria-describedby="t-likert-diverging-desc"
+            alt="Diverging chart (Likert / Survey) of q1_belonging, q2_support, q3_workload, q4_facilities and q5_recommend"></div>
+          <figcaption id="t-likert-diverging-desc"><b>Diverging</b>
+            Responses centered on neutral, disagreement to the left and agreement to the right, so items compare at a glance.
+            <span class="recipe">Items: q1_belonging, q2_support, q3_workload, q4_facilities, q5_recommend</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/likert-diverging.pand">Open this chart<span class="sr-only">: Diverging, Likert / Survey</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1080" height="720" loading="lazy" decoding="async"
+            src="assets/gallery/types/likert-stacked.png" data-image-kind="data-bearing"
+            aria-describedby="t-likert-stacked-desc"
+            alt="100% stacked chart (Likert / Survey) of q1_belonging, q2_support, q3_workload, q4_facilities and q5_recommend"></div>
+          <figcaption id="t-likert-stacked-desc"><b>100% stacked</b>
+            Each item’s full response mix as one bar from 0 to 100%.
+            <span class="recipe">Items: q1_belonging, q2_support, q3_workload, q4_facilities, q5_recommend</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/likert-stacked.pand">Open this chart<span class="sr-only">: 100% stacked, Likert / Survey</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+        <figure class="g t">
+          <div class="g-frame"><img width="1080" height="720" loading="lazy" decoding="async"
+            src="assets/gallery/types/likert-means.png" data-image-kind="data-bearing"
+            aria-describedby="t-likert-means-desc"
+            alt="Item means chart (Likert / Survey) of q1_belonging, q2_support, q3_workload, q4_facilities and q5_recommend"></div>
+          <figcaption id="t-likert-means-desc"><b>Item means</b>
+            The mean response to each item with its interval, for a compact summary.
+            <span class="recipe">Items: q1_belonging, q2_support, q3_workload, q4_facilities, q5_recommend</span>
+            <span class="sr-only">Drawn from the Student wellbeing survey example
+            (164 rows). Every value in this chart is in that table,
+            linked below as a CSV file.</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/types/likert-means.pand">Open this chart<span class="sr-only">: Item means, Likert / Survey</span></a>
+            <a class="g-data" href="assets/gallery/data/student-wellbeing-survey.csv" download>Data (CSV)<span class="sr-only">: Student wellbeing survey</span></a></p>
+        </figure>
+      </div>
+    </section>
+  </section>
+  <!-- gallery-types:end -->
 
   <div class="wrap">
     <div class="try-band">

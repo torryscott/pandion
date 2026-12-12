@@ -1,0 +1,112 @@
+<!--
+  Featured chart-type cards for gallery.html's "Every chart type" section.
+  These six cards' images, projects (.pand) and data (.csv) come from
+  gallery-shots.mjs, and their captions state numbers that were checked
+  against that data, so they are hand-written here rather than generated.
+  gallery-types.mjs splices each card in place of the example-data card
+  named by its data-replaces attribute (a figure stem in its FAMILIES),
+  in that family's order. This file is a fragment, not a page, and is not
+  published (see .assetsignore).
+-->
+        <figure class="g t" data-replaces="cg-raincloud">
+          <div class="g-frame"><img width="1460" height="974" src="assets/gallery/raincloud.png"
+            data-image-kind="data-bearing"
+            aria-describedby="gallery-raincloud-desc"
+            alt="Raincloud plot of score for control, low-dose, and high-dose conditions"></div>
+          <figcaption id="gallery-raincloud-desc"><b>Raincloud</b>
+            Every raw observation, the box summary, and the shape of the
+            distribution in one figure. The red ring flags a potential
+            outlier.
+            <span class="sr-only">Scores rise across the three conditions: the medians are about
+            56 for control, 68 for low dose, and 80 for high dose. The
+            high-dose group also spans the highest values, and a red ring
+            identifies a low-dose score near 53 as a potential outlier.
+            Raw points, box plots, and half-density shapes show the
+            observations and distributions together.</span>
+            <span class="recipe">Compare Groups &middot; X (categories): Condition &middot; Y (values): Score &middot; Raincloud</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/raincloud.pand">Open this chart<span class="sr-only">: Raincloud</span></a>
+            <a class="g-data" href="assets/gallery/raincloud.csv" download>Data (CSV)<span class="sr-only">: Raincloud</span></a></p>
+        </figure>
+        <figure class="g t" data-replaces="cg-bar">
+          <div class="g-frame"><img width="1475" height="980" src="assets/gallery/grouped-bar.png"
+            data-image-kind="data-bearing"
+            aria-describedby="gallery-bars-desc"
+            alt="Grouped bar chart of recall by test time and practice condition"></div>
+          <figcaption id="gallery-bars-desc"><b>Grouped bars</b>
+            Means side by side with error bars, so a second factor can be
+            compared within each category.
+            <span class="sr-only">Spaced practice produces higher recall than massed practice
+            both immediately (about 69 versus 59) and after one week
+            (about 65 versus 48). Recall declines for both conditions, but
+            the decline is much larger after massed practice. Bars show
+            condition means with standard-error bars.</span>
+            <span class="recipe">Compare Groups &middot; X (categories): Test &middot; Y (values): Recall &middot; Group By: Practice &middot; Bar, means with standard errors</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/grouped-bar.pand">Open this chart<span class="sr-only">: Grouped bars</span></a>
+            <a class="g-data" href="assets/gallery/grouped-bar.csv" download>Data (CSV)<span class="sr-only">: Grouped bars</span></a></p>
+        </figure>
+        <figure class="g t" data-replaces="rm-line">
+          <div class="g-frame"><img width="1475" height="980" src="assets/gallery/rm-line.png"
+            data-image-kind="data-bearing"
+            aria-describedby="gallery-rm-desc"
+            alt="Repeated-measures chart for placebo and treatment groups across baseline, week four, and week eight"></div>
+          <figcaption id="gallery-rm-desc"><b>Repeated measures</b>
+            The same people measured across time: group means joined by
+            lines, with error bars corrected for the within-subject design.
+            <span class="sr-only">Both groups improve over time, but treatment rises more: from
+            about 58 at baseline to 74 at week eight, compared with roughly
+            61 to 67 for placebo. Treatment begins below placebo, crosses
+            it by week four, and finishes about seven points higher.
+            Points are means with Cousineau-Morey-corrected error bars.</span>
+            <span class="recipe">Repeated Measures &middot; Measures: Baseline, Week 4, Week 8 &middot; Between Groups: Group &middot; Line, within-subject error bars</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/rm-line.pand">Open this chart<span class="sr-only">: Repeated measures</span></a>
+            <a class="g-data" href="assets/gallery/rm-line.csv" download>Data (CSV)<span class="sr-only">: Repeated measures</span></a></p>
+        </figure>
+        <figure class="g t" data-replaces="xy-groups">
+          <div class="g-frame"><img width="1475" height="976" src="assets/gallery/scatter-marginals.png"
+            data-image-kind="data-bearing"
+            aria-describedby="gallery-scatter-desc"
+            alt="Scatterplot of stress and cortisol for adolescent and adult age groups"></div>
+          <figcaption id="gallery-scatter-desc"><b>Scatter by group</b>
+            The relationship between two measures, one point per
+            observation, colored by group.
+            <span class="sr-only">Cortisol generally increases as stress increases. Adult
+            observations tend to occupy the higher cortisol range, while
+            adolescent observations cluster more heavily around cortisol
+            values from the mid-30s to mid-60s.</span>
+            <span class="recipe">Scatter &middot; X: Stress &middot; Y: Cortisol &middot; Group By: Age group</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/scatter-marginals.pand">Open this chart<span class="sr-only">: Scatter by group</span></a>
+            <a class="g-data" href="assets/gallery/scatter-marginals.csv" download>Data (CSV)<span class="sr-only">: Scatter by group</span></a></p>
+        </figure>
+        <figure class="g t" data-replaces="dist-histdensity">
+          <div class="g-frame"><img width="1476" height="976" src="assets/gallery/histdensity.png"
+            data-image-kind="data-bearing"
+            aria-describedby="gallery-hist-desc"
+            alt="Histogram and density curve of reaction time"></div>
+          <figcaption id="gallery-hist-desc"><b>Histogram + density</b>
+            The shape of a single variable: binned counts with a smoothed
+            curve over them.
+            <span class="sr-only">Most reaction times fall between about 60 and 90, with the
+            highest concentration in the low-to-mid 70s. A sparse lower
+            tail reaches into the 20s and 30s, while the upper tail extends
+            just past 100. Bars show counts and the overlaid curve shows
+            the estimated distribution shape.</span>
+            <span class="recipe">Distribution &middot; Variable: Reaction time &middot; Histogram + density, counts</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/histdensity.pand">Open this chart<span class="sr-only">: Histogram + density</span></a>
+            <a class="g-data" href="assets/gallery/histdensity.csv" download>Data (CSV)<span class="sr-only">: Histogram + density</span></a></p>
+        </figure>
+        <figure class="g t" data-replaces="freq-donut">
+          <div class="g-frame"><img width="1455" height="960" src="assets/gallery/donut.png"
+            data-image-kind="data-bearing"
+            aria-describedby="gallery-donut-desc"
+            alt="Donut chart of student majors"></div>
+          <figcaption id="gallery-donut-desc"><b>Donut</b>
+            Category shares of a whole, with direct percentage labels so the
+            legend never needs decoding.
+            <span class="sr-only">Psychology is the largest major at 34%, followed by biology at
+            26%, nursing at 18%, education at 12%, and other majors at 10%.
+            Direct percentage labels and a coordinated legend provide both
+            values and category names.</span>
+            <span class="recipe">Frequencies &middot; Variable: Major &middot; Donut</span></figcaption>
+          <p class="g-actions"><a class="g-open" href="app/?project=/assets/gallery/donut.pand">Open this chart<span class="sr-only">: Donut</span></a>
+            <a class="g-data" href="assets/gallery/donut.csv" download>Data (CSV)<span class="sr-only">: Donut</span></a></p>
+        </figure>

@@ -1,0 +1,278 @@
+{
+ "kind": "pandion-plots-project",
+ "formatVersion": 3,
+ "savedAt": "2026-12-08T02:58:27.191Z",
+ "app": "pandion-plots-standalone",
+ "appVersion": "3.3.0",
+ "appBuild": "2026-11-14T01:10Z b24c775",
+ "numericalChanges": [
+  "histogram-auto-bins-top-edge",
+  "cg-single-value-group-pooled-pairs",
+  "anova-effect-size-table-total",
+  "freq-pairwise-two-category-once",
+  "likert-means-own-codes",
+  "corrections-follow-test-menu",
+  "ptukey-df-scaled-grid",
+  "cg-posthoc-pooled-error-term",
+  "rm-posthoc-complete-subjects",
+  "ptukey-extreme-tail",
+  "facet-histogram-shared-bins",
+  "anova-residual-stability",
+  "rm-crossed-numeric-precision",
+  "facet-fit-populations",
+  "scatter-stats-unavailable",
+  "fit-extension-evaluates-model",
+  "literal-group-names",
+  "axis-tick-loop-guard",
+  "loess-direct-surface",
+  "direct-tail-probabilities",
+  "loess-band-residual-df",
+  "polynomial-scaled-qr",
+  "constant-sample-zero-variance",
+  "full-precision",
+  "computed-columns-full-precision",
+  "round-extreme-decimals",
+  "round-half-even",
+  "mwu-exact-large-n",
+  "spearman-as89"
+ ],
+ "libraries": {
+  "palettes": {},
+  "styles": {}
+ },
+ "project": {
+  "version": 5,
+  "savedAt": "2026-12-08T02:58:27.191Z",
+  "id": "pmxe40n1zn4xu3q",
+  "name": "Dose response study",
+  "sourceUrl": "",
+  "setupUrl": "",
+  "charts": [
+   {
+    "id": "c1",
+    "name": "Chart 1",
+    "module": "rmplotbuilder",
+    "roles": {
+     "plotbuilder": {
+      "xvar": null,
+      "yvar": null
+     },
+     "distplotbuilder": {
+      "var": null
+     },
+     "xyplotbuilder": {
+      "xvar": null,
+      "yvar": null
+     },
+     "freqplotbuilder": {
+      "var": null
+     },
+     "corrplotbuilder": {
+      "vars": []
+     },
+     "rmplotbuilder": {
+      "measures": [
+       "Baseline",
+       "Week 4",
+       "Week 8"
+      ],
+      "betweenVar": "Group"
+     }
+    },
+    "options": {
+     "plotbuilder": {},
+     "rmplotbuilder": {
+      "graphType": "line",
+      "errorBarType": "se",
+      "errorBarMethod": "within",
+      "chartSpec": "{\"yTitleOverride\":true,\"yTitle\":\"Score\"}"
+     }
+    },
+    "styleStamp": false
+   }
+  ],
+  "pinboards": [
+   {
+    "id": "b1",
+    "name": "Section 1",
+    "pins": []
+   }
+  ],
+  "activeChart": "c1",
+  "ui": {
+   "dataOpen": false,
+   "workspace": "chart",
+   "lastChart": "c1",
+   "lastLayout": null,
+   "columnWidths": {},
+   "paneWidths": {},
+   "collapsedBoards": {}
+  },
+  "table": {
+   "name": "Treatment over eight weeks",
+   "order": [
+    "Group",
+    "Baseline",
+    "Week 4",
+    "Week 8"
+   ],
+   "raw": {
+    "Group": [
+     "Placebo",
+     "Placebo",
+     "Placebo",
+     "Placebo",
+     "Placebo",
+     "Placebo",
+     "Placebo",
+     "Placebo",
+     "Placebo",
+     "Placebo",
+     "Placebo",
+     "Placebo",
+     "Treatment",
+     "Treatment",
+     "Treatment",
+     "Treatment",
+     "Treatment",
+     "Treatment",
+     "Treatment",
+     "Treatment",
+     "Treatment",
+     "Treatment",
+     "Treatment",
+     "Treatment"
+    ],
+    "Baseline": [
+     "60.1",
+     "52",
+     "61.2",
+     "53.7",
+     "66.1",
+     "57",
+     "65.2",
+     "57.7",
+     "70.1",
+     "61",
+     "68.2",
+     "59.7",
+     "57.1",
+     "49",
+     "58.2",
+     "50.7",
+     "63.1",
+     "54",
+     "62.2",
+     "54.7",
+     "67.1",
+     "58",
+     "65.2",
+     "56.7"
+    ],
+    "Week 4": [
+     "52",
+     "65.5",
+     "62.6",
+     "58.9",
+     "58",
+     "70.5",
+     "66.6",
+     "62.9",
+     "62",
+     "74.5",
+     "69.6",
+     "64.9",
+     "54",
+     "67.5",
+     "64.6",
+     "60.9",
+     "60",
+     "72.5",
+     "68.6",
+     "64.9",
+     "64",
+     "76.5",
+     "71.6",
+     "66.9"
+    ],
+    "Week 8": [
+     "58.9",
+     "59.5",
+     "59.2",
+     "73.4",
+     "64.9",
+     "64.5",
+     "63.2",
+     "77.4",
+     "68.9",
+     "68.5",
+     "66.2",
+     "79.4",
+     "65.9",
+     "66.5",
+     "66.2",
+     "80.4",
+     "71.9",
+     "71.5",
+     "70.2",
+     "84.4",
+     "75.9",
+     "75.5",
+     "73.2",
+     "86.4"
+    ]
+   },
+   "types": {
+    "Group": "nominal",
+    "Baseline": "continuous",
+    "Week 4": "continuous",
+    "Week 8": "continuous"
+   },
+   "declaredLevels": {
+    "Group": [
+     "Placebo",
+     "Treatment"
+    ]
+   },
+   "edited": false,
+   "levelOrderDefaults": {},
+   "excluded": {},
+   "caseIds": [
+    "case-mxe40o1n-p",
+    "case-mxe40o1n-q",
+    "case-mxe40o1n-r",
+    "case-mxe40o1n-s",
+    "case-mxe40o1n-t",
+    "case-mxe40o1n-u",
+    "case-mxe40o1n-v",
+    "case-mxe40o1n-w",
+    "case-mxe40o1n-x",
+    "case-mxe40o1n-y",
+    "case-mxe40o1n-z",
+    "case-mxe40o1n-10",
+    "case-mxe40o1n-11",
+    "case-mxe40o1n-12",
+    "case-mxe40o1n-13",
+    "case-mxe40o1n-14",
+    "case-mxe40o1n-15",
+    "case-mxe40o1n-16",
+    "case-mxe40o1n-17",
+    "case-mxe40o1n-18",
+    "case-mxe40o1n-19",
+    "case-mxe40o1n-1a",
+    "case-mxe40o1n-1b",
+    "case-mxe40o1n-1c"
+   ],
+   "excludedRows": {},
+   "filters": [],
+   "computed": {},
+   "importedFormulas": {},
+   "importedFilters": [],
+   "missingTokens": [
+    "NA"
+   ],
+   "missingTokensByCol": {},
+   "sourceNames": {}
+  }
+ }
+}
