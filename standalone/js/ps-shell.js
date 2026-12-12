@@ -2250,8 +2250,13 @@
   // the engine when they were set: they are parked when the engine moves
   // to another chart, snapshot passes included, and handed back if that
   // chart returns while they are still live (they expire on their own).
+  // __gb2_titleGuard is the same idiom for text: a title, axis title or note
+  // committed in the last 4 s is forced onto every render. Unparked, a title
+  // typed on Chart 1 showed (and exported) on Chart 2 when Chart 2 was opened
+  // inside that window (Dec 2026 follow-up to the outside review).
   var ENGINE_GUARD_KEYS = ["__gb2_corrMethGuard", "__gb2_statsGuard",
-                           "__gb2_fitGuard", "__gb2_d2dGuard"];
+                           "__gb2_fitGuard", "__gb2_d2dGuard",
+                           "__gb2_titleGuard"];
   var ENGINE_GUARD_OWNER = null;
   var ENGINE_GUARD_PARKED = Object.create(null);
   function engineGuardsFollowChart(id) {
@@ -4678,19 +4683,27 @@
     // as two, both still two columns wide, so no warning fired (Dec 2026
     // outside review, issue 06).
     var rows = [], row = [], field = "", q = false, started = false, i;
+    // Line (1-based) where the quoted field still open at the end began.
+    var line = 1, openedOn = 0;
     for (i = 0; i < text.length; i++) {
       var chr = text[i];
+      if (chr === "\n") line++;
       if (q) {
         if (chr === '"') {
           if (text[i + 1] === '"') { field += '"'; i++; }
           else q = false;
         } else field += chr;
-      } else if (chr === '"' && !started) { q = true; started = true; }
+      } else if (chr === '"' && !started) { q = true; started = true; openedOn = line; }
       else if (chr === delim) { row.push(field); field = ""; started = false; }
       else if (chr === "\n") { row.push(field); field = ""; started = false; rows.push(row); row = []; }
       else { field += chr; started = true; }
     }
     if (field !== "" || row.length) { row.push(field); rows.push(row); }
+    // A quote that opens a field and is never closed reads EVERYTHING after
+    // it into that one cell. Valid CSV cannot end that way, so it is always
+    // a stray quote; it is reported rather than guessed at (Dec 2026
+    // follow-up to the outside review).
+    UNCLOSED_QUOTE_LINE = q ? openedOn : 0;
     var before = rows.length;
     if (!keepEmptyRows) rows = rows.filter(function (r) {
       return r.some(function (cell) { return String(cell).trim() !== ""; });
@@ -4710,6 +4723,18 @@
   // channel so no caller's return contract changes.
   var PARSE_ISSUE = "";
   var BLANK_ROWS_DROPPED = 0;
+  var UNCLOSED_QUOTE_LINE = 0;
+  // The data grid's paste routes have no preview to carry the note, so an
+  // unclosed quote there is said in a toast; the paste still lands, and
+  // undo takes it back.
+  function warnUnclosedPasteQuote() {
+    if (!UNCLOSED_QUOTE_LINE) return;
+    try {
+      showToast("A quote mark on line " + UNCLOSED_QUOTE_LINE + " of the " +
+        "pasted text is never closed, so everything after it went into one " +
+        "cell. Undo, remove that quote mark, and paste again.", true);
+    } catch (e) {}
+  }
   function parseIssue() { return PARSE_ISSUE; }
   // P5. Flipping "First row" between Variable names and Data re-split the
   // ENTIRE file, which is 71 ms of the 101 ms parse at 8.2 MB for a change
@@ -4721,11 +4746,13 @@
     if (SPLIT_CACHE && SPLIT_CACHE.text === text &&
         SPLIT_CACHE.delimiter === delimiter) {
       BLANK_ROWS_DROPPED = SPLIT_CACHE.blankDropped;
+      UNCLOSED_QUOTE_LINE = SPLIT_CACHE.unclosedQuoteLine;
       return SPLIT_CACHE.rows.slice();
     }
     var rows = parseDelimitedRows(text, delimiter, false);
     SPLIT_CACHE = { text: text, delimiter: delimiter, rows: rows,
-                    blankDropped: BLANK_ROWS_DROPPED };
+                    blankDropped: BLANK_ROWS_DROPPED,
+                    unclosedQuoteLine: UNCLOSED_QUOTE_LINE };
     return rows.slice();
   }
   // A real export puts a title line and a generated-on line above the header,
@@ -4790,6 +4817,7 @@
     // Captured immediately: BLANK_ROWS_DROPPED is a side channel, and any
     // later parseDelimitedRows call would overwrite it.
     var blankDropped = BLANK_ROWS_DROPPED;
+    var unclosedQuoteLine = UNCLOSED_QUOTE_LINE;
     if (!rows.length) {
       PARSE_ISSUE = "There is nothing to read in that file: it is empty, or " +
         "every line in it is blank.";
@@ -4835,6 +4863,7 @@
              headerGuess: hasHeader !== false ? guess : null,
              skippedRows: skipRows,
              blankRowsDropped: blankDropped,
+             unclosedQuoteLine: unclosedQuoteLine,
              delimiter: !delimiter || delimiter === "auto"
                ? sniffDelimiter(text) : delimiter,
              ragged: ragged };
@@ -20920,6 +20949,7 @@
         var delimiter = text.indexOf("\t") !== -1
           ? "\t" : sniffDelimiter(text);
         var matrix = parseDelimitedRows(text, delimiter, true);
+        warnUnclosedPasteQuote();
         if (matrix.length) gridApplyMatrix(matrix);
       });
       // A typed character reaches the sink as well as the grid's
@@ -21022,6 +21052,7 @@
       var delimiter = text.indexOf("\t") !== -1 ? "\t" : sniffDelimiter(text);
       var matrix = parseDelimitedRows(text, delimiter, true);
       if (!matrix.length) return;
+      warnUnclosedPasteQuote();
       e.preventDefault();
       gridApplyMatrix(matrix);
     });
@@ -40660,6 +40691,11 @@
     if (parsed.ragged)
       notes += ' <span class="ps-import-warning">\u00b7 uneven row lengths ' +
         'padded with blanks</span>';
+    if (parsed.unclosedQuoteLine)
+      notes += ' <span class="ps-import-warning" data-import-warning="unclosed-quote">' +
+        '\u00b7 a quote mark on line ' + parsed.unclosedQuoteLine +
+        ' is never closed, so everything after it was read into one cell. ' +
+        'Remove that quote mark or close it, then preview again</span>';
     if (parsed.blankRowsDropped)
       notes += ' <span class="ps-import-warning">\u00b7 ' +
         parsed.blankRowsDropped + (parsed.blankRowsDropped === 1
@@ -45389,6 +45425,7 @@
       // chart, Jul 29 2026. Two paste routes, one parser, forever.
       var delimiter = text.indexOf("\t") !== -1 ? "\t" : sniffDelimiter(text);
       var rows = parseDelimitedRows(text, delimiter, true);
+      warnUnclosedPasteQuote();
       if (rows.length) gridApplyMatrix(rows);
     }, function () {
       showToast("This browser blocks menu paste for local files. " +
