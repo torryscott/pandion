@@ -1136,6 +1136,43 @@ window.PSData = (function () {
       if (!isFinite(lvCodes[i]) || (i > 0 && !(lvCodes[i] > lvCodes[i - 1])))
         numericCodes = false;
 
+    // Reverse scoring on numbers reflects around the ends of the scale
+    // (lowest + highest - x): that is what the means and alpha use. The
+    // chart and its legend mirror a response across the LEVELS instead,
+    // which is the same thing only when every reflected code is a level.
+    // With a gap (answers 1, 2 and 5 but no 3 or 4) a reversed 2 stayed
+    // at 2 in the bars while the mean counted it as 4 (Dec 2026 outside
+    // review, issue 05). So when any item is reverse-scored, the reflected
+    // codes join the scale as empty levels: the levels are then symmetric,
+    // the mirror and the reflection agree, and raw counts are untouched.
+    // Mirrors R/likertplotbuilder.b.R.
+    var revForScale = spec.likertReverseItems == null ? []
+      : (Array.isArray(spec.likertReverseItems)
+        ? spec.likertReverseItems : [spec.likertReverseItems]).map(String);
+    var anyRevItem = items.some(function (x) {
+      return revForScale.indexOf(String(x)) !== -1;
+    });
+    if (numericCodes && anyRevItem) {
+      var reflAll = lvCodes[0] + lvCodes[lvCodes.length - 1];
+      var addLv = [], addCode = [];
+      for (i = 0; i < lvCodes.length; i++) {
+        var rc = +(reflAll - lvCodes[i]).toPrecision(12);
+        var have = false;
+        for (var hc = 0; hc < lvCodes.length && !have; hc++)
+          if (Math.abs(lvCodes[hc] - rc) < 1e-9) have = true;
+        for (hc = 0; hc < addCode.length && !have; hc++)
+          if (Math.abs(addCode[hc] - rc) < 1e-9) have = true;
+        if (!have) { addCode.push(rc); addLv.push(String(rc)); }
+      }
+      if (addCode.length) {
+        var merged = lvAll.map(function (s, j) { return { s: s, c: lvCodes[j] }; })
+          .concat(addLv.map(function (s, j) { return { s: s, c: addCode[j] }; }));
+        merged.sort(function (a, b) { return a.c - b.c; });
+        lvAll = merged.map(function (m) { return m.s; });
+        lvCodes = merged.map(function (m) { return m.c; });
+      }
+    }
+
     var cells = [], means = [];
     for (var q3 = 0; q3 < items.length; q3++) {
       it = items[q3];
