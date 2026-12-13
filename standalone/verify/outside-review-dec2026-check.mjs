@@ -18,6 +18,12 @@
 //      Chart 2 opened inside the engine's 4 s title guard;
 //   08 a quote that opens a field and is never closed is reported in the
 //      import preview with its line, instead of silently eating the rest.
+// From the reviewer's second pass (timing, against build 720a23e):
+//   09 a method picked in one PROJECT must not reach the next project opened
+//      inside the 4 s window, though both first charts are "c1";
+//   10 reversing a Likert item through its checkbox and exporting at once
+//      already puts B (R) at 4 with 4 in the legend; taking it off again
+//      puts it back at 2 with no 4, also at once.
 //
 // Usage: node standalone/verify/outside-review-dec2026-check.mjs
 
@@ -371,6 +377,100 @@ const CORR_HELPERS = `
     await page.click('#ps-paste-use'); await page.waitForTimeout(300);
     const note = await page.evaluate(() => { const w = document.querySelector('#ps-import-preview [data-import-warning="unclosed-quote"]'); return w ? w.textContent : ''; });
     ok(/line 3 is never closed/.test(note), '08: the preview says so (' + note.trim() + ')');
+    await ctx.close();
+}
+
+// ---- 09: a method guard does not cross into another project ----
+{
+    const { ctx, page } = await boot();
+    await page.addScriptTag({ content: CORR_HELPERS });
+    const r = await page.evaluate(async () => {
+        const O = window.__or, S = window.PS_SHELL;
+        const A = [1, 2, 3, 4, 5, 6], B = [1, 2, 3, 5, 4, 100];
+        // The target project: one Pearson correlation matrix, saved.
+        S.loadTable('target', ['A', 'B'], A.map((v, i) => [v, B[i]]), { A: 'continuous', B: 'continuous' });
+        S.setModule('corrplotbuilder'); S.setRoles('corrplotbuilder', { vars: ['A', 'B'] });
+        await O.s(1200);
+        const targetText = S.projectText();
+        const targetId = S.chart().id;
+        // The start project: same shape, its own first chart, Spearman picked.
+        S.loadTable('start', ['A', 'B'], A.map((v, i) => [v, B[i]]), { A: 'continuous', B: 'continuous' });
+        S.setModule('corrplotbuilder'); S.setRoles('corrplotbuilder', { vars: ['A', 'B'] });
+        await O.s(1200);
+        const startId = S.chart().id;
+        if (!(await O.openStats())) return { error: 'no method select' };
+        O.pick('spearman');
+        await O.s(150);
+        const start = O.pair();
+        const res = S.openProjectText(targetText);
+        await O.s(700);
+        const opened = O.pair();
+        const svg = O.svg();
+        await O.s(4500);
+        S.switchChart(S.chart().id); await O.s(700);
+        const later = O.pair();
+        return { targetId, startId, start, res, opened, later, svg94: /0?\.94\b/.test(svg), svg68: /0?\.68\b/.test(svg) };
+    });
+    if (r.error) ok(false, '09: ' + r.error);
+    else {
+        ok(r.start.method === 'spearman', '09: the start project switches to Spearman (' + JSON.stringify(r.start) + '; chart ids ' + r.startId + ' / ' + r.targetId + ')');
+        ok(r.opened.method !== 'spearman' && Math.abs(r.opened.r - 0.678518) < 1e-5, '09: the project opened inside the window shows its own Pearson .68 (' + JSON.stringify(r.opened) + ')');
+        ok(!r.svg94 && r.svg68, '09: its SVG carries .68, not .94');
+        ok(r.later.method !== 'spearman' && Math.abs(r.later.r - 0.678518) < 1e-5, '09: and still after a redraw (' + JSON.stringify(r.later) + ')');
+    }
+    await ctx.close();
+}
+
+// ---- 10: reversing through the checkbox exports the new scale at once ----
+{
+    const { ctx, page } = await boot();
+    await page.evaluate(async () => {
+        const s = ms => new Promise(r => setTimeout(r, ms)); const S = window.PS_SHELL;
+        const A = [1, 2, 2, 5], B = [2, 2, 2, 2];
+        S.loadTable('lk2', ['A', 'B'], A.map((v, i) => [v, B[i]]), { A: 'continuous', B: 'continuous' });
+        S.chart().options.likertplotbuilder = { graphType: 'likertdiverging' };
+        S.setRoles('likertplotbuilder', { items: ['A', 'B'] });
+        S.setModule('likertplotbuilder');
+        await s(1500);
+    });
+    const read = () => page.evaluate(() => {
+        const host = document.querySelector('.graphbuilder2-host');
+        let svg = ''; try { svg = String(host.__gb2_serializeSvg()); } catch (e) {}
+        const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+        const segs = [...doc.querySelectorAll('[data-role="likert-seg"][data-item="B"]')]
+            .map(e => ({ level: e.getAttribute('data-level'), pct: Number(e.getAttribute('data-pct')) }))
+            .filter(x => x.pct > 0);
+        const legend = [...doc.querySelectorAll('[data-role="likert-legend-item"]')].map(e => e.getAttribute('data-level'));
+        return { segs, legend };
+    });
+    // Through the interface: click the B label, tick or untick the box.
+    async function toggle() {
+        const lab = page.locator('#psroot [data-role="likert-item-label"]').nth(1);
+        await lab.click({ force: true }); await page.waitForTimeout(500);
+        const cb = page.locator('[data-field="tx-lk-reverse"], [data-field="lki-reverse"]').first();
+        if (!(await cb.count())) return 'no reverse checkbox';
+        await cb.click({ force: true });
+        return '';
+    }
+    const r = {};
+    let e = await toggle();
+    if (!e) {
+        await page.waitForTimeout(200); r.onFast = await read();
+        await page.waitForTimeout(3000); r.onSlow = await read();
+        e = await toggle();
+        if (!e) {
+            await page.waitForTimeout(200); r.offFast = await read();
+            await page.waitForTimeout(3000); r.offSlow = await read();
+        }
+    }
+    if (e) ok(false, '10: ' + e);
+    else {
+        const at = (x, lvl) => x.segs.length === 1 && x.segs[0].level === lvl && Math.abs(x.segs[0].pct - 100) < 1e-6;
+        ok(at(r.onFast, '4') && r.onFast.legend.includes('4'), '10: an export right after reversing has 100% at 4 and 4 in the legend (' + JSON.stringify(r.onFast) + ')');
+        ok(at(r.onSlow, '4') && r.onSlow.legend.includes('4'), '10: and after the round trip (' + JSON.stringify(r.onSlow) + ')');
+        ok(at(r.offFast, '2') && !r.offFast.legend.includes('4'), '10: an export right after un-reversing has 100% at 2 and no 4 (' + JSON.stringify(r.offFast) + ')');
+        ok(at(r.offSlow, '2') && !r.offSlow.legend.includes('4'), '10: and after the round trip (' + JSON.stringify(r.offSlow) + ')');
+    }
     await ctx.close();
 }
 

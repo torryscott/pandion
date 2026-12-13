@@ -46117,6 +46117,7 @@
             // own % / response-scale axis, item-label gutter and
             // response-level legend.
             // ============================================================
+            if (_gbLikertMode) { try { _gb2LikertRescale(data); } catch (_eLkRs) {} }
             if (_gbLikertMode) (function () {
                 function _lkEsc(s) {
                     return String(s).replace(/&/g, "&amp;")
@@ -90521,6 +90522,17 @@
                 ? data.likertReverseItems.map(String) : [])
                 .filter(function (v) { return v !== name; });
             if (on) arr.push(name);
+            // Taking the last reversal off: name the empty reflected levels
+            // to drop until the round-tripped payload lands (see
+            // _gb2LikertRescale). Turning one on needs nothing - the draw
+            // adds them.
+            try {
+                var _wasRev = _gb2LikertAnyReversed(data);
+                data.likertReverseItems = arr;
+                if (_wasRev && !_gb2LikertAnyReversed(data))
+                    window.__gb2_lkFillerGuard = { t: Date.now(), levels: _gb2LikertFillers(data) };
+                else if (_gb2LikertAnyReversed(data)) delete window.__gb2_lkFillerGuard;
+            } catch (_eLkG) {}
             data.likertReverseItems = arr;
             redraw();
             if (hasSetOption) { try { _setOption("likertReverseItems", arr); } catch (_e) {} }
@@ -111550,6 +111562,85 @@
             }
             return true;
         } catch (_eFhf) { return false; }
+    }
+    // Reverse scoring on numeric codes reflects around the ends of the scale
+    // (lowest + highest - x), and the data layers (ps-data.js buildLikert,
+    // R/likertplotbuilder.b.R) add any reflected code the data never used as
+    // an empty level, so the bars, legend and mean agree. That payload only
+    // arrives after the option round trip (the 1.5 s commit debounce, or R),
+    // and an export inside that window drew B (R) at 2 with no 4 in the
+    // legend (Dec 2026 second outside review, issue 05). So the same rescale
+    // runs here at draw time: with any item reversed, the reflected codes are
+    // added from the payload's own levels. Taking the last reversal off
+    // cannot be undone from the payload alone (an unused declared level looks
+    // like an added one), so the checkbox names the levels it drops in
+    // __gb2_lkFillerGuard, honoured for the same 4 s window as the other
+    // guards, after which the round-tripped payload is authoritative.
+    function _gb2LikertCodesOk(lv, cd) {
+        if (!lv || !cd || cd.length !== lv.length || lv.length < 2) return false;
+        for (var i = 0; i < cd.length; i++)
+            if (typeof cd[i] !== "number" || !isFinite(cd[i]) || (i > 0 && !(cd[i] > cd[i - 1]))) return false;
+        return true;
+    }
+    function _gb2LikertAnyReversed(data) {
+        var items = Array.isArray(data.likertItems) ? data.likertItems.map(String) : [];
+        var rev = Array.isArray(data.likertReverseItems) ? data.likertReverseItems.map(String) : [];
+        for (var i = 0; i < rev.length; i++) if (items.indexOf(rev[i]) !== -1) return true;
+        return false;
+    }
+    // Levels present only as empty reflections: unobserved in every cell and
+    // the reflection of an observed code.
+    function _gb2LikertFillers(data) {
+        var lv = Array.isArray(data.likertLevels) ? data.likertLevels.map(String) : null;
+        var cd = Array.isArray(data.likertCodes) ? data.likertCodes : null;
+        if (!_gb2LikertCodesOk(lv, cd)) return [];
+        var seen = {}, i, j, obs = [], out = [];
+        if (Array.isArray(data.likertCells))
+            for (i = 0; i < data.likertCells.length; i++) {
+                var c = data.likertCells[i];
+                if (c && c.level != null && typeof c.n === "number" && c.n > 0) seen[String(c.level)] = true;
+            }
+        for (i = 0; i < lv.length; i++) if (seen[lv[i]]) obs.push(cd[i]);
+        if (!obs.length) return [];
+        var sum = obs[0] + obs[obs.length - 1];
+        for (i = 0; i < lv.length; i++) {
+            if (seen[lv[i]]) continue;
+            var r = +(sum - cd[i]).toPrecision(12);
+            for (j = 0; j < obs.length; j++) if (Math.abs(obs[j] - r) < 1e-9) { out.push(lv[i]); break; }
+        }
+        return out;
+    }
+    function _gb2LikertRescale(data) {
+        if (!data || data.likertContinuous === true) return;
+        var lv = Array.isArray(data.likertLevels) ? data.likertLevels.map(String) : null;
+        var cd = Array.isArray(data.likertCodes) ? data.likertCodes.slice() : null;
+        if (!_gb2LikertCodesOk(lv, cd)) return;
+        var i, j, changed = false;
+        if (_gb2LikertAnyReversed(data)) {
+            var refl = cd[0] + cd[cd.length - 1];
+            var merged = [];
+            for (i = 0; i < lv.length; i++) merged.push({ s: lv[i], c: cd[i] });
+            for (i = 0; i < cd.length; i++) {
+                var rc = +(refl - cd[i]).toPrecision(12), dup = false;
+                for (j = 0; j < merged.length; j++) if (Math.abs(merged[j].c - rc) < 1e-9) { dup = true; break; }
+                if (!dup) { merged.push({ s: String(rc), c: rc }); changed = true; }
+            }
+            if (!changed) return;
+            merged.sort(function (a, b) { return a.c - b.c; });
+            data.likertLevels = merged.map(function (m) { return m.s; });
+            data.likertCodes = merged.map(function (m) { return m.c; });
+            return;
+        }
+        var g = (typeof window !== "undefined") ? window.__gb2_lkFillerGuard : null;
+        if (!g || !Array.isArray(g.levels) || !(Date.now() - g.t < 4000)) return;
+        var drop = _gb2LikertFillers(data), keepLv = [], keepCd = [];
+        for (i = 0; i < lv.length; i++) {
+            if (drop.indexOf(lv[i]) !== -1 && g.levels.indexOf(lv[i]) !== -1) { changed = true; continue; }
+            keepLv.push(lv[i]); keepCd.push(cd[i]);
+        }
+        if (!changed || keepLv.length < 2) return;
+        data.likertLevels = keepLv;
+        data.likertCodes = keepCd;
     }
     function _gb2ApplyPanelPreviewTo(data) {
         try { _gb2RmDisplayRolesFold(data); } catch (_eDrF) {}
