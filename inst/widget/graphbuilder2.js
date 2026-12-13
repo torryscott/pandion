@@ -2113,6 +2113,22 @@
         _meanDiff: function (res) {
             return (res && typeof res.diff === "number" && isFinite(res.diff)) ? res.diff : res.m1 - res.m2;
         },
+        // The shifted values are also brought to unit size by one common
+        // power of two, s (Dec 2026 stress audit, NS-04 / follow-up C).
+        // Dividing by a power of two is exact, so ordinary data give the
+        // same bits as before; but at 2^530 a variance (about 2^1060) does
+        // not exist as a double, and at 2^-550 it underflows to zero, so
+        // Welch, Student, paired t and both ANOVAs returned nothing where
+        // the unscaled data give p = .001. Statistics that are ratios (t,
+        // df, F, p, d) are computed on the scaled values as they stand;
+        // anything in the data's units is multiplied back by s.
+        _unitScale: function (maxAbs) {
+            if (!(maxAbs > 0) || !isFinite(maxAbs)) return 1;
+            var e = Math.floor(Math.log(maxAbs) / Math.LN2);
+            if (e < -1022) e = -1022;
+            if (e > 1023) e = 1023;
+            return Math.pow(2, e);
+        },
         _commonOrigin: function (groups) {
             var o = NaN, i, j;
             for (i = 0; i < groups.length && o !== o; i++) {
@@ -2120,9 +2136,21 @@
                 for (j = 0; j < g.length; j++) if (isFinite(g[j])) { o = g[j]; break; }
             }
             if (o !== o) o = 0;
-            return { o: o, groups: groups.map(function (g) {
+            var shifted = groups.map(function (g) {
                 return (g || []).filter(isFinite).map(function (v) { return v - o; });
-            }) };
+            });
+            var big = 0;
+            for (i = 0; i < shifted.length; i++)
+                for (j = 0; j < shifted[i].length; j++) {
+                    var a = Math.abs(shifted[i][j]);
+                    if (a > big && isFinite(a)) big = a;
+                }
+            var sc = this._unitScale(big);
+            if (sc !== 1)
+                shifted = shifted.map(function (g) {
+                    return g.map(function (v) { return v / sc; });
+                });
+            return { o: o, s: sc, groups: shifted };
         },
         sd: function (a, m) { return Math.sqrt(this.variance(a, m)); },
         // Welch's two-sample t (unequal variances) — the canonical
@@ -2145,9 +2173,10 @@
             var df = (wa + wb) * (wa + wb) /
                      (wa * wa / (n1 - 1) + wb * wb / (n2 - 1));
             var p = this._tTailP(t, df, tail || "two");
-            return { t: t, df: df, p: p, diff: m1 - m2,
-                     m1: m1 + _co.o, m2: m2 + _co.o,
-                     sd1: Math.sqrt(v1), sd2: Math.sqrt(v2),
+            var sc = _co.s;
+            return { t: t, df: df, p: p, diff: (m1 - m2) * sc,
+                     m1: m1 * sc + _co.o, m2: m2 * sc + _co.o,
+                     sd1: Math.sqrt(v1) * sc, sd2: Math.sqrt(v2) * sc,
                      n1: n1, n2: n2 };
         },
         // Student's two-sample t (equal variances). Matches R:
@@ -2166,9 +2195,10 @@
             var t = (m1 - m2) / se;
             var df = n1 + n2 - 2;
             var p = this._tTailP(t, df, tail || "two");
-            return { t: t, df: df, p: p, diff: m1 - m2,
-                     m1: m1 + _co.o, m2: m2 + _co.o,
-                     sd1: Math.sqrt(v1), sd2: Math.sqrt(v2),
+            var sc = _co.s;
+            return { t: t, df: df, p: p, diff: (m1 - m2) * sc,
+                     m1: m1 * sc + _co.o, m2: m2 * sc + _co.o,
+                     sd1: Math.sqrt(v1) * sc, sd2: Math.sqrt(v2) * sc,
                      n1: n1, n2: n2 };
         },
         // Paired t-test. Pairs by index — caller is responsible for
@@ -2183,6 +2213,11 @@
             }
             var nd = diffs.length;
             if (nd < 2) return null;
+            // Unit-sized differences, as in _commonOrigin (NS-04 / C).
+            var big = 0;
+            for (i = 0; i < nd; i++) if (Math.abs(diffs[i]) > big && isFinite(diffs[i])) big = Math.abs(diffs[i]);
+            var sc = this._unitScale(big);
+            if (sc !== 1) for (i = 0; i < nd; i++) diffs[i] /= sc;
             var m = this.mean(diffs);
             var s = this.sd(diffs, m);
             if (!isFinite(s) || s === 0) return null;
@@ -2190,7 +2225,7 @@
             var df = nd - 1;
             var p = this._tTailP(t, df, tail || "two");
             return { t: t, df: df, p: p,
-                     mDiff: m, sdDiff: s, n: nd };
+                     mDiff: m * sc, sdDiff: s * sc, n: nd };
         },
         // Cohen's d for independent samples (pooled SD denominator).
         cohensD: function (x, y) {
@@ -2533,7 +2568,8 @@
         // t-test: F = t^2 and the p-values match.
         oneWayANOVA: function (levels) {
             if (!levels || levels.length < 2) return null;
-            levels = this._commonOrigin(levels).groups;   // F and eta^2 ignore origin
+            var _co = this._commonOrigin(levels);
+            levels = _co.groups;   // F and eta^2 ignore origin and units
             var groups = [];
             var grand = 0, N = 0;
             for (var i = 0; i < levels.length; i++) {
@@ -2563,8 +2599,9 @@
             var p = this.fSurvival(F, df1, df2);
             var sst = ssb + ssw;
             var etaSq = sst > 0 ? ssb / sst : NaN;
+            var sc2 = _co.s * _co.s;   // mean squares back in squared units
             return { F: F, df1: df1, df2: df2, p: p,
-                     msb: msb, msw: msw,
+                     msb: msb * sc2, msw: msw * sc2,
                      etaSq: etaSq, k: k, N: N };
         },
         // Welch's one-way ANOVA (Welch 1951): each group weighted by its
@@ -2574,7 +2611,7 @@
         // oneway.test(var.equal = FALSE) and jamovi's One-Way ANOVA.
         welchANOVA: function (levels) {
             if (!levels || levels.length < 2) return null;
-            levels = this._commonOrigin(levels).groups;   // F ignores origin
+            levels = this._commonOrigin(levels).groups;   // F ignores origin and units
             var gs = [], W = 0, i;
             for (i = 0; i < levels.length; i++) {
                 var v = (levels[i] || []).filter(isFinite);
@@ -56868,10 +56905,22 @@
             var m = _gb2Stats.mean(v);
             var constant = true;
             for (i = 1; i < n; i++) if (v[i] !== v[0]) { constant = false; break; }
-            var s2 = 0, s3 = 0, s4 = 0;
+            // Powers of deviations brought to unit size first (Dec 2026
+            // stress audit, NS-05): at 2^530 a squared deviation is past
+            // the largest double and at 2^-550 it is below the smallest,
+            // so the skew and kurtosis (and the "right-skewed" reading)
+            // vanished at those scales although they do not depend on
+            // units. s2..s4 are in scaled units; sc puts the SD back.
+            var s2 = 0, s3 = 0, s4 = 0, sc = 1;
             if (!constant) {
+                var big = 0;
                 for (i = 0; i < n; i++) {
-                    var d = v[i] - m;
+                    var ad = Math.abs(v[i] - m);
+                    if (ad > big && isFinite(ad)) big = ad;
+                }
+                sc = _gb2Stats._unitScale(big);
+                for (i = 0; i < n; i++) {
+                    var d = (v[i] - m) / sc;
                     s2 += d * d; s3 += d * d * d; s4 += d * d * d * d;
                 }
             }
@@ -56908,7 +56957,7 @@
             for (var key in counts) if (counts[key] === modeCount) modeTies++;
             return {
                 n: n, mean: m, median: med,
-                sd: (n >= 2) ? Math.sqrt(vv) : NaN,
+                sd: (n >= 2) ? Math.sqrt(vv) * sc : NaN,
                 skew: skew,
                 kurt: kurt,
                 mode: mode, modeCount: modeCount, modeTies: modeTies,
