@@ -172,8 +172,11 @@
   .requirements {
     margin: 12px 0 0; color: #6b7887; font-size: 12.5px;
   }
-  .install-warning {
-    margin: 12px 0 0; padding: 10px 12px; border-radius: 10px;
+  /* The note sits at the foot of its card, so the Mac and Windows notes
+     line up; the requirements line keeps at least 12px above it. */
+  .platform-card .requirements { margin-bottom: 12px; }
+  .platform-card > .install-warning {
+    margin: auto 0 0; padding: 10px 12px; border-radius: 10px;
     background: #f3f6fa; border: 1px solid var(--line);
     color: #45525f; font-size: 13px; line-height: 1.5;
   }
@@ -367,9 +370,8 @@
           </div>
           <p class="requirements">Requires macOS 12 or later.</p>
           <p class="install-warning">
-            Signed and notarized by Apple, so it opens without a warning.
-            Open the <b>.dmg</b> and drag <b>Pandion Plots</b> into
-            <b>Applications</b>.
+            Signed and notarized by Apple. When macOS asks about opening
+            an app downloaded from the internet, click <b>Open</b>.
           </p>
         </article>
 
