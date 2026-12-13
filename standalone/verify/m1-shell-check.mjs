@@ -1448,23 +1448,27 @@ await page.waitForTimeout(400);
     }
     const ids0 = await page.evaluate(() =>
         window.PS_SHELL.charts().map(c => c.id));
-    ok(JSON.stringify(ids0) === '["c1","c2","c3"]', 'three tabs to reorder');
-    // Drag c3 inline to before c1, asserting the mid-drag look.
-    let from = await tabCenter('c3');
-    let to = await tabCenter('c1');
+    // Ids are never handed out twice in a session (Dec 2026 persistence
+    // audit, PP-04), so the two new tabs take fresh ids after the ones case
+    // 16 closed rather than c2 and c3 again. The case reads them back.
+    const [T1, T2, T3] = ids0;
+    ok(ids0.length === 3 && T1 === 'c1' && new Set(ids0).size === 3, 'three tabs to reorder ' + JSON.stringify(ids0));
+    // Drag the third tab inline to before the first, asserting the mid-drag look.
+    let from = await tabCenter(T3);
+    let to = await tabCenter(T1);
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
     await page.mouse.move(to.left + 4, from.y, { steps: 8 });
     await page.waitForTimeout(120);
-    const mid = await page.evaluate(() => {
+    const mid = await page.evaluate((pair) => {
         const dragged = document.querySelector('.ps-tab-dragging');
-        const others = ['c1', 'c2'].map(id =>
+        const others = pair.map(id =>
             document.querySelector('.ps-tab[data-chart-id="' + id + '"]').style.transform);
         return { draggedId: dragged ? dragged.getAttribute('data-chart-id') : null,
                  draggedTf: dragged ? dragged.style.transform : '',
                  others };
-    });
-    ok(mid.draggedId === 'c3' && mid.draggedTf.indexOf('translate') === 0,
+    }, [T1, T2]);
+    ok(mid.draggedId === T3 && mid.draggedTf.indexOf('translate') === 0,
        'dragged tab slides inline with the pointer');
     ok(mid.others.every(t => t.indexOf('translate') === 0),
        'other tabs part out of the way');
@@ -1477,11 +1481,11 @@ await page.waitForTimeout(400);
                     .filter(t => t.style.transform).length,
         active: window.PS_SHELL.chart().id
     }));
-    ok(JSON.stringify(st1.ids) === '["c3","c1","c2"]', 'dropped before the first tab');
+    ok(JSON.stringify(st1.ids) === JSON.stringify([T3, T1, T2]), 'dropped before the first tab');
     ok(st1.chrome === 0, 'drag chrome cleared after drop');
-    // Drag c3 to the far end.
-    from = await tabCenter('c3');
-    const c2c = await tabCenter('c2');
+    // Drag the third tab to the far end.
+    from = await tabCenter(T3);
+    const c2c = await tabCenter(T2);
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
     await page.mouse.move(c2c.x + 60, from.y, { steps: 8 });
@@ -1490,18 +1494,18 @@ await page.waitForTimeout(400);
     await page.waitForTimeout(250);
     const st2 = await page.evaluate(() =>
         window.PS_SHELL.charts().map(c => c.id));
-    ok(JSON.stringify(st2) === '["c1","c2","c3"]', 'dragged to the end');
+    ok(JSON.stringify(st2) === JSON.stringify(ids0), 'dragged to the end');
     // A drag-release must NOT switch tabs; a plain click still does.
     ok(st1.active === (await page.evaluate(() => window.PS_SHELL.chart().id)),
        'reorders never change the active chart');
-    const c2now = await tabCenter('c2');
+    const c2now = await tabCenter(T2);
     await page.mouse.click(c2now.x, c2now.y);
     await page.waitForTimeout(250);
-    ok((await page.evaluate(() => window.PS_SHELL.chart().id)) === 'c2',
+    ok((await page.evaluate(() => window.PS_SHELL.chart().id)) === T2,
        'plain tab click still switches');
     // Esc abandons a live drag with no reorder.
-    from = await tabCenter('c3');
-    to = await tabCenter('c1');
+    from = await tabCenter(T3);
+    to = await tabCenter(T1);
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
     await page.mouse.move(to.left + 4, from.y, { steps: 6 });
@@ -1516,7 +1520,7 @@ await page.waitForTimeout(400);
                 Array.from(document.querySelectorAll('.ps-tab'))
                     .filter(t => t.style.transform).length
     }));
-    ok(JSON.stringify(st3.ids) === '["c1","c2","c3"]' && st3.chrome === 0,
+    ok(JSON.stringify(st3.ids) === JSON.stringify(ids0) && st3.chrome === 0,
        'Esc abandons the drag cleanly');
     // Order persists across reload; active chart intact.
     await page.reload();
@@ -1525,7 +1529,7 @@ await page.waitForTimeout(400);
         ids: window.PS_SHELL.charts().map(c => c.id),
         active: window.PS_SHELL.chart().id
     }));
-    ok(JSON.stringify(st4.ids) === '["c1","c2","c3"]' && st4.active === 'c2',
+    ok(JSON.stringify(st4.ids) === JSON.stringify(ids0) && st4.active === T2,
        'reordered tabs persist with the active chart intact');
 }
 
@@ -1683,6 +1687,16 @@ await page.waitForTimeout(400);
         page.keyboard.press('Control+s')      // reuse fails -> download
     ]);
     ok(/\.pand$/.test(dl2.suggestedFilename()), 'stale handle falls back to a download');
+    // And says so (Dec 2026 persistence audit, PP-09): the fallback used to
+    // flash "Saved" as if the chosen file had been written.
+    const staleToast = await page.evaluate(() => Array.from(
+        document.querySelectorAll('.ps-toast-item')).map(e => e.innerText).join(' / '));
+    ok(/could not write to .*downloaded instead/i.test(staleToast),
+       'the fallback says the file could not be written and a copy was downloaded');
+    // That notice sits over the bottom of the page for its 8 s; case 20's
+    // pointer gestures land there, so let it go first.
+    await page.waitForFunction(() => !document.querySelector('.ps-toast-item'),
+                               null, { timeout: 12000 });
     // Without the API at all, Ctrl+S downloads directly.
     await page.evaluate(() => { window.showSaveFilePicker = undefined; });
     const [dl3] = await Promise.all([

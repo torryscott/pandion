@@ -640,7 +640,14 @@
     var hits = [];
     for (i = 0; i < NUMERICAL_CHANGES.length; i++) {
       var c = NUMERICAL_CHANGES[i];
-      if (_cmpVer(c.since, appVer) > 0) continue;       // not in this build yet
+      // "Not in this build yet" models an OLDER build (the gate probes it
+      // with made-up versions). The build that is running contains every
+      // entry on its own ledger, released or not - _numericalChangeIds
+      // already writes the unreleased ones into every file it saves. The
+      // gate skipped them on open, so a 3.3.0 release file opened here was
+      // recomputed under the unreleased sphericity rule with no notice
+      // (PP-01, Dec 2026 persistence audit).
+      if (_cmpVer(c.since, appVer) > 0 && appVer !== APP_VERSION) continue;
       if (byId) {
         if (known[c.id]) continue;                       // file was computed under it
       } else if (fileVer && _cmpVer(fileVer, c.since) >= 0) {
@@ -918,7 +925,7 @@
         var invalid = projectValidationError(snap);
         if (!invalid && applySnapshot(snap)) {
           dataHistoryClear();
-          PROJECT_REV = 0;
+          PROJECT_REV = 0; PROJECT_GEN++;
           FILE_SAVED_REV = null; FILE_LABEL = null; FILE_HANDLE = null;
           PROJECT_CHOSEN = true;
           BIG_ACTIVE = true;
@@ -1000,6 +1007,11 @@
   var LAST_RENDER_MS = 0;
   var LAST_RENDER_AT = null;
   var PROJECT_REV = 0;
+  // PP-08: which project a revision belongs to. PROJECT_REV restarts at 0
+  // whenever a project is opened or replaced, so a save that finishes later
+  // cannot tell its own project's revision 3 from the next project's.
+  // Every such reset bumps this.
+  var PROJECT_GEN = 0;
   var FILE_SAVED_REV = null;
   var FILE_LABEL = null;
   var BOOT_RESTORED = false;
@@ -5229,13 +5241,51 @@
     } catch (e) {}
     return c;
   }
-  function newChart(name) {
-    var maxId = 0;
-    for (var i = 0; i < PROJECT.charts.length; i++) {
-      var m = /^c(\d+)$/.exec(PROJECT.charts[i].id || "");
+  // PP-04/PP-05 (Dec 2026 persistence audit). The next id used to be one
+  // past the highest LIVE document, so deleting the newest chart freed its
+  // id for the next new chart or duplicate. Everything that still named the
+  // deleted chart then pointed at a stranger: a layout panel placed from a
+  // histogram drew (and exported) a bar chart with a significance bracket,
+  // and the delete's Undo/Redo, which work by id, refused to restore and
+  // then deleted the newcomer. An id is now never handed out twice in a
+  // project session: the high-water mark covers every id seen since the
+  // project opened (live, deleted, restorable), and the scan adds every id
+  // something still refers to - layout panels, Notebook snapshots and the
+  // reopen list - so a file saved with an orphaned panel cannot have its
+  // reference captured after it is reopened either.
+  var DOC_ID_HWM = 0;
+  function nextDocId() {
+    var maxId = DOC_ID_HWM || 0;   // hoisted: may run before its line
+    function see(id) {
+      var m = /^c(\d+)$/.exec(id == null ? "" : String(id));
       if (m) maxId = Math.max(maxId, Number(m[1]));
     }
-    return seedStatPrefs({ id: "c" + (maxId + 1),
+    var i, j;
+    for (i = 0; i < PROJECT.charts.length; i++) {
+      var d = PROJECT.charts[i];
+      see(d.id);
+      if (Array.isArray(d.items))
+        for (j = 0; j < d.items.length; j++) {
+          see(d.items[j] && d.items[j].chartId);
+          see(d.items[j] && d.items[j].srcChart);
+        }
+    }
+    var boards = Array.isArray(PROJECT.pinboards) ? PROJECT.pinboards : [];
+    for (i = 0; i < boards.length; i++) {
+      var pins = boards[i] && Array.isArray(boards[i].pins) ? boards[i].pins : [];
+      for (j = 0; j < pins.length; j++) see(pins[j] && pins[j].srcChart);
+    }
+    if (Array.isArray(PROJECT.pins))
+      for (i = 0; i < PROJECT.pins.length; i++)
+        see(PROJECT.pins[i] && PROJECT.pins[i].srcChart);
+    var closed = Array.isArray(CLOSED_DOCS) ? CLOSED_DOCS : [];
+    for (i = 0; i < closed.length; i++)
+      see(closed[i] && closed[i].doc && closed[i].doc.id);
+    DOC_ID_HWM = maxId + 1;
+    return "c" + DOC_ID_HWM;
+  }
+  function newChart(name) {
+    return seedStatPrefs({ id: nextDocId(),
              name: name || nextDocName("Chart", false),
              module: "plotbuilder", roles: {}, options: {},
              // Never auto-restyled until the engine's one-shot
@@ -5243,12 +5293,7 @@
              styleStamp: false });
   }
   function newLayout() {
-    var maxId = 0;
-    for (var i = 0; i < PROJECT.charts.length; i++) {
-      var m = /^c(\d+)$/.exec(PROJECT.charts[i].id || "");
-      if (m) maxId = Math.max(maxId, Number(m[1]));
-    }
-    return { id: "c" + (maxId + 1), name: nextDocName("Layout", true),
+    return { id: nextDocId(), name: nextDocName("Layout", true),
              type: "layout", items: [], nextLabel: 0,
              page: { preset: "canvas", w: 1008, h: 672, margin: 32 },
              view: { zoom: "fit", grid: 8, showGrid: true, snap: true,
@@ -5815,7 +5860,11 @@
       return c && c.id && (isLayoutTab(c) ? Array.isArray(c.items)
                                           : MODULES[c.module]);
     }) : [];
-    PROJECT.charts = charts.length ? charts : [newChart("Chart 1")];
+    // An empty project's first chart numbers from nothing, not from the
+    // outgoing project's documents.
+    DOC_ID_HWM = 0;
+    if (!charts.length) { charts = [newChart("Chart 1")]; charts[0].id = "c1"; }
+    PROJECT.charts = charts;
     layHistoryClear();
     nbHistoryClear();
     chartHistoryClear();
@@ -5943,7 +5992,8 @@
   function projectFileText(snapOverride) {
     // Every .pand the app writes goes through here, so this is where a
     // pending colour has to be banked rather than at one call site.
-    bankPendingColor();
+    // Callers that build their own snapshot settle first (shareSnapshot).
+    if (!snapOverride) settlePendingEdits();
     var body = snapOverride || projectSnapshot();
     return JSON.stringify({
       kind: "pandion-plots-project",
@@ -6025,12 +6075,24 @@
        ? " document \u00b7 " : " documents \u00b7 ") +
        (PROJECT.sourceUrl ? "from " + linkHost(PROJECT.sourceUrl) : "local project"));
   }
-  function flashSaved() {
-    var b = el("ps-save");
-    if (!b || b.__psFlashing) return;
-    FILE_SAVED_REV = PROJECT_REV;
+  // PP-08 and PP-10 (Dec 2026 persistence audit). A save is acknowledged
+  // for the revision it WROTE, in the project it wrote. flashSaved used to
+  // read PROJECT_REV when the write finished, so an edit made while a slow
+  // write was in flight (or a different project opened meanwhile) was
+  // reported "Saved" though the file did not contain it. And its
+  // bookkeeping sat behind the button's 1.2 s animation guard, so a second
+  // save inside that window wrote the file but left the status reading
+  // "Unsaved file changes". saveTicket() is taken with the text; the
+  // bookkeeping now runs first and the animation is only decoration.
+  function saveTicket() { return { rev: PROJECT_REV, gen: PROJECT_GEN }; }
+  function flashSaved(ticket) {
+    if (ticket && ticket.gen !== PROJECT_GEN) return;   // another project now
+    FILE_SAVED_REV = ticket ? ticket.rev : PROJECT_REV;
     FILE_LABEL = FILE_HANDLE && FILE_HANDLE.name
       ? FILE_HANDLE.name : projectFileName();
+    updateDocumentState();
+    var b = el("ps-save");
+    if (!b || b.__psFlashing) return;
     b.__psFlashing = true;
     var was = b.textContent;
     b.textContent = "Saved";
@@ -6056,8 +6118,23 @@
         host.__gb2_commitPendingColor();
     } catch (e) {}
   }
+  // PP-02/PP-03 (Dec 2026 persistence audit). A setting changed in the
+  // engine waits up to ~1.5 s in its commit queue (window.__gb2_pendingOpts)
+  // before it reaches the chart document, while the control already shows
+  // it. A Save, Save As, Cmd+S or Duplicate inside that window copied the
+  // document as it stood BEFORE the change: the file reopened as Pearson
+  // when the matrix said Spearman, a reversed survey item came back
+  // unreversed, and a duplicate dropped the reversal from both charts. The
+  // B12 drain that switching charts already uses commits the queue onto the
+  // document that produced it, so anything that copies or serializes a
+  // document runs it first, then banks an open colour picker.
+  function settlePendingEdits() {
+    try { if (PS_FLUSH_PENDING_OPTS) PS_FLUSH_PENDING_OPTS(); } catch (e) {}
+    bankPendingColor();
+  }
   function saveProjectFile() {
     var text = projectFileText();
+    var ticket = saveTicket();   // PP-08: what this text is, and whose
     var framed = false;
     try { framed = window.top !== window; } catch (e) { framed = true; }
     // Save-in-place where the File System Access API exists (Chrome /
@@ -6074,19 +6151,53 @@
             types: [{ description: "Pandion Plots project",
                       accept: { "application/json": [".pand"] } }]
           });
+      var picked = null;
       handleP.then(function (h) {
-        FILE_HANDLE = h;
+        picked = h;
         return h.createWritable().then(function (w) {
           return w.write(text).then(function () { return w.close(); });
         });
-      }).then(flashSaved, function (e) {
-        if (e && e.name === "AbortError") return;   // picker cancelled
-        FILE_HANDLE = null;
-        if (reuse) saveProjectDownload(text);       // stale handle
+      }).then(function () {
+        // The handle belongs to the project that was saved. A project
+        // opened while the write was in flight must not inherit it, or its
+        // next Cmd+S would overwrite this file (PP-08, third case).
+        if (ticket.gen !== PROJECT_GEN) {
+          showToast("Saved " + (picked && picked.name || "the project file") +
+                    " (the project that was open when you chose Save)");
+          return;
+        }
+        FILE_HANDLE = picked;
+        flashSaved(ticket);
+      }, function (e) {
+        var name = (picked && picked.name) || projectFileName();
+        // PP-09. Cancelling the picker and a failed write used to look the
+        // same: nothing at all, with the status still "Unsaved file
+        // changes". Cancelling says so quietly; a failure says what failed
+        // and offers the way that still works.
+        if (e && e.name === "AbortError" && !picked) {
+          showToast("Save cancelled \u00b7 your work is still autosaved here");
+          return;
+        }
+        if (ticket.gen === PROJECT_GEN) FILE_HANDLE = null;
+        var why = String((e && (e.message || e.name)) || "the write failed");
+        if (reuse) {
+          // A stale handle (file moved, permission lost): download this
+          // once and re-pick next time, as before - and now say so.
+          saveProjectDownload(text, ticket);
+          showToast("Could not write to " + name + " (" + why + "), so a " +
+                    "copy was downloaded instead. Save again to choose where " +
+                    "the project file goes.", true);
+          return;
+        }
+        showActionToast("Could not save " + name + " (" + why + "). Your " +
+          "work is still here and autosaved locally. Save again to choose " +
+          "another location, or download a copy.", "Download a copy",
+          function () { saveProjectDownload(text, ticket); },
+          { error: true, sticky: true, dismissLabel: "Dismiss" });
       });
       return;
     }
-    if (!framed) { saveProjectDownload(text); return; }
+    if (!framed) { saveProjectDownload(text, ticket); return; }
     // Sandboxed frames silently block programmatic downloads (the quiz
     // fork lesson) - fall back to copy-the-text.
     var msg = el("ps-loader-msg");
@@ -6096,11 +6207,13 @@
       "project JSON is in the paste box: copy it into a file named " +
       projectFileName() + ".";
   }
-  function saveProjectDownload(text) {
+  function saveProjectDownload(text, ticket) {
     try {
       var blob = new Blob([text], { type: "application/json" });
       if (installedNoDownloads()) {
-        handOverFile(blob, projectFileName(), "application/json").then(flashSaved, function (e) {
+        handOverFile(blob, projectFileName(), "application/json").then(function () {
+          flashSaved(ticket);
+        }, function (e) {
           if (e && e.name === "AbortError") {
             showToast("Save cancelled \u00b7 your work is still autosaved here");
             return;
@@ -6116,7 +6229,7 @@
       a.click();
       document.body.removeChild(a);
       window.setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
-      flashSaved();
+      flashSaved(ticket);
     } catch (e) {
       // B15. This whole sequence, flashSaved() included, used to be wrapped
       // in an empty catch, so a blocked or failed download was
@@ -10008,7 +10121,7 @@
     importLibraries(parsed.libraries);
     var numNote = _numericalNoticeFor(parsed.fileAppVersion, APP_VERSION,
                                       parsed.fileNumericalChanges);
-    PROJECT_REV = 0;
+    PROJECT_REV = 0; PROJECT_GEN++;
     // A project fetched from a link is not a file on this machine: it is
     // autosaved like any new project, and Save writes a fresh copy.
     FILE_SAVED_REV = (fileName && !fromLink) ? 0 : null;
@@ -10050,7 +10163,7 @@
     nbHistoryClear();
     chartHistoryClear();
     PROJECT.name = ex.name;
-    PROJECT_REV = 0;
+    PROJECT_REV = 0; PROJECT_GEN++;
     FILE_SAVED_REV = null;
     FILE_LABEL = null;
     FILE_HANDLE = null;
@@ -18912,7 +19025,15 @@
     var i = from.indexOf(entry);
     if (i < 0) return false;    // already taken by the toast, or stale
     from.splice(i, 1);
-    (back ? entry.undo : entry.redo)();
+    // PP-05. A step that reports it could not act (false) is dropped, not
+    // moved across: an Undo that restored nothing used to queue a Redo
+    // anyway, and that Redo then acted on whatever had taken its target's
+    // place - it deleted a duplicate the original delete never touched.
+    if ((back ? entry.undo : entry.redo)() === false) {
+      showToast("That step can no longer be " + (back ? "undone" : "redone") +
+                ": " + (entry.label || "its document") + " has changed since", true);
+      return false;
+    }
     to.push(entry);
     return true;
   }
@@ -19043,6 +19164,75 @@
     CHART_OPS_UNDO.length = 0;
     CHART_OPS_REDO.length = 0;
     CLOSED_DOCS.length = 0;
+    // A project boundary: the next project's ids start from its own
+    // documents and references (nextDocId), not from this one's.
+    DOC_ID_HWM = 0;
+  }
+  // PP-06 (Dec 2026 persistence audit). Every data step records every
+  // chart's roles, because a step can take a column out of a role (deleting
+  // or retyping an assigned column) and its Undo has to hand that back. But
+  // the record was put back WHOLESALE, so undoing a cell exclusion also
+  // undid a role change the user made after it: X came back into the
+  // matrix and Y x Z's Holm-adjusted p went from .472 to .737 with no data
+  // change. Each step now also notes the roles as the step LEFT them
+  // (rolesAfter, taken once the step has finished), and Undo or Redo puts a
+  // role back only where it still reads that way - a role changed since
+  // belongs to the later change and is left alone.
+  function chartRolesList() {
+    return PROJECT.charts.map(function (c) {
+      return { id: c.id, roles: c.roles || {} };
+    });
+  }
+  function noteRolesAfter(entry) {
+    window.setTimeout(function () {
+      try { entry.rolesAfter = JSON.stringify(chartRolesList()); } catch (e) {}
+    }, 0);
+  }
+  function restoreHistoryRoles(saved, afterJson) {
+    if (!Array.isArray(saved)) return;
+    var after = null;
+    if (afterJson) {
+      try {
+        after = {};
+        JSON.parse(afterJson).forEach(function (r) { after[r.id] = r.roles || {}; });
+      } catch (e) { after = null; }
+    }
+    var same = function (a, b) { return JSON.stringify(a) === JSON.stringify(b); };
+    var keysOf = function () {
+      var out = {};
+      for (var a = 0; a < arguments.length; a++)
+        for (var k in (arguments[a] || {}))
+          if (Object.prototype.hasOwnProperty.call(arguments[a], k)) out[k] = 1;
+      return Object.keys(out);
+    };
+    for (var i = 0; i < saved.length; i++) {
+      var chart = chartById(saved[i].id);
+      if (!chart) continue;
+      var want = saved[i].roles || {};
+      // A step recorded before rolesAfter existed (or whose note never
+      // landed) keeps the old whole-record behaviour.
+      if (!after || !after[saved[i].id]) {
+        chart.roles = JSON.parse(JSON.stringify(want));
+        continue;
+      }
+      var then = after[saved[i].id];
+      if (!chart.roles || typeof chart.roles !== "object") chart.roles = {};
+      var mods = keysOf(want, then, chart.roles);
+      for (var m = 0; m < mods.length; m++) {
+        var mod = mods[m];
+        var cur = chart.roles[mod] || {}, tm = then[mod] || {}, wm = want[mod] || {};
+        var slots = keysOf(wm, tm, cur), touched = false;
+        for (var q = 0; q < slots.length; q++) {
+          var key = slots[q];
+          if (!same(cur[key], tm[key])) continue;   // changed since: keep
+          if (Object.prototype.hasOwnProperty.call(wm, key))
+            cur[key] = JSON.parse(JSON.stringify(wm[key]));
+          else delete cur[key];
+          touched = true;
+        }
+        if (touched || chart.roles[mod]) chart.roles[mod] = cur;
+      }
+    }
   }
   function dataSnapshot() {
     var t = PROJECT.table;
@@ -19059,9 +19249,7 @@
                             importedFormulas: t.importedFormulas || {},
                             importedFilters: t.importedFilters || [],
                             sourceNames: t.sourceNames || {},
-                            chartRoles: PROJECT.charts.map(function (c) {
-                              return { id: c.id, roles: c.roles || {} };
-                            }) });
+                            chartRoles: chartRolesList() });
   }
   function dataHistBytes(entry) { return entry.snap ? entry.snap.length : 96; }
   function dataHistTrim(stack) {
@@ -19081,14 +19269,14 @@
     var t = PROJECT.table;
     return { col: col, row: row, raw: String(t.raw[col][row]), edited: !!t.edited,
              type: t.types[col],
-             roles: JSON.stringify(PROJECT.charts.map(function (c) {
-               return { id: c.id, roles: c.roles || {} };
-             })) };
+             roles: JSON.stringify(chartRolesList()) };
   }
   function dataMarkCell(col, row, label) {
     bigDirtyCol(col);                    // one column is about to change
     try {
-      DATA_UNDO.push({ patch: dataCellPatch(col, row), label: label || "" });
+      var cellStep = { patch: dataCellPatch(col, row), label: label || "" };
+      DATA_UNDO.push(cellStep);
+      noteRolesAfter(cellStep);
       dataHistTrim(DATA_UNDO);
       DATA_REDO.length = 0;
       DATA_LAST_AT = Date.now();
@@ -19096,7 +19284,7 @@
     } catch (e) {}
     if (document.getElementById("ps-data-undo")) syncDataCommandBar();
   }
-  function dataApplyPatch(p) {
+  function dataApplyPatch(p, rolesAfter) {
     var t = PROJECT.table;
     if (!t || !t.raw[p.col] || p.row >= nRows(t)) return;
     bigDirtyCol(p.col);
@@ -19107,13 +19295,7 @@
     // undoing that value has to take the type back with it, and redo has to
     // bring it forward again.
     if (p.type && t.types && (p.col in t.types)) t.types[p.col] = p.type;
-    try {
-      var roles = JSON.parse(p.roles);
-      for (var ri = 0; ri < roles.length; ri++) {
-        var roleChart = chartById(roles[ri].id);
-        if (roleChart) roleChart.roles = roles[ri].roles || {};
-      }
-    } catch (e) {}
+    try { restoreHistoryRoles(JSON.parse(p.roles), rolesAfter); } catch (e) {}
     retype(t, false, [p.col]);
     validateRoles();
     persist();
@@ -19126,7 +19308,9 @@
   function dataMark(label) {
     BIG_DIRTY_ALL = true;                // a whole-table change follows
     try {
-      DATA_UNDO.push({ snap: dataSnapshot(), label: label || "" });
+      var step = { snap: dataSnapshot(), label: label || "" };
+      DATA_UNDO.push(step);
+      noteRolesAfter(step);
       dataHistTrim(DATA_UNDO);
       DATA_REDO.length = 0;
       DATA_LAST_AT = Date.now();
@@ -19141,7 +19325,7 @@
     DATA_UNDO.length = 0; DATA_REDO.length = 0; DATA_ACTION_SEQ++;
     if (document.getElementById("ps-data-undo")) syncDataCommandBar();
   }
-  function dataApply(snapStr) {
+  function dataApply(snapStr, rolesAfter) {
     BIG_DIRTY_ALL = true;
     var t = PROJECT.table, s = JSON.parse(snapStr);
     if (Array.isArray(s.order)) t.order = s.order;
@@ -19169,12 +19353,7 @@
     t.missingTokensByCol = (s.missingTokensByCol &&
       typeof s.missingTokensByCol === "object") ? s.missingTokensByCol : {};
     t.edited = s.edited;
-    if (Array.isArray(s.chartRoles)) {
-      for (var ri = 0; ri < s.chartRoles.length; ri++) {
-        var roleChart = chartById(s.chartRoles[ri].id);
-        if (roleChart) roleChart.roles = s.chartRoles[ri].roles || {};
-      }
-    }
+    restoreHistoryRoles(s.chartRoles, rolesAfter);
     retype(t);
     validateRoles();
     persist();
@@ -19191,13 +19370,16 @@
     var entry = DATA_UNDO[DATA_UNDO.length - 1];
     // The step being undone keeps its name on the way to the redo stack, so
     // Redo can say what it will reapply.
-    DATA_REDO.push(entry.patch
+    var back = entry.patch
       ? { patch: dataCellPatch(entry.patch.col, entry.patch.row), label: entry.label }
-      : { snap: dataSnapshot(), label: entry.label });
+      : { snap: dataSnapshot(), label: entry.label };
+    DATA_REDO.push(back);
     dataHistTrim(DATA_REDO);
     DATA_ACTION_SEQ++;
     DATA_UNDO.pop();
-    if (entry.patch) dataApplyPatch(entry.patch); else dataApply(entry.snap);
+    if (entry.patch) dataApplyPatch(entry.patch, entry.rolesAfter);
+    else dataApply(entry.snap, entry.rolesAfter);
+    noteRolesAfter(back);   // PP-06: the roles as this undo left them
     showToast(entry.label
       ? "Undid " + entry.label
       : "Previous data state restored");
@@ -19207,13 +19389,16 @@
     if (!DATA_REDO.length) return false;
     if (GRID_EDIT) gridCancelEdit();
     var entry = DATA_REDO[DATA_REDO.length - 1];
-    DATA_UNDO.push(entry.patch
+    var fwd = entry.patch
       ? { patch: dataCellPatch(entry.patch.col, entry.patch.row), label: entry.label }
-      : { snap: dataSnapshot(), label: entry.label });
+      : { snap: dataSnapshot(), label: entry.label };
+    DATA_UNDO.push(fwd);
     dataHistTrim(DATA_UNDO);
     DATA_ACTION_SEQ++;
     DATA_REDO.pop();
-    if (entry.patch) dataApplyPatch(entry.patch); else dataApply(entry.snap);
+    if (entry.patch) dataApplyPatch(entry.patch, entry.rolesAfter);
+    else dataApply(entry.snap, entry.rolesAfter);
+    noteRolesAfter(fwd);
     showToast(entry.label
       ? "Redid " + entry.label
       : "Data change reapplied");
@@ -23981,7 +24166,9 @@
           }
       }
     var restore = function () {
-      if (chartById(removed.id)) return;
+      // The exact document is back already (by another route), or its id
+      // is held by a different one: either way there is nothing to put back.
+      if (chartById(removed.id)) return false;
       if (blankId) {
         var bdoc = chartById(blankId);
         // Pristine = no ACTUAL assignments: rolesFor() lazily
@@ -24013,7 +24200,11 @@
     var closeOp = (opts && opts.noHistory) ? null
       : pushChartOp(isLayoutTab(removed) ? "the deleted layout"
                                          : "the deleted chart",
-          restore, function () { closeChart(removed.id, { noHistory: true }); });
+          restore, function () {
+            // Redo deletes THIS document and nothing that shares its id.
+            if (chartById(removed.id) !== removed) return false;
+            closeChart(removed.id, { noHistory: true });
+          });
     // The reopen list outlives the 20-op undo cap on its own 10-doc cap.
     // A REDO of this delete (noHistory) revives the existing record via
     // the absent-filter instead of stacking a duplicate.
@@ -24035,6 +24226,10 @@
   function duplicateDocument(id) {
     var source = chartById(id);
     if (!source) return;
+    // PP-03: commit the source's queued edits before cloning it. Without
+    // this the copy was taken from the pre-edit document and the queue was
+    // then dropped by the switch to the copy, so both lost the edit.
+    settlePendingEdits();
     var copy = JSON.parse(JSON.stringify(source));
     copy.id = (isLayoutTab(source) ? newLayout() : newChart()).id;
     copy.name = source.name + " copy";
@@ -40755,7 +40950,7 @@
     PROJECT.name = name || "Untitled project";
     PROJECT.sourceUrl = takeLinkSource();
     PROJECT.setupUrl = "";
-    PROJECT_REV = 0;
+    PROJECT_REV = 0; PROJECT_GEN++;
     FILE_SAVED_REV = null;
     FILE_LABEL = null;
     FILE_HANDLE = null;
@@ -40787,7 +40982,7 @@
     PROJECT.name = parsed.name || "Untitled project";
     PROJECT.sourceUrl = takeLinkSource();
     PROJECT.setupUrl = "";
-    PROJECT_REV = 0;
+    PROJECT_REV = 0; PROJECT_GEN++;
     FILE_SAVED_REV = null;
     FILE_LABEL = null;
     FILE_HANDLE = null;
@@ -41482,7 +41677,7 @@
     PROJECT.id = newProjectId();
     PROJECT.name = "Untitled project";
     PROJECT.sourceUrl = ""; PROJECT.setupUrl = "";
-    PROJECT_REV = 0;
+    PROJECT_REV = 0; PROJECT_GEN++;
     FILE_SAVED_REV = null;
     FILE_LABEL = null;
     FILE_HANDLE = null;
@@ -41775,22 +41970,61 @@
   // outgoing project first, then offer it back. Only fires when the project
   // being replaced has real work in it and no file copy to fall back on.
   function captureReplacedProject() {
-    if (FILE_SAVED_REV != null) return null;      // there IS a file copy
+    // PP-07 (Dec 2026 persistence audit). "There IS a file copy" used to be
+    // enough to skip this, but a file copy only covers the work when it is
+    // CURRENT. Edit a saved project, then open the same file again, and
+    // the edits were replaced with no offer, the undo history was cleared,
+    // and Recents (keyed by the project's id, which the file shares) was
+    // overwritten with the older file - every route back was gone.
+    var fileBacked = FILE_SAVED_REV != null;
+    var unsavedEdits = fileBacked && PROJECT_REV !== FILE_SAVED_REV;
+    if (fileBacked && !unsavedEdits) return null;   // the file has it all
     if (!PROJECT.table || !PROJECT.table.order || !PROJECT.table.order.length)
       return null;
     // Offering back a project the user never touched is noise, and it fires
     // on the very first thing they do: opening the app and clicking the
     // sample replaces the pristine default. "Work" means a second document,
     // an edited table, a computed column, or a filter - anything that would
-    // actually be a loss.
-    if (!projectHasWork()) return null;
+    // actually be a loss. Unsaved edits to a saved project are that by
+    // definition, whatever they touched.
+    if (!unsavedEdits && !projectHasWork()) return null;
+    settlePendingEdits();
     try {
       var snap = projectSnapshot();
       return { json: JSON.stringify(snap),
                id: snap && snap.id,
                name: PROJECT.name || "the previous project",
-               charts: PROJECT.charts.length };
+               charts: PROJECT.charts.length,
+               unsavedFile: unsavedEdits ? (FILE_LABEL || projectFileName()) : "" };
     } catch (e) { return null; }
+  }
+  // PP-07, second half. When the incoming project has the SAME id as the one
+  // it replaces (the same file opened again, or its Recents entry), the
+  // Recents entry the toast points to now holds the incoming copy, so the
+  // replaced version would only survive in a six-second toast. It is kept
+  // as its own Recents entry under a new id, named for what it is.
+  function keepReplacedInRecents(prev) {
+    if (!prev || !prev.json || prev.id !== PROJECT.id) return "";
+    try {
+      var snap = JSON.parse(prev.json);
+      snap.id = newProjectId();
+      snap.name = (prev.name || "Untitled project") + " (unsaved changes)";
+      var json = JSON.stringify(snap);
+      var carries = json.length <= RECENTS_MAX_BYTES;
+      var list = recentProjects();
+      // Behind the project just opened, which persist() puts first.
+      var at = list.length && list[0].id === PROJECT.id ? 1 : 0;
+      list.splice(at, 0, {
+        id: snap.id, name: snap.name, updatedAt: new Date().toISOString(),
+        rows: snap.table && snap.table.order.length
+          ? snap.table.raw[snap.table.order[0]].length : 0,
+        documents: snap.charts.length, bytes: json.length,
+        fileLabel: "", hasFile: false, snapshot: carries ? snap : null
+      });
+      if (!carries) return "";
+      window.localStorage.setItem(PS_RECENT_KEY, JSON.stringify(list.slice(0, 3)));
+      return snap.name;
+    } catch (e) { return ""; }
   }
   function offerReplacedProjectBack(prev, whatOpened, note) {
     if (!prev) { if (note) showToast(note, true); return; }
@@ -41801,15 +42035,21 @@
     // Recent projects, and saying so turns a six second window into a durable
     // route. Claimed only when it is actually true, since a project the
     // recents ladder could not carry has no entry to go back to.
-    var inRecents = false;
-    try {
+    var inRecents = false, keptAs = "";
+    if (prev.id === PROJECT.id) keptAs = keepReplacedInRecents(prev);   // PP-07
+    else try {
       inRecents = recentProjects().some(function (r) {
         return r.id === prev.id && !!r.snapshot;
       });
     } catch (e) {}
-    showUndoToast("Opened " + whatOpened + ". " + prev.name + " (" +
-                  prev.charts + noun + ") was not saved to a file." +
-                  (inRecents
+    var what = prev.unsavedFile
+      ? prev.name + " had changes not saved to " + prev.unsavedFile + "."
+      : prev.name + " (" + prev.charts + noun + ") was not saved to a file.";
+    showUndoToast("Opened " + whatOpened + ". " + what +
+                  (keptAs
+                    ? " That version is in Recent projects on the start " +
+                      "screen as \u201c" + keptAs + "\u201d."
+                    : inRecents
                     ? " It is in Recent projects on the start screen if you " +
                       "want it later."
                     : "") + (note ? " " + note : ""),
@@ -41821,7 +42061,7 @@
           return;
         }
         dataHistoryClear();
-        PROJECT_REV = 0;
+        PROJECT_REV = 0; PROJECT_GEN++;
         FILE_SAVED_REV = null;
         FILE_LABEL = null;
         FILE_HANDLE = null;
@@ -41861,7 +42101,7 @@
       return;
     }
     dataHistoryClear();
-    PROJECT_REV = 0;
+    PROJECT_REV = 0; PROJECT_GEN++;
     FILE_SAVED_REV = null;
     FILE_LABEL = null;
     FILE_HANDLE = null;
@@ -41882,7 +42122,7 @@
           return;
         }
         dataHistoryClear();
-        PROJECT_REV = 0;
+        PROJECT_REV = 0; PROJECT_GEN++;
         FILE_SAVED_REV = null;
         FILE_LABEL = null;
         FILE_HANDLE = null;
@@ -42965,6 +43205,7 @@
   // The snapshot a share carries: the whole project, or just the active
   // chart with the table (no Notebook, no other documents).
   function shareSnapshot(chartOnly) {
+    settlePendingEdits();   // PP-02: a link carries the settings on screen
     var snap = projectSnapshot();
     if (!chartOnly) return snap;
     var ch = activeChart();
