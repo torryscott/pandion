@@ -18458,12 +18458,19 @@
     if (!cells) return null;
     var out = { cells: cells, n: nums.length, nonNum: nonNum, blank: blank };
     if (nums.length) {
-      var sum = 0, min = Infinity, max = -Infinity;
+      // Neumaier's compensated sum: 1e16, 1, -1e16 totals 1 in every
+      // order, where a running sum lost the 1 when it came second (Dec
+      // 2026 statistical audit, STAT-10).
+      var sum = 0, comp = 0, min = Infinity, max = -Infinity;
       for (var i = 0; i < nums.length; i++) {
-        sum += nums[i];
+        var v2 = nums[i], t2 = sum + v2;
+        if (Math.abs(sum) >= Math.abs(v2)) comp += (sum - t2) + v2;
+        else comp += (v2 - t2) + sum;
+        sum = t2;
         if (nums[i] < min) min = nums[i];
         if (nums[i] > max) max = nums[i];
       }
+      sum += comp;
       out.sum = sum;
       out.mean = sum / nums.length;
       out.min = min;

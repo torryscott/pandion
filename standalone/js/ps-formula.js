@@ -359,20 +359,40 @@ window.PSFormula = (function () {
         out.push(values[i]);
     return out;
   }
-  function numericMean(v) {
-    var s = 0, same = true;
+  // Neumaier's compensated sum: 1e16, 1, -1e16 totals 1 in every order,
+  // as R's extended-precision sum() does (Dec 2026 statistical audit,
+  // STAT-10); a running double sum lost the 1 when it came second.
+  function neumaierSum(v) {
+    var s = 0, c = 0;
     for (var i = 0; i < v.length; i++) {
-      if (v[i] !== v[0]) same = false;
-      s += v[i];
+      var t = s + v[i];
+      if (Math.abs(s) >= Math.abs(v[i])) c += (s - t) + v[i];
+      else c += (v[i] - t) + s;
+      s = t;
     }
+    return s + c;
+  }
+  function numericMean(v) {
+    var same = true, i;
+    for (i = 0; i < v.length; i++) if (v[i] !== v[0]) { same = false; break; }
     // Constant data must not gain spread from repeated-addition rounding.
-    return v.length && same ? v[0] : s / v.length;
+    if (!v.length) return NaN;
+    if (same) return v[0];
+    // Compensated sum, then one refining pass, like R's mean().
+    // Each deviation keeps its rounding error (TwoSum), so the refinement
+    // stays exact when large values cancel (e.g. 1, 1e16, -1e16).
+    var m = neumaierSum(v) / v.length, d = [], a, b, s, bb;
+    for (i = 0; i < v.length; i++) {
+      a = v[i]; b = -m; s = a + b; bb = s - a;
+      d.push(s, (a - (s - bb)) + (b - bb));
+    }
+    return m + neumaierSum(d) / v.length;
   }
   function aggregate(fn, values) {
     var v = validNumbers(values), n = v.length, i, s;
     if (fn === "N") return n;
     if (!n) return null;
-    if (fn === "VSUM") { s = 0; for (i = 0; i < n; i++) s += v[i]; return s; }
+    if (fn === "VSUM") return neumaierSum(v);
     if (fn === "VMEAN") return numericMean(v);
     if (fn === "VMIN") return Math.min.apply(null, v);
     if (fn === "VMAX") return Math.max.apply(null, v);
@@ -383,9 +403,16 @@ window.PSFormula = (function () {
     }
     if (fn === "VSD") {
       if (n < 2) return null;
-      var m = numericMean(v);
-      var ss = 0; for (i = 0; i < n; i++) ss += (v[i] - m) * (v[i] - m);
-      return Math.sqrt(ss / (n - 1));
+      // Deviations measured from the first value (exact for values that
+      // share an exponent), so a change of origin does not move the SD:
+      // 2^30 + {5, 4, 5} * 2^-22 gave 1 instead of 0.57735 units (STAT-10).
+      var o = v[0], d0 = new Array(n);
+      for (i = 0; i < n; i++) d0[i] = v[i] - o;
+      var md = numericMean(d0), big = 0;
+      for (i = 0; i < n; i++) { d0[i] -= md; if (Math.abs(d0[i]) > big) big = Math.abs(d0[i]); }
+      if (!(big > 0)) return 0;
+      var ss = 0; for (i = 0; i < n; i++) { var q = d0[i] / big; ss += q * q; }
+      return big * Math.sqrt(ss / (n - 1));
     }
     return null;
   }
@@ -533,11 +560,11 @@ window.PSFormula = (function () {
       }
       if (!vals.length) return null;
       if (fn === "MEAN") return numericMean(vals);
+      if (fn !== "MIN" && fn !== "MAX") return neumaierSum(vals);
       var acc = vals[0];
       for (vi = 1; vi < vals.length; vi++) {
         if (fn === "MIN") acc = Math.min(acc, vals[vi]);
-        else if (fn === "MAX") acc = Math.max(acc, vals[vi]);
-        else acc += vals[vi];
+        else acc = Math.max(acc, vals[vi]);
       }
       return acc;
     }

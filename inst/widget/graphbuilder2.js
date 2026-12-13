@@ -2059,40 +2059,78 @@
     var _gb2Stats = {
         mean: function (a) {
             if (!a || a.length === 0) return NaN;
-            var s = 0, k = 0, first, same = true;
-            for (var i = 0; i < a.length; i++) {
+            var s = 0, k = 0, first, same = true, i;
+            // Sum differences from the first observation, then refine once
+            // the way R's mean() does (Dec 2026 statistical audit, STAT-04):
+            // a change of origin (adding 2^30, say) no longer moves the
+            // mean's rounding error into every deviation.
+            for (i = 0; i < a.length; i++) {
                 if (isFinite(a[i])) {
                     if (k === 0) first = a[i];
                     else if (a[i] !== first) same = false;
-                    s += a[i]; k++;
+                    s += a[i] - first; k++;
                 }
             }
-            // Repeated addition can move the mean of identical doubles by
-            // several ulps (and by different amounts at different n). That
+            // Identical doubles have exactly that mean. Repeated addition
             // must never invent variation or a significant group difference.
-            return k > 0 ? (same ? first : s / k) : NaN;
+            if (k === 0) return NaN;
+            if (same) return first;
+            var md = s / k, c = 0;
+            for (i = 0; i < a.length; i++) if (isFinite(a[i])) c += (a[i] - first) - md;
+            return first + (md + c / k);
         },
-        // Sample variance (Bessel-corrected, n-1 denominator).
+        // Sample variance (Bessel-corrected, n-1 denominator). Squares are
+        // formed from deviations scaled to at most 1, so very large or very
+        // small units neither overflow nor underflow.
         variance: function (a, m) {
             if (!a || a.length < 2) return NaN;
             if (m === undefined) m = this.mean(a);
-            var s = 0, k = 0, first, same = true;
-            for (var i = 0; i < a.length; i++) {
+            var k = 0, first, same = true, big = 0, i, d;
+            for (i = 0; i < a.length; i++) {
                 if (isFinite(a[i])) {
                     if (k === 0) first = a[i];
                     else if (a[i] !== first) same = false;
-                    var d = a[i] - m;
-                    s += d * d; k++;
+                    d = Math.abs(a[i] - m);
+                    if (d > big) big = d;
+                    k++;
                 }
             }
-            return k > 1 ? (same ? 0 : s / (k - 1)) : NaN;
+            if (k < 2) return NaN;
+            if (same || !(big > 0)) return 0;
+            var s = 0;
+            for (i = 0; i < a.length; i++) {
+                if (isFinite(a[i])) { d = (a[i] - m) / big; s += d * d; }
+            }
+            return big * big * (s / (k - 1));
+        },
+        // Values measured from one common origin (the first finite value
+        // across all the groups). Exact for values that share an exponent,
+        // so tests that compare group means are unchanged by a change of
+        // origin (Dec 2026 statistical audit, STAT-04). Returns the shifted
+        // groups and the origin to add back to any reported mean.
+        // A t result's mean difference, from the common origin when the
+        // test recorded it (m1 - m2 of the re-based means loses it).
+        _meanDiff: function (res) {
+            return (res && typeof res.diff === "number" && isFinite(res.diff)) ? res.diff : res.m1 - res.m2;
+        },
+        _commonOrigin: function (groups) {
+            var o = NaN, i, j;
+            for (i = 0; i < groups.length && o !== o; i++) {
+                var g = groups[i] || [];
+                for (j = 0; j < g.length; j++) if (isFinite(g[j])) { o = g[j]; break; }
+            }
+            if (o !== o) o = 0;
+            return { o: o, groups: groups.map(function (g) {
+                return (g || []).filter(isFinite).map(function (v) { return v - o; });
+            }) };
         },
         sd: function (a, m) { return Math.sqrt(this.variance(a, m)); },
         // Welch's two-sample t (unequal variances) — the canonical
         // robust independent test. Matches R: t.test(x, y, var.equal=FALSE).
         welchT: function (x, y, tail) {
-            var X = (x || []).filter(isFinite);
-            var Y = (y || []).filter(isFinite);
+            var _co = this._commonOrigin([x, y]);
+            var X = _co.groups[0];
+            var Y = _co.groups[1];
             var n1 = X.length, n2 = Y.length;
             if (n1 < 2 || n2 < 2) return null;
             var m1 = this.mean(X), m2 = this.mean(Y);
@@ -2100,21 +2138,24 @@
             var se = Math.sqrt(v1 / n1 + v2 / n2);
             if (!isFinite(se) || se === 0) return null;
             var t = (m1 - m2) / se;
-            var num = v1 / n1 + v2 / n2; num *= num;
-            var den = (v1 * v1) / (n1 * n1 * (n1 - 1)) +
-                      (v2 * v2) / (n2 * n2 * (n2 - 1));
-            var df = num / den;
+            // Welch-Satterthwaite df on the two variance terms scaled to at
+            // most 1, so huge units cannot overflow their squares.
+            var wa = v1 / n1, wb = v2 / n2, wm = Math.max(wa, wb);
+            wa /= wm; wb /= wm;
+            var df = (wa + wb) * (wa + wb) /
+                     (wa * wa / (n1 - 1) + wb * wb / (n2 - 1));
             var p = this._tTailP(t, df, tail || "two");
-            return { t: t, df: df, p: p,
-                     m1: m1, m2: m2,
+            return { t: t, df: df, p: p, diff: m1 - m2,
+                     m1: m1 + _co.o, m2: m2 + _co.o,
                      sd1: Math.sqrt(v1), sd2: Math.sqrt(v2),
                      n1: n1, n2: n2 };
         },
         // Student's two-sample t (equal variances). Matches R:
         // t.test(x, y, var.equal=TRUE).
         studentT: function (x, y, tail) {
-            var X = (x || []).filter(isFinite);
-            var Y = (y || []).filter(isFinite);
+            var _co = this._commonOrigin([x, y]);
+            var X = _co.groups[0];
+            var Y = _co.groups[1];
             var n1 = X.length, n2 = Y.length;
             if (n1 < 2 || n2 < 2) return null;
             var m1 = this.mean(X), m2 = this.mean(Y);
@@ -2125,8 +2166,8 @@
             var t = (m1 - m2) / se;
             var df = n1 + n2 - 2;
             var p = this._tTailP(t, df, tail || "two");
-            return { t: t, df: df, p: p,
-                     m1: m1, m2: m2,
+            return { t: t, df: df, p: p, diff: m1 - m2,
+                     m1: m1 + _co.o, m2: m2 + _co.o,
                      sd1: Math.sqrt(v1), sd2: Math.sqrt(v2),
                      n1: n1, n2: n2 };
         },
@@ -2153,8 +2194,9 @@
         },
         // Cohen's d for independent samples (pooled SD denominator).
         cohensD: function (x, y) {
-            var X = (x || []).filter(isFinite);
-            var Y = (y || []).filter(isFinite);
+            var _co = this._commonOrigin([x, y]);   // d ignores origin (STAT-04)
+            var X = _co.groups[0];
+            var Y = _co.groups[1];
             var n1 = X.length, n2 = Y.length;
             if (n1 < 1 || n2 < 1) return NaN;
             var m1 = this.mean(X), m2 = this.mean(Y);
@@ -2168,8 +2210,9 @@
         // (jmv ttestis.b.R pooledVARWELC). The pooled form above is
         // jamovi's Student-row d; with equal n the two are identical.
         cohensDAvg: function (x, y) {
-            var X = (x || []).filter(isFinite);
-            var Y = (y || []).filter(isFinite);
+            var _co = this._commonOrigin([x, y]);   // d ignores origin (STAT-04)
+            var X = _co.groups[0];
+            var Y = _co.groups[1];
             var n1 = X.length, n2 = Y.length;
             if (n1 < 1 || n2 < 1) return NaN;
             var m1 = this.mean(X), m2 = this.mean(Y);
@@ -2314,9 +2357,11 @@
         // left > right rule).
         _zTailP: function (z, tail) {
             if (!isFinite(z)) return NaN;
-            if (tail === "greater") return 1 - this._normCDF(z);
+            // Direct tails on the double-precision CDF (Dec 2026
+            // statistical audit, STAT-02): no 1 - x cancellation.
+            if (tail === "greater") return this._normCDF(-z);
             if (tail === "less") return this._normCDF(z);
-            return 2 * (1 - this._normCDF(Math.abs(z)));
+            return 2 * this._normCDF(-Math.abs(z));
         },
         // Two-proportion z for INDEPENDENT samples (pooled-SE score
         // test): z^2 equals the 2x2 Pearson chi-square, so the
@@ -2480,6 +2525,7 @@
         // t-test: F = t^2 and the p-values match.
         oneWayANOVA: function (levels) {
             if (!levels || levels.length < 2) return null;
+            levels = this._commonOrigin(levels).groups;   // F and eta^2 ignore origin
             var groups = [];
             var grand = 0, N = 0;
             for (var i = 0; i < levels.length; i++) {
@@ -2492,7 +2538,7 @@
             }
             var k = groups.length;
             if (k < 2 || N <= k) return null;
-            var gm = grand / N;
+            var gm = this.mean([].concat.apply([], groups.map(function (gr) { return gr.v; })));
             var ssb = 0, ssw = 0;
             for (var g = 0; g < k; g++) {
                 var gr = groups[g];
@@ -2520,6 +2566,7 @@
         // oneway.test(var.equal = FALSE) and jamovi's One-Way ANOVA.
         welchANOVA: function (levels) {
             if (!levels || levels.length < 2) return null;
+            levels = this._commonOrigin(levels).groups;   // F ignores origin
             var gs = [], W = 0, i;
             for (i = 0; i < levels.length; i++) {
                 var v = (levels[i] || []).filter(isFinite);
@@ -2956,15 +3003,18 @@
         //      Student's t CDF. Standard Numerical Recipes Lentz's
         //      continued fraction + Lanczos log-gamma. Used solely
         //      by _tCDF — exposed via underscore for unit testing.
+        // log Gamma(x), x > 0, to about 1e-15 relative: Stirling's series
+        // once x >= 15, shifted up by the recurrence below that. The
+        // six-term Lanczos form used before is good to ~2e-10, which put
+        // chi-square tails at 500 df on the wrong side of .05 (Dec 2026
+        // statistical audit, STAT-11). Same function as ps-stat's logGamma.
         _logGamma: function (x) {
-            var coef = [76.18009172947146, -86.50532032941677,
-                        24.01409824083091, -1.231739572450155,
-                        0.1208650973866179e-2, -0.5395239384953e-5];
-            var y = x, ser = 1.000000000190015;
-            var tmp = x + 5.5;
-            tmp -= (x + 0.5) * Math.log(tmp);
-            for (var j = 0; j < 6; j++) { ser += coef[j] / ++y; }
-            return -tmp + Math.log(2.5066282746310005 * ser / x);
+            var shift = 0;
+            while (x < 15) { shift += Math.log(x); x += 1; }
+            var x2 = 1 / (x * x);
+            return (x - 0.5) * Math.log(x) - x + 0.91893853320467274178 +
+                (1 / 12 - x2 * (1 / 360 - x2 * (1 / 1260 - x2 * (1 / 1680 - x2 / 1188)))) / x -
+                shift;
         },
         _logBeta: function (a, b) {
             return this._logGamma(a) + this._logGamma(b) - this._logGamma(a + b);
@@ -3182,11 +3232,11 @@
             if (exact) {
                 p2 = this.mannWhitneyExactP(U1, n1, n2, _tl);
             } else if (_tl === "greater") {
-                p2 = 1 - this._normCDF((U1 - muU - 0.5) / sigU);
+                p2 = this._normCDF(-(U1 - muU - 0.5) / sigU);
             } else if (_tl === "less") {
                 p2 = this._normCDF((U1 - muU + 0.5) / sigU);
             } else {
-                p2 = 2 * (1 - this._normCDF(Math.abs(z)));
+                p2 = 2 * this._normCDF(-Math.abs(z));
             }
             if (p2 < 0) p2 = 0; if (p2 > 1) p2 = 1;
             return {
@@ -3262,11 +3312,11 @@
             if (exact) {
                 p2 = this.signedRankExactP(Vplus, nd, _tl);
             } else if (_tl === "greater") {
-                p2 = 1 - this._normCDF((Vplus - muV - 0.5) / sigV);
+                p2 = this._normCDF(-(Vplus - muV - 0.5) / sigV);
             } else if (_tl === "less") {
                 p2 = this._normCDF((Vplus - muV + 0.5) / sigV);
             } else {
-                p2 = 2 * (1 - this._normCDF(Math.abs(z)));
+                p2 = 2 * this._normCDF(-Math.abs(z));
             }
             if (p2 < 0) p2 = 0; if (p2 > 1) p2 = 1;
             // Carry descriptives for the inspector readout.
@@ -3320,8 +3370,12 @@
             var y = 1 - (((((a5 * t + a4) * t) + a3) * t + a2) * t + a1) * t * Math.exp(-ax * ax);
             return sign * y;
         },
+        // Double precision (Cody, as R's pnorm). The erf approximation this
+        // used to call is good to 1.5e-7 only, which put proportion and
+        // rank-test p values on the wrong side of .05 near the cutoff
+        // (Dec 2026 statistical audit, STAT-02).
         _normCDF: function (z) {
-            return 0.5 * (1 + this._erf(z / Math.SQRT2));
+            return this._normCDFExact(z);
         },
         // ---- Multiple-comparison correction ----------------------
         //
@@ -3436,9 +3490,10 @@
         //
         // Normal CDF to double precision: W. J. Cody's rational
         // Chebyshev approximations (Math. Comp. 23, 1969), the algorithm
-        // behind R's pnorm. _normCDF above (1.5e-7) stays as it is for
-        // the rank tests; the range integral raises a difference of two
-        // CDFs to the k - 1 power, which that error does not survive.
+        // behind R's pnorm. _normCDF now routes here too (it used a 1.5e-7
+        // erf approximation until Dec 2026); the range integral raises a
+        // difference of two CDFs to the k - 1 power, which that error did
+        // not survive.
         _normCDFExact: function (x) {
             if (x !== x) return NaN;
             var y = Math.abs(x), s, num, den, tmp;
@@ -3740,12 +3795,10 @@
         }
         return (lo + hi) / 2;
     }
+    // Double-precision normal CDF (Cody, as R's pnorm); the erf
+    // approximation here was good to 1.5e-7 only (Dec 2026 audit, STAT-02).
     function _pnorm(z) {
-        if (!isFinite(z)) return z < 0 ? 0 : 1;
-        var sign = z < 0 ? -1 : 1, ax = Math.abs(z) / Math.SQRT2;
-        var t = 1 / (1 + 0.3275911 * ax);
-        var y = 1 - (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t) * Math.exp(-ax * ax);
-        return 0.5 * (1 + sign * y);
+        return _gb2Stats._normCDFExact(z);
     }
     function _distSortedFinite(values) {
         var a = [];
@@ -16253,13 +16306,26 @@
         // resolve paired and then join zero subjects); a WITHIN factor
         // on the panels slot still shares ids -> paired. Payloads
         // without rowIds keep the legacy same-group assumption.
+        // Any shared subject means the cells are NOT independent samples:
+        // with one matched person Auto used to run Welch on overlapping
+        // samples and report p = .008 (Dec 2026 statistical audit,
+        // STAT-12). Such a pair now resolves paired, and the paired path
+        // refuses it with "no-paired-overlap" when fewer than two complete
+        // pairs remain. No shared subject is independent only ACROSS
+        // panels (a between-subjects panels factor); within one panel two
+        // measures of a Repeated Measures chart are the same people by
+        // design, so a missing match is a missing pair, not a new group.
         function _cellsShareSubjects(lc, rc) {
             var li = lc && lc.rowIds, ri = rc && rc.rowIds;
             if (!Array.isArray(li) || !Array.isArray(ri)) return true;
-            var m = {}, n = 0, i;
+            var m = {}, i;
             for (i = 0; i < li.length; i++) m[li[i]] = 1;
-            for (i = 0; i < ri.length; i++) if (m[ri[i]]) { n++; if (n >= 2) return true; }
-            return false;
+            for (i = 0; i < ri.length; i++) if (m[ri[i]]) return true;
+            var fOf = function (c) {
+                if (typeof c.facet === "string") return c.facet;
+                return _facetOf(typeof c.x === "string" ? c.x : "");
+            };
+            return fOf(lc) === fOf(rc);
         }
         function _autoPDefaultTest(leftCell, rightCell) {
             // Frequencies cells carry counts, not raw values — the only
@@ -17157,8 +17223,9 @@
                 if (res && _poolModel) {
                     var _seP = Math.sqrt(_poolModel.mse * (1 / res.n1 + 1 / res.n2));
                     if (isFinite(_seP) && _seP > 0) {
-                        var _tP = (res.m1 - res.m2) / _seP;
-                        res = { t: _tP, df: _poolModel.df,
+                        var _mdP = _gb2Stats._meanDiff(res);
+                        var _tP = _mdP / _seP;
+                        res = { t: _tP, df: _poolModel.df, diff: _mdP,
                                 p: _gb2Stats._tTailP(_tP, _poolModel.df, _tail),
                                 m1: res.m1, m2: res.m2, sd1: res.sd1, sd2: res.sd2,
                                 n1: res.n1, n2: res.n2,
@@ -17180,7 +17247,21 @@
                 testFamily = "t";
             }
             if (!res) {
-                return { ok: false, reason: "n<2 or degenerate" };
+                // Say WHICH condition stopped the test, so Compare pairs can
+                // list the pair with a reason instead of dropping it (Dec
+                // 2026 statistical audit, STAT-16).
+                var _dl = (lv || []).filter(isFinite), _dr = (rv || []).filter(isFinite), _dWhy;
+                var _dSame = function (a) { for (var q = 1; q < a.length; q++) if (a[q] !== a[0]) return false; return true; };
+                if (_dl.length < 2 || _dr.length < 2) _dWhy = "fewer than two values in a cell";
+                else if (testKind === "wilcoxonSignedRank" || testKind === "pairedT") {
+                    var _dz = true;
+                    for (var _dq = 0; _dq < Math.min(lv.length, rv.length); _dq++)
+                        if (isFinite(lv[_dq]) && isFinite(rv[_dq]) && lv[_dq] !== rv[_dq]) { _dz = false; break; }
+                    _dWhy = _dz ? "every paired difference is zero" : "the differences do not vary";
+                } else if (_dSame(_dl.concat(_dr))) _dWhy = testFamily === "rank"
+                    ? "every value is tied, so there is nothing to rank" : "every value is the same";
+                else _dWhy = "neither cell's values vary";
+                return { ok: false, reason: "n<2 or degenerate", testKind: testKind, detail: _dWhy };
             }
             // Effect size selection rules (see also the comment in
             // computeAutoPForBracket — duplicated to keep this fn
@@ -17203,7 +17284,7 @@
                 // panel), jamovi's post hoc Cohen's d, so the family's
                 // effects share one scale; g applies the small-sample
                 // factor on the pooled term's df.
-                var _dPool = (res.m1 - res.m2) / Math.sqrt(res.pooled.mse);
+                var _dPool = _gb2Stats._meanDiff(res) / Math.sqrt(res.pooled.mse);
                 if (effectKind === "hedgesG") {
                     effect = _dPool * (1 - 3 / (4 * res.pooled.df - 1));
                 } else {
@@ -17238,7 +17319,7 @@
                 if (testKind === "pairedT") {
                     _md = res.mDiff; _se = res.sdDiff / Math.sqrt(res.n);
                 } else if (testKind === "studentT") {
-                    _md = res.m1 - res.m2;
+                    _md = _gb2Stats._meanDiff(res);
                     var _pv = ((res.n1 - 1) * res.sd1 * res.sd1 +
                                (res.n2 - 1) * res.sd2 * res.sd2) / (res.n1 + res.n2 - 2);
                     _se = Math.sqrt(_pv * (1 / res.n1 + 1 / res.n2));
@@ -17246,7 +17327,7 @@
                     // pooled term as the statistic beside it
                     if (res.pooled) _se = Math.sqrt(res.pooled.mse * (1 / res.n1 + 1 / res.n2));
                 } else {
-                    _md = res.m1 - res.m2;
+                    _md = _gb2Stats._meanDiff(res);
                     _se = Math.sqrt(res.sd1 * res.sd1 / res.n1 +
                                     res.sd2 * res.sd2 / res.n2);
                 }
@@ -17481,7 +17562,8 @@
                     if (!(MSE > 0) || !isFinite(dfW) || kCells < 2 ||
                         !isFinite(m1) || !isFinite(m2) ||
                         !(n1 > 0) || !(n2 > 0)) { applied[ai] = false; return r.res.p; }
-                    var q = Math.abs(m1 - m2) /
+                    var _dTk = _gb2Stats._meanDiff(r.res);
+                    var q = Math.abs(_dTk) /
                             Math.sqrt((MSE / 2) * (1 / n1 + 1 / n2));
                     // The statistic that BELONGS to this p: Tukey's q
                     // is |t| * sqrt(2) on the pooled error term, so the
@@ -17491,7 +17573,7 @@
                     // df from the SAME error term as the p instead of
                     // the per-pair test's - Torry, Aug 2026.
                     corrStat[ai] = {
-                        t: (m1 - m2) / Math.sqrt(MSE * (1 / n1 + 1 / n2)),
+                        t: _dTk / Math.sqrt(MSE * (1 / n1 + 1 / n2)),
                         df: dfW, basis: "pooled"
                     };
                     return 1 - _gb2Stats.ptukey(q, kCells, dfW);
@@ -17513,7 +17595,7 @@
                     var v1 = rr.sd1 * rr.sd1, v2 = rr.sd2 * rr.sd2;
                     var se = Math.sqrt(v1 / rr.n1 + v2 / rr.n2);
                     if (!(se > 0)) { applied[ai] = false; return rr.p; }
-                    var t = (rr.m1 - rr.m2) / se;
+                    var t = _gb2Stats._meanDiff(rr) / se;
                     var num = v1 / rr.n1 + v2 / rr.n2; num *= num;
                     var den = (v1 / rr.n1) * (v1 / rr.n1) / (rr.n1 - 1) +
                               (v2 / rr.n2) * (v2 / rr.n2) / (rr.n2 - 1);
@@ -19024,6 +19106,14 @@
             if (ann.autoPValue) {
                 var _autoPB = computeAutoPForBracket(ann);
                 if (_autoPB && _autoPB.ok) _bracketAutoText = _autoPB.label;
+                // Anchored to two cells but the test cannot run (fewer than
+                // two complete pairs, no spread, no values): say so. The
+                // seed text ("*") used to show here, so excluding one value
+                // turned an n.s. bracket into a star that saved and exported
+                // (Dec 2026 statistical audit, STAT-17). Only an unanchored,
+                // decorative bracket keeps its own text.
+                else if (_autoPB && _autoPB.reason && _autoPB.reason !== "no-anchor" &&
+                         _autoPB.reason !== "not-a-bracket") _bracketAutoText = "n/a";
                 else _bracketAutoText = (ann.text && ann.text.length > 0)
                     ? ann.text : "—";
             } else {
@@ -27183,14 +27273,22 @@
             var iqr = _q(0.75) - _q(0.25);
             var sigma = sd;
             if (iqr > 0) sigma = Math.min(sigma, iqr / 1.34);
-            if (!isFinite(sigma) || sigma <= 0) sigma = 1;
+            // A constant sample has no spread: bw.nrd0 then falls back to
+            // |x[1]|, and only then to 1 - a scale-free 1 smeared a
+            // constant measured in small units across the whole axis.
+            if (!isFinite(sigma) || sigma <= 0) sigma = Math.abs(arr[0]) || 1;
             var h = 0.9 * sigma * Math.pow(n, -1 / 5)
                 * (typeof bwMult === "number" && bwMult > 0 ? bwMult : 1);
             if (!isFinite(h) || h <= 0) h = 1;
             var minV = arr[0], maxV = arr[n - 1];
             var pad = trim === false ? 3 * h : 0;
             var lo2 = minV - pad, hi2 = maxV + pad;
-            if (hi2 - lo2 < 1e-9) { lo2 -= 0.5; hi2 += 0.5; }
+            // Widen ONLY a zero-width range (a constant, trimmed), and by
+            // the bandwidth, not a fixed 0.5: a fixed half-unit on either
+            // side of data spanning 1.6e-11 put every sample point but one
+            // outside the data and the curve became a spike (Dec 2026
+            // statistical audit, STAT-18).
+            if (!(hi2 > lo2)) { lo2 -= 3 * h; hi2 += 3 * h; }
             // 384, not 96: the curve is drawn as straight chords
             // between these samples, and at 96 a sharp peak showed
             // its corners once count-scaling steepened it (a flat cap
@@ -29807,13 +29905,36 @@
             }
             return ranks;
         }
+        // Pearson r on deviations measured from an observation and scaled
+        // to at most 1 (ps-stat's pearsonR): unchanged by origin or units,
+        // and no r at all for a constant column, as cor.test's NA (Dec 2026
+        // statistical audit, STAT-04/05).
+        function _xyIsConstant(a) {
+            for (var i = 1; i < a.length; i++) if (a[i] !== a[0]) return false;
+            return true;
+        }
+        function _xyCentered(v) {
+            var n = v.length, o = v[0], s = 0, i, d = new Array(n);
+            for (i = 0; i < n; i++) { d[i] = v[i] - o; s += d[i]; }
+            var md = s / n, c = 0;
+            for (i = 0; i < n; i++) c += d[i] - md;
+            md += c / n;
+            var big = 0;
+            for (i = 0; i < n; i++) { d[i] -= md; if (Math.abs(d[i]) > big) big = Math.abs(d[i]); }
+            return { d: d, scale: big };
+        }
         function _xyPearsonR(xs, ys) {
-            var n = xs.length, sx = 0, sy = 0, i;
-            for (i = 0; i < n; i++) { sx += xs[i]; sy += ys[i]; }
-            var mx = sx / n, my = sy / n, sxy = 0, sxx = 0, syy = 0;
-            for (i = 0; i < n; i++) { var dx = xs[i] - mx, dy = ys[i] - my; sxy += dx * dy; sxx += dx * dx; syy += dy * dy; }
+            var n = xs.length, i;
+            if (n < 2 || _xyIsConstant(xs) || _xyIsConstant(ys)) return null;
+            var cx = _xyCentered(xs), cy = _xyCentered(ys);
+            if (!(cx.scale > 0) || !(cy.scale > 0)) return null;
+            var sxy = 0, sxx = 0, syy = 0;
+            for (i = 0; i < n; i++) {
+                var dx = cx.d[i] / cx.scale, dy = cy.d[i] / cy.scale;
+                sxy += dx * dy; sxx += dx * dx; syy += dy * dy;
+            }
             if (!(sxx > 0) || !(syy > 0)) return null;
-            return sxy / Math.sqrt(sxx * syy);
+            return Math.max(-1, Math.min(1, sxy / (Math.sqrt(sxx) * Math.sqrt(syy))));
         }
         // Two-sided EXACT Kendall p - R cor.test's tie-free n<50 branch:
         // the null distribution of the concordant-pair count via the
@@ -29837,7 +29958,10 @@
                 for (k2 = 0; k2 <= u && k2 < dist.length; k2++) s2 += dist[k2];
                 return Math.min(1, Math.max(0, s2));
             }
-            var p1 = (q > mid) ? (1 - cum(q - 1)) : cum(q);
+            // Upper tail by symmetry, P[T >= q] = P[T <= T0 - q]: summing the
+            // small tail keeps 2/30! for a perfect ordering instead of
+            // 1 - (1 - tiny) = 0 (Dec 2026 statistical audit, STAT-07).
+            var p1 = (q > mid) ? cum(n * (n - 1) / 2 - q) : cum(q);
             return Math.min(1, 2 * p1);
         }
         // Spearman AS 89 machinery (R's cor.test spearman branch + prho.c),
@@ -29908,6 +30032,9 @@
         }
         function _xyCorrClient(xs, ys, method) {
             var n = xs.length; if (n < 3) return null;
+            // A constant column has no coefficient of any kind (cor.test
+            // gives NA): not r = 1, not tau = 0 with p = 1.
+            if (_xyIsConstant(xs) || _xyIsConstant(ys)) return null;
             if (method === "kendall") {
                 // R-parity kendall (Jul 10 2026, Torry: the corr matrix's
                 // kendall p waited on the echo): S from strictly-untied
@@ -29955,7 +30082,7 @@
                         (s1x * s1y) / (2 * n * (n - 1)) +
                         (s2x * s2y) / (9 * n * (n - 1) * (n - 2));
                     var z = (vS > 0) ? S / Math.sqrt(vS) : 0;
-                    pk = 2 * (1 - _pnorm(Math.abs(z)));
+                    pk = 2 * _pnorm(-Math.abs(z));
                 }
                 return { r: tau, p: Math.max(0, Math.min(1, pk)) };
             }
@@ -54057,10 +54184,12 @@
             var raw = data.corrRaw, vars = data.corrVars;
             if (!Array.isArray(raw) || !Array.isArray(vars) ||
                 raw.length !== vars.length || vars.length < 2) return null;
+            // Any two different values: the same nonconstant test the first
+            // calculation uses. The absolute 1e-12 cutoff this replaced
+            // dropped every pair whose values are all tiny when the method
+            // changed (Dec 2026 statistical audit, STAT-08).
             function sdOk(arr) {
-                var m = 0, i2; for (i2 = 0; i2 < arr.length; i2++) m += arr[i2];
-                m /= arr.length;
-                for (i2 = 0; i2 < arr.length; i2++) if (Math.abs(arr[i2] - m) > 1e-12) return true;
+                for (var i2 = 1; i2 < arr.length; i2++) if (arr[i2] !== arr[0]) return true;
                 return false;
             }
             var out = [], nv = vars.length, i, j, t;
@@ -55181,7 +55310,7 @@
                 // statistical review: alpha .33 from an item never reverse-
                 // scored read "Looks good"; jamovi flags such an item).
                 var _aiBad = [];
-                if (data.likertAlpha && Array.isArray(data.likertAlpha.itemRest)) {
+                if (data.likertAlpha && Array.isArray(data.likertAlpha.itemRest) && !_lkAlphaPending()) {
                     for (var _ai = 0; _ai < data.likertAlpha.itemRest.length; _ai++) {
                         var _aiE = data.likertAlpha.itemRest[_ai];
                         if (_aiE && typeof _aiE.r === "number" && _aiE.r < 0)
@@ -56199,7 +56328,7 @@
         // per-facet correction over the enumerated set.
         function _cmpEnumerate(testSel, correction, scope) {
             var cells = _cmpVisibleCells();
-            var pairs = [], droppedDiag = 0, droppedNC = 0;
+            var pairs = [], droppedDiag = 0, droppedNC = 0, unavailable = [];
             for (var i = 0; i < cells.length; i++) {
                 for (var j = i + 1; j < cells.length; j++) {
                     var pKind;
@@ -56243,7 +56372,13 @@
                     };
                     var raw = null;
                     try { raw = _computeAutoPRawForBracket(ann); } catch (_e) {}
-                    if (!raw || !raw.ok) { droppedNC++; continue; }
+                    if (!raw || !raw.ok) {
+                        droppedNC++;
+                        unavailable.push({ left: cells[i], right: cells[j], facet: cells[i].facet,
+                                           reason: raw ? raw.reason : "error",
+                                           detail: raw ? raw.detail : "" });
+                        continue;
+                    }
                     pairs.push({ left: cells[i], right: cells[j],
                                  facet: cells[i].facet, ann: ann, raw: raw,
                                  kind: pKind,
@@ -56275,7 +56410,7 @@
                     // read identically either way.
                     pairs[e5].adjN = _nE;
                 }
-                return { list: pairs, droppedDiag: droppedDiag, droppedNC: droppedNC };
+                return { list: pairs, droppedDiag: droppedDiag, droppedNC: droppedNC, unavailable: unavailable };
             }
             var byFacet = {}, order = [];
             for (var p2 = 0; p2 < pairs.length; p2++) {
@@ -56305,7 +56440,7 @@
                         (cf.corrStat && cf.corrStat[g3]) || null;
                 }
             }
-            return { list: pairs, droppedDiag: droppedDiag, droppedNC: droppedNC };
+            return { list: pairs, droppedDiag: droppedDiag, droppedNC: droppedNC, unavailable: unavailable };
         }
         // Topmost rendered data pixel between two leg positions — the
         // layout ceiling. Bars/lines top out at mean + se; the box
@@ -56447,7 +56582,10 @@
             for (var a2 = 0; a2 < rows.length; a2++) {
                 var def = annotationDefaults();
                 def.kind = "bracket";
-                def.text = "*";
+                // No seed mark: a placed bracket's label is always computed,
+                // and an unavailable test must never fall back to a star
+                // (STAT-17).
+                def.text = "";
                 def.fontSize = 13;
                 def.x = items[a2].x1;
                 def.x2 = items[a2].x2;
@@ -56527,13 +56665,20 @@
             }
             var n = v.length;
             if (n === 0) return { n: 0 };
-            var m = 0;
-            for (i = 0; i < n; i++) m += v[i];
-            m /= n;
+            // Mean and deviations measured from an observation, so a
+            // constant sample has exactly zero spread (skew and kurtosis
+            // then stay undefined instead of the 1.37 / -3.33 rounding
+            // noise made) and a change of origin moves nothing (Dec 2026
+            // statistical audit, STAT-05/06).
+            var m = _gb2Stats.mean(v);
+            var constant = true;
+            for (i = 1; i < n; i++) if (v[i] !== v[0]) { constant = false; break; }
             var s2 = 0, s3 = 0, s4 = 0;
-            for (i = 0; i < n; i++) {
-                var d = v[i] - m;
-                s2 += d * d; s3 += d * d * d; s4 += d * d * d * d;
+            if (!constant) {
+                for (i = 0; i < n; i++) {
+                    var d = v[i] - m;
+                    s2 += d * d; s3 += d * d * d; s4 += d * d * d * d;
+                }
             }
             var sorted = v.slice().sort(function (a, b) { return a - b; });
             var med = (n % 2 === 1) ? sorted[(n - 1) / 2]
@@ -56571,7 +56716,8 @@
                 sd: (n >= 2) ? Math.sqrt(vv) : NaN,
                 skew: skew,
                 kurt: kurt,
-                mode: mode, modeCount: modeCount, modeTies: modeTies
+                mode: mode, modeCount: modeCount, modeTies: modeTies,
+                constant: constant
             };
         }
         // A dash when every value occurs once (there is no mode to report),
@@ -57540,6 +57686,7 @@
             }
             if (content === "alpha") {
                 var la = data.likertAlpha;
+                if (_lkAlphaPending()) return ["Cronbach's α: updating for the new scoring…"];
                 if (la && typeof la.alpha === "number" && isFinite(la.alpha)) {
                     return ["Cronbach's α = " + _stStrip0(la.alpha) +
                         " (" + la.k + " items, n = " + la.n + ")"];
@@ -58347,7 +58494,7 @@
                     }
                 }
                 var cmpSort = window.__gb2_cmpSort || "chart";
-                var cmpPairs = [], cmpDropped = 0, cmpDroppedNC = 0;
+                var cmpPairs = [], cmpDropped = 0, cmpDroppedNC = 0, cmpUnavail = [];
                 try {
                     // Memoize the enumeration (all-pairs x the bracket engine,
                     // the one unbounded cost in this panel) keyed on test /
@@ -58380,6 +58527,7 @@
                     cmpPairs = _cmpEn.list;
                     cmpDropped = _cmpEn.droppedDiag;
                     cmpDroppedNC = _cmpEn.droppedNC || 0;
+                    cmpUnavail = _cmpEn.unavailable || [];
                 } catch (_eCmp) {}
                 window.__gb2_cmpSel = window.__gb2_cmpSel || {};
                 var cmpFacets = {};
@@ -58938,6 +59086,14 @@
                                     var pr = cmpPairs[pi] && cmpPairs[pi].raw;
                                     if (pr && pr.res && pr.res.pooled) { pm = pr.res.pooled; break; }
                                 }
+                                // Dunnett with no pair against a common
+                                // control adjusts nothing: the tally says
+                                // uncorrected, so the note must not speak
+                                // of an adjusted p (Dec 2026 statistical
+                                // audit, part 4).
+                                if (cmpCorr === "dunnett" &&
+                                    !cmpPairs.some(function (cpD) { return cpD && cpD.adjApplied === true; }))
+                                    return _stFoot("Dunnett adjusts only comparisons against one control group. None of these pairs is against a common control, so no adjusted p is shown (n/a) and the tally counts unadjusted p values.");
                                 if (!pm) return "";
                                 var dfTxt = (pm.df % 1 === 0) ? String(pm.df) : pm.df.toFixed(2);
                                 var pmModel = (cmpCorr === "tukey" || cmpCorr === "dunnett");
@@ -59208,6 +59364,33 @@
                             })(cps[wc]);
                         }
                     }]);
+                }
+                // Comparisons that could not be computed stay listed with the
+                // reason and no p (Dec 2026 statistical audit, STAT-16): a
+                // tied or all-zero pair used to vanish, and with no valid
+                // pair the whole tab went with it.
+                if (cmpUnavail.length) {
+                    var _cuName = function (c) {
+                        var nm = _stCatOf(c.cat);
+                        if (c.group) nm += " \u00b7 " + c.group;
+                        return _stEsc(String(nm));
+                    };
+                    var _cuWhy = function (u) {
+                        if (u.reason === "no-paired-overlap") return "fewer than two subjects have both values";
+                        if (u.reason === "paired-needs-within") return "a paired test needs the same people in both cells";
+                        if (u.reason === "no-values") return "raw values are not available";
+                        return u.detail || "not enough data";
+                    };
+                    var _cuRows = cmpUnavail.map(function (u) {
+                        return '<li data-cmp-unavailable style="margin:2px 0;">' +
+                            (cmpFacetN > 1 && u.facet ? _stEsc(String(u.facet)) + " \u00b7 " : "") +
+                            _cuName(u.left) + " vs " + _cuName(u.right) + ": no p value (" +
+                            _stEsc(_cuWhy(u)) + ")</li>";
+                    }).join("");
+                    var _cuNote = '<div data-role="cmp-unavailable" style="font-size:10.5px;color:#555;margin:8px 0 0;line-height:1.5;">' +
+                        (cmpPairs.length ? "Not computed:" : "No comparison could be computed with this test:") +
+                        '<ul style="margin:3px 0 0 16px;padding:0;">' + _cuRows + '</ul></div>';
+                    cmpCardHtml = cmpCardHtml ? cmpCardHtml + _cuNote : _stCard("", _cuNote);
                 }
                 // ---- Descriptives (full data, matching the drawn summaries)
                 var dRows = [], dAttrs = [];
@@ -59561,10 +59744,29 @@
                     // test (Welch's t) does not, and jamovi's One-Way ANOVA
                     // prints both. One-way designs only; no effect size, as
                     // in jamovi.
-                    var omniWelch = null;
+                    var omniWelch = null, omniWelchWhy = "";
                     if (mk === "cg" && !data.hasGroups && !omniFaceted && omniRows.length === 1) {
-                        try { omniWelch = _gb2Stats.welchANOVA(_facetCells("").levels); }
+                        var _wLv = [];
+                        try { _wLv = _facetCells("").levels || []; } catch (_eWl) {}
+                        try { omniWelch = _gb2Stats.welchANOVA(_wLv); }
                         catch (_eWf) { omniWelch = null; }
+                        // Say why the Welch row is missing instead of
+                        // dropping it silently (Dec 2026 statistical audit,
+                        // part 4): it weights each group by its own
+                        // variance, so every group needs two values that
+                        // differ.
+                        if (!omniWelch) {
+                            var _wOne = 0, _wFlat = 0;
+                            for (var _wi = 0; _wi < _wLv.length; _wi++) {
+                                var _wv = (_wLv[_wi] || []).filter(isFinite);
+                                if (_wv.length === 1) _wOne++;
+                                else if (_wv.length > 1 && !(_gb2Stats.variance(_wv) > 0)) _wFlat++;
+                            }
+                            if (_wOne) omniWelchWhy = " Welch's F is not shown: it weights each group by its own spread, and " +
+                                (_wOne === 1 ? "one group has" : _wOne + " groups have") + " a single value.";
+                            else if (_wFlat) omniWelchWhy = " Welch's F is not shown: it weights each group by its own spread, and " +
+                                (_wFlat === 1 ? "one group has" : _wFlat + " groups have") + " no spread.";
+                        }
                     }
                     if (omniWelch) {
                         var wPs = _stP(omniWelch.p);
@@ -59602,7 +59804,7 @@
                                        omniRows, null, true)
                             : "") +
                         (omniPlain.length ? _stReadout(omniPlain.join("\n")) : "") +
-                        _stFoot(omniFoot + omniSpread +
+                        _stFoot(omniFoot + omniSpread + omniWelchWhy +
                             (omniGG
                                 ? ((mk === "rm" && data.hasGroups)
                                     ? " The within-subject rows (" + _stOccName() + " + its interactions) are " + spherCorrName + "-corrected (eps = " + omniGG + "); the between-subjects rows need no sphericity correction."
@@ -60058,8 +60260,13 @@
                             verdict = "no departure detected" +
                                 (dm.n < 20 ? " (n is small, so the test has low power - check the Q-Q plot)" : "");
                         }
-                    } else {
+                    } else if (dm.constant && dm.n >= 3) {
+                        // Every value equal: there is no shape to test.
+                        verdict = "n/a (all values are equal)";
+                    } else if (dm.n < 3 || dm.n > 5000) {
                         verdict = "n/a (needs 3–5000 values)";
+                    } else {
+                        verdict = "n/a";
                     }
                     var cellName = [dfc, dg].filter(function (s) { return s && s.length; }).join(" · ") || "All data";
                     var dLk = distLinkable
@@ -60175,11 +60382,33 @@
                                 return false;
                             };
                             while (dec2 < 6 && dupEdges2(dec2)) dec2++;
+                            // Six decimals cannot tell edges 4.08e-9 apart,
+                            // and every row read "0.000000 to <0.000000"
+                            // (Dec 2026 statistical audit, STAT-19). When
+                            // fixed decimals still collide, use as many
+                            // significant digits as make the edges distinct.
+                            var fmtE2 = function (v7) { return v7.toFixed(dec2); };
+                            if (dupEdges2(dec2)) {
+                                var sig2 = 3;
+                                var dupSig2 = function (pr) {
+                                    var seen3 = {};
+                                    for (var e4 = 0; e4 < edges2.length; e4++) {
+                                        var k7 = edges2[e4].toPrecision(pr);
+                                        if (seen3[k7]) return true;
+                                        seen3[k7] = true;
+                                    }
+                                    return false;
+                                };
+                                while (sig2 < 15 && dupSig2(sig2)) sig2++;
+                                fmtE2 = function (v7) {
+                                    return v7 === 0 ? "0" : String(Number(v7.toPrecision(sig2)));
+                                };
+                            }
                             var labs2 = [];
                             for (var li2 = 0; li2 < nb2; li2++) {
-                                labs2.push(edges2[li2].toFixed(dec2) +
+                                labs2.push(fmtE2(edges2[li2]) +
                                     (li2 < nb2 - 1 ? " to <" : " to ") +
-                                    edges2[li2 + 1].toFixed(dec2));
+                                    fmtE2(edges2[li2 + 1]));
                             }
                             var multiCell2 = bars.length > 1;
                             var bsSt = window.__gb2_binsSort || { key: "interval", dir: 1 };
@@ -60796,7 +61025,11 @@
                           " coding; per-level columns are the percent choosing each response; items marked (R) are reverse-scored (reflected)."));
                 var lkAlphaCard = "";
                 var la = data.likertAlpha;
-                if (la && typeof la.alpha === "number" && isFinite(la.alpha)) {
+                if (_lkAlphaPending()) {
+                    lkAlphaCard = _stCard("",
+                        '<div data-role="st-alpha-pending" style="font-size:11px;color:#555;margin:4px 0;">' +
+                        "Updating Cronbach\u2019s \u03b1 for the new item scoring\u2026</div>");
+                } else if (la && typeof la.alpha === "number" && isFinite(la.alpha)) {
                     var alShown = !!_sbFind("alpha");
                     var _laHere = "Here alpha = " + _stStrip0(la.alpha) + " from " + la.k +
                         " items (n = " + la.n + " listwise-complete respondents). " +
@@ -60827,8 +61060,17 @@
                         _stFoot("Raw Cronbach's α is computed from listwise-complete item codes" + _laRev + " It depends on item covariance, variances, and item count; it does not test unidimensionality or validity. Treating it as score reliability requires measurement assumptions such as essential tau-equivalence and uncorrelated errors."));
 
                 } else {
-                    lkAlphaCard = _stCard("",
-                        _stFoot("Cronbach's α needs at least two items and three complete responses on a shared scale."));
+                    // Name the condition that actually stops alpha (Dec 2026
+                    // statistical audit, STAT-14): the old sentence blamed
+                    // items or responses even with two items and six rows.
+                    var _laWhy = "Cronbach's α needs at least two items and three complete responses on a shared scale.";
+                    if (la && la.reason === "constant-total")
+                        _laWhy = "Cronbach's α is undefined here: every one of the " + la.n +
+                            " complete respondents has the same total score, so the total has no variance to divide by.";
+                    else if (la && la.reason === "fewer-rows")
+                        _laWhy = "Cronbach's α needs at least three respondents who answered every item; " +
+                            (la.n === 1 ? "1 did" : la.n + " did") + ".";
+                    lkAlphaCard = _stCard("", _stFoot(_laWhy));
                 }
                 html += _stTabs(mk, [
                     ["means", "Item means", lkMeansCard],
@@ -90517,7 +90759,24 @@
             }
             return false;
         }
+        // Reliability is scored where the data live (R, or the standalone
+        // data layer), so for a moment after a reversal data.likertAlpha
+        // still describes the OLD scoring while the chart already shows the
+        // item as reversed: alpha -2.77 with both items flagged, then .97
+        // (Dec 2026 statistical audit, STAT-03). Remember the alpha object
+        // the toggle saw; until a fresh one arrives, Reliability says it is
+        // updating rather than print the old value beside the new marks.
+        function _lkAlphaPending() {
+            var pe = window.__gb2_lkAlphaPending;
+            if (!pe) return false;
+            if (data.likertAlpha !== pe.alpha || (Date.now() - pe.t) > 15000) {
+                try { delete window.__gb2_lkAlphaPending; } catch (_eLp) {}
+                return false;
+            }
+            return true;
+        }
         function _lkSetItemReverse(name, on) {
+            try { window.__gb2_lkAlphaPending = { t: Date.now(), alpha: data.likertAlpha }; } catch (_eLkP) {}
             var arr = (Array.isArray(data.likertReverseItems)
                 ? data.likertReverseItems.map(String) : [])
                 .filter(function (v) { return v !== name; });
@@ -98339,10 +98598,10 @@
                               "Use Welch's t-test here, or the Repeated\n" +
                               "Measures analysis for within-subjects data.";
                     } else if (r.reason === "no-paired-overlap") {
-                        why = "These two cells do not share any subjects,\n" +
-                              "so a paired test has nothing to pair up.\n" +
-                              "For a between-groups comparison use\n" +
-                              "Welch's t-test.";
+                        why = "Fewer than two subjects have a value in\n" +
+                              "both cells, so a paired test has nothing\n" +
+                              "to pair up. For a between-groups\n" +
+                              "comparison use Welch's t-test.";
                     } else if (r.reason === "need-2-levels") {
                         why = "A main effect needs at least two levels with data.";
                     } else if (r.reason === "anova-degenerate") {
@@ -102277,6 +102536,29 @@
                     if (_diffed.indexOf("errorBarMethod") >= 0) { (_sfDiffs = _sfDiffs || {}).errorBarMethod = 1; }
                     if (_sfDiffs) _gb2StatFold(data, _sfDiffs, _undoOldEt);
                 } catch (_eSfU) {}
+                // A method switch arms a 4 s guard that recomputes the
+                // matrix (or scatter stats) for the CHOSEN method at every
+                // render, so a late echo cannot bring the old method back.
+                // An undo inside that window restored the setting but the
+                // guard put the undone method's cells straight back, and
+                // the chart and SVG kept them (Dec 2026 statistical audit,
+                // STAT-01). Re-arm the guards with the RESTORED method and
+                // recompute now, so the cells always follow the setting.
+                try {
+                    var _ugNow = Date.now();
+                    if (_diffed.indexOf("corrMethod") >= 0 && typeof data.corrMethod === "string") {
+                        window.__gb2_corrMethGuard = { t: _ugNow, method: data.corrMethod };
+                        var _ugCells = _corrComputeCellsClient(data.corrMethod);
+                        if (_ugCells) data.corrCells = _ugCells;
+                    }
+                    if (_diffed.indexOf("xyStatsCorrType") >= 0) {
+                        var _ugM = (typeof data.xyStatsCorrType === "string" && data.xyStatsCorrType.length)
+                            ? data.xyStatsCorrType : "pearson";
+                        window.__gb2_statsGuard = { t: _ugNow, method: _ugM };
+                        var _ugSt = _xyComputeStatsClient(_ugM);
+                        if (_ugSt) data.xyStats = _ugSt;
+                    }
+                } catch (_eUg) {}
                 // content-changed re-mount.
                 try { window.__gb2_lastRenderedHash = JSON.stringify(data); } catch (_eH) {}
                 _undoReconcileOverrides(snap, _diffed);
@@ -111603,10 +111885,12 @@
         for (i = 0; i < lv.length; i++) if (seen[lv[i]]) obs.push(cd[i]);
         if (!obs.length) return [];
         var sum = obs[0] + obs[obs.length - 1];
+        // Matched at the scale's own precision, as in _gb2LikertRescale (STAT-15).
+        var tolF = 1e-9 * Math.max(Math.abs(cd[0]), Math.abs(cd[cd.length - 1]));
         for (i = 0; i < lv.length; i++) {
             if (seen[lv[i]]) continue;
             var r = +(sum - cd[i]).toPrecision(12);
-            for (j = 0; j < obs.length; j++) if (Math.abs(obs[j] - r) < 1e-9) { out.push(lv[i]); break; }
+            for (j = 0; j < obs.length; j++) if (Math.abs(obs[j] - r) <= tolF) { out.push(lv[i]); break; }
         }
         return out;
     }
@@ -111619,10 +111903,14 @@
         if (_gb2LikertAnyReversed(data)) {
             var refl = cd[0] + cd[cd.length - 1];
             var merged = [];
+            // Same code at the scale's own precision (Dec 2026 statistical
+            // audit, STAT-15): a fixed 1e-9 merged a 1e-11-step scale's
+            // reflected codes into existing levels. Mirrors ps-data.
+            var codeTol = 1e-9 * Math.max(Math.abs(cd[0]), Math.abs(cd[cd.length - 1]));
             for (i = 0; i < lv.length; i++) merged.push({ s: lv[i], c: cd[i] });
             for (i = 0; i < cd.length; i++) {
                 var rc = +(refl - cd[i]).toPrecision(12), dup = false;
-                for (j = 0; j < merged.length; j++) if (Math.abs(merged[j].c - rc) < 1e-9) { dup = true; break; }
+                for (j = 0; j < merged.length; j++) if (Math.abs(merged[j].c - rc) <= codeTol) { dup = true; break; }
                 if (!dup) { merged.push({ s: String(rc), c: rc }); changed = true; }
             }
             if (!changed) return;

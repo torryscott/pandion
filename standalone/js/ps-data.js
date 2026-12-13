@@ -1068,6 +1068,19 @@ window.PSData = (function () {
         var uniq = {};
         for (i = 0; i < colv.length; i++)
           if (isFiniteNum(colv[i])) uniq[colv[i]] = colv[i];
+        // A numeric ordinal column keeps its DECLARED levels, used or not:
+        // on a 1-5 scale nobody answered 1, rebuilding the scale from the
+        // observed 2-5 reflected reversed items as 7 - x instead of 6 - x
+        // (mean 4.33 instead of 3.33) and dropped the neutral middle
+        // (Dec 2026 statistical audit, STAT-13). Inputs with no declared
+        // scale keep the observed-only levels.
+        var declared = (table.types && table.types[it] === "ordinal" &&
+                        table.levels && Array.isArray(table.levels[it])) ? table.levels[it] : [];
+        for (i = 0; i < declared.length; i++) {
+          var dv = typeof declared[i] === "number" ? declared[i]
+            : (String(declared[i]).trim() === "" ? NaN : Number(declared[i]));
+          if (isFiniteNum(dv) && !Object.prototype.hasOwnProperty.call(uniq, dv)) uniq[dv] = dv;
+        }
         var uv = Object.keys(uniq).map(function (s) { return uniq[s]; });
         uv.sort(function (a, b) { return a - b; });
         lv = uv.map(String);
@@ -1155,13 +1168,18 @@ window.PSData = (function () {
     if (numericCodes && anyRevItem) {
       var reflAll = lvCodes[0] + lvCodes[lvCodes.length - 1];
       var addLv = [], addCode = [];
+      // "Same code" at the scale's own precision: a fixed 1e-9 merged every
+      // reflected code of a scale coded in 1e-11 steps into an existing
+      // level, so reversed answers stayed put in the bars (Dec 2026
+      // statistical audit, STAT-15).
+      var codeTol = 1e-9 * Math.max(Math.abs(lvCodes[0]), Math.abs(lvCodes[lvCodes.length - 1]));
       for (i = 0; i < lvCodes.length; i++) {
         var rc = +(reflAll - lvCodes[i]).toPrecision(12);
         var have = false;
         for (var hc = 0; hc < lvCodes.length && !have; hc++)
-          if (Math.abs(lvCodes[hc] - rc) < 1e-9) have = true;
+          if (Math.abs(lvCodes[hc] - rc) <= codeTol) have = true;
         for (hc = 0; hc < addCode.length && !have; hc++)
-          if (Math.abs(addCode[hc] - rc) < 1e-9) have = true;
+          if (Math.abs(addCode[hc] - rc) <= codeTol) have = true;
         if (!have) { addCode.push(rc); addLv.push(String(rc)); }
       }
       if (addCode.length) {
@@ -1257,14 +1275,29 @@ window.PSData = (function () {
         }
         if (okRow) rowsM.push(row);
       }
-      if (rowsM.length >= 3) {
+      if (rowsM.length < 3) {
+        alpha = { reason: "fewer-rows", k: items.length, n: rowsM.length };
+      } else {
         var sums = rowsM.map(function (row) {
           return row.reduce(function (a, x) { return a + x; }, 0);
         });
         var vt = Math.pow(S.sdSample(sums), 2), vi = 0;
         for (var q5 = 0; q5 < items.length; q5++)
           vi += Math.pow(S.sdSample(rowsM.map(function (row) { return row[q5]; })), 2);
-        if (isFinite(vt) && vt > 0 && isFinite(vi)) {
+        // Alpha divides by the total-score variance. When every respondent
+        // has the same total it is zero, but 0.1 + 0.2 and 0 + 0.3 differ
+        // in binary by one rounding step and alpha came out -3.57e31 (Dec
+        // 2026 statistical audit, STAT-14). Treat a spread no bigger than
+        // the rounding a row sum can carry (k steps of the largest score)
+        // as none; real variation in small units is far above that.
+        var bigAbs = 0;
+        for (var rr = 0; rr < rowsM.length; rr++)
+          for (var cc2 = 0; cc2 < rowsM[rr].length; cc2++)
+            if (Math.abs(rowsM[rr][cc2]) > bigAbs) bigAbs = Math.abs(rowsM[rr][cc2]);
+        var sumNoise = 4 * items.length * 2.220446049250313e-16 * bigAbs;
+        if (!(Math.sqrt(vt) > sumNoise)) {
+          alpha = { reason: "constant-total", k: items.length, n: rowsM.length };
+        } else if (isFinite(vt) && vt > 0 && isFinite(vi)) {
           var kk = items.length;
           alpha = { alpha: S.sigR((kk / (kk - 1)) * (1 - vi / vt)),
                     k: kk, n: rowsM.length };
