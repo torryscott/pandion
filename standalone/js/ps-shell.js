@@ -40107,9 +40107,21 @@
     if (!c || isLayoutTab(c)) return [];
     var mod = c.module, rr = rolesFor(mod) || {}, out = [];
     var t = PROJECT.table;
+    // RP-07/RP-08 (reporting audit, Dec 2026): describe what the chart
+    // actually draws, read from the payload it was drawn from, not only the
+    // stored settings: error bars that are hidden, impossible (one value per
+    // cell) or never drawn for this chart type are not claimed, and roles a
+    // chart type ignores (a pie's group and panel) are not listed as splits.
+    var drawn = null;
+    try { var bp = buildPayload(); drawn = bp && bp.payload; } catch (eP) { drawn = null; }
+    var gtDrawn = drawn && typeof drawn.graphType === "string" ? drawn.graphType : "";
+    var pieLike = mod === "freqplotbuilder" && /^(pie|donut)$/.test(gtDrawn);
+    var paretoLike = mod === "freqplotbuilder" && gtDrawn === "pareto";
     out.push(["Analysis", MODULES[mod] ? MODULES[mod].label : mod]);
     var defs = (MODULES[mod] || {}).roles || [];
     for (var i = 0; i < defs.length; i++) {
+      if ((pieLike || paretoLike) && defs[i].key === "groupVar") continue;
+      if (pieLike && defs[i].key === "facetVar") continue;
       var v = rr[defs[i].key];
       if (Array.isArray(v)) { if (v.length) out.push([defs[i].label, v.join(", ")]); }
       else if (v) out.push([defs[i].label, String(v)]);
@@ -40125,15 +40137,29 @@
     var SUMMARY = { mean: "Mean", median: "Median" };
     var ERRBAR = { se: "Standard error", sd: "Standard deviation",
                    ci95: "95% confidence interval",
-                   ci99: "99% confidence interval", none: "None" };
+                   ci99: "99% confidence interval",
+                   ci95c: "Difference-adjusted 95% interval (for comparing two means)",
+                   none: "None" };
     if (mod === "plotbuilder" || mod === "rmplotbuilder") {
       var sf = setting("summaryFunc");
-      if (sf) out.push(["Summary", SUMMARY[sf] || sf]);
+      var gtS = gtDrawn || setting("graphType") || "bar";
+      // Only bars, lines and dots draw a summary with error bars. A box
+      // plot draws medians, quartiles and whiskers whatever the settings.
+      var summaryChart = /^(bar|line|dot)$/.test(gtS);
+      if (gtS === "box") out.push(["Summary", "Median, quartiles and whiskers (box plot)"]);
+      else if (summaryChart && sf) out.push(["Summary", SUMMARY[sf] || sf]);
       var eb = setting("errorBarType");
-      if (eb) out.push(["Error bars", ERRBAR[eb] || eb]);
+      var hiddenEls = drawn && Array.isArray(drawn.hiddenElements) ? drawn.hiddenElements : [];
+      var anyWidth = !drawn || !Array.isArray(drawn.bars) || drawn.bars.some(function (b) {
+        return b && typeof b.se === "number" && b.se > 0 && (b.n == null || b.n >= 2);
+      });
+      var ebShown = summaryChart && eb && eb !== "none" && sf !== "median" &&
+        hiddenEls.indexOf("errorBars") === -1 && anyWidth;
+      if (ebShown) out.push(["Error bars", ERRBAR[eb] || eb]);
+      else if (summaryChart && eb) out.push(["Error bars", "None drawn"]);
       // The correction is only meaningful when error bars are drawn, and
       // only Repeated Measures has one.
-      if (mod === "rmplotbuilder" && eb && eb !== "none") {
+      if (mod === "rmplotbuilder" && ebShown) {
         var em = setting("errorBarMethod");
         if (em) out.push(["Error-bar method", em === "within"
           ? "Within-subject (Cousineau-Morey)" : "Between-subjects"]);
@@ -40145,7 +40171,13 @@
     }
     if (mod === "freqplotbuilder") {
       var fs2 = setting("freqStat");
-      if (fs2) out.push(["Statistic", fs2.charAt(0).toUpperCase() + fs2.slice(1)]);
+      var fillOn = !pieLike && !paretoLike && rr.groupVar &&
+        (setting("freqPosition") === "fill") && gtDrawn !== "pie";
+      if (fillOn)
+        out.push(["Statistic", "Percent within each " + rr["var"] +
+          " category (each bar stacked to 100%)"]);
+      else if (fs2) out.push(["Statistic", fs2.charAt(0).toUpperCase() + fs2.slice(1)]);
+      if (drawn && drawn.freqPooledNote) out.push(["Pooled", drawn.freqPooledNote.replace(/^Pooled across /, "across ")]);
     }
     var rows = t ? nRows(t) : 0;
     var kept = (t && t.filterMask) ? rows - filteredRowCount(t) : rows;
@@ -40156,11 +40188,7 @@
     var excl = t ? dataExclusionCount(t) : 0;
     if (excl) out.push(["Excluded by hand",
       excl + " cell" + (excl === 1 ? "" : "s")]);
-    try {
-      var built = buildPayload();
-      if (built && built.payload && built.payload.missingNote)
-        out.push(["Missing data", built.payload.missingNote]);
-    } catch (e) {}
+    if (drawn && drawn.missingNote) out.push(["Missing data", drawn.missingNote]);
     out.push(["Drawn with", "Pandion Plots " + APP_VERSION]);
     return out;
   }
