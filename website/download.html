@@ -172,6 +172,12 @@
   .requirements {
     margin: 12px 0 0; color: #6b7887; font-size: 12.5px;
   }
+  .install-warning {
+    margin: 12px 0 0; padding: 10px 12px; border-radius: 10px;
+    background: #f3f6fa; border: 1px solid var(--line);
+    color: #45525f; font-size: 13px; line-height: 1.5;
+  }
+  .install-warning b { color: var(--navy); }
 
   .github-note {
     display: flex; align-items: center; gap: 14px;
@@ -241,6 +247,9 @@
     margin: 0; padding-left: 21px; color: var(--muted);
   }
   .help-card li { margin: 8px 0; font-size: 14px; }
+  .help-card h3 {
+    margin: 16px 0 6px; color: var(--navy); font-size: 15px;
+  }
   .help-card p { margin: 0; color: var(--muted); font-size: 14px; }
   .help-card .help-links {
     display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 15px;
@@ -379,6 +388,11 @@
             </a>
           </div>
           <p class="requirements">Requires Windows 10 or later.</p>
+          <p class="install-warning">
+            Windows may show a blue <b>Windows protected your PC</b>
+            screen when you open the installer. Click <b>More info</b>,
+            then <b>Run anyway</b>.
+          </p>
         </article>
       </div>
 
@@ -424,9 +438,21 @@
       <ol>
         <li>Download the file for your computer with the buttons
           above.</li>
-        <li>Open the downloaded file and follow the installation steps.</li>
+        <li>Open the downloaded file and follow the installation steps.
+          On Windows, if a blue &ldquo;Windows protected your PC&rdquo;
+          screen appears, click More info, then Run anyway.</li>
         <li>Launch Pandion Plots from Applications or the Start menu.</li>
       </ol>
+      <h3>Why does Windows warn me?</h3>
+      <p>Windows shows this screen for programs that aren&rsquo;t signed
+        with a paid code-signing certificate, which Pandion Plots
+        doesn&rsquo;t have yet. The installer comes straight from the
+        official Pandion Plots release on GitHub, linked above. If
+        Windows blocks it with no Run anyway button, for example because
+        Smart App Control or a school or work policy is on, use the
+        <a href="app/">browser app</a> or the
+        <a href="pandion-plots.html" download="pandion-plots.html" data-count="portable">portable file</a>
+        instead: neither needs installing.</p>
     </section>
     <section class="help-card">
       <h2>Using Pandion in jamovi?</h2>
