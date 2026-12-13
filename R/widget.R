@@ -1167,6 +1167,10 @@ graphbuilder2_html <- function(bars,
                 # autoGen so Place can REPLACE its own set and Clear can
                 # find it, without ever touching hand-made brackets.
                 autoGen = isTRUE(r$autoGen),
+                # The Compare pairs scope ("both", "every", ...) a placed
+                # bracket's correction family came from, so a placed subset
+                # keeps the table's family (Dec 2026 method audit, MS-02).
+                autoPFamily = if (!is.null(r$autoPFamily)) as.character(r$autoPFamily) else "",
                 # Sigma stat box (Phase 3): WHAT the box shows ("omnibus" /
                 # "normality" / "alpha" / "corrSummary") + its plate flag.
                 # The text itself is never stored — computed live JS-side.

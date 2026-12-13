@@ -30,6 +30,32 @@ the hosted page.
 
 ## v3.3.1 (unreleased; deployment dates noted per change)
 
+**A comparison across two panels pools the cells of both panels.** <!-- ledger: cross-panel-pooled-both-panels -->
+With Compare pairs on Every pair, across panels too, and a correction
+on with Test left on Auto, a pair whose two cells sit in different
+panels ran a pooled t on the error term of the LEFT panel's cells
+alone. The same two samples then gave t = -7.00 (p < .001) or t = 0.44
+(p = .670) depending only on which panel came first. Such a pair now
+pools every cell of both panels (a one-way ANOVA error term over them),
+so its t, df and p are the same in either order: in the outside
+method audit's example df 16 and p .541 for both. Pairs within one
+panel are unchanged. Affects: cross-panel rows of Compare pairs and
+brackets placed from them, Compare Groups with panels, both hosts.
+Implemented 2026-12-13. Not yet live on the web app.
+
+**Placed brackets keep the correction family of the table they came from.** <!-- ledger: placed-brackets-table-family -->
+Placing some rows of Compare pairs used to correct only the placed
+brackets among themselves, so one placed pair of three became a family
+of one: A vs B with raw p .029 showed a star on the chart, in exports
+and after reopening while the table beside it gave Holm p .088. A
+placed bracket now takes its adjusted p from the table's whole family
+(the Comparisons to show scope it was placed from; brackets placed
+before this change take the smallest scope that lists them all), under
+Bonferroni, Holm, FDR, Tukey, Games-Howell and Dunnett. Hand-drawn
+brackets and Correct set to None are unchanged. Affects: on-chart
+labels, stars and exports of placed brackets under a correction, both
+hosts. Implemented 2026-12-13. Not yet live on the web app.
+
 **The repeated-measures Omnibus chooses its sphericity correction by epsilon.** <!-- ledger: rm-sphericity-automatic -->
 The within-subject rows of a repeated-measures or mixed ANOVA were
 always Greenhouse-Geisser corrected. That estimate of epsilon runs low
@@ -46,7 +72,13 @@ slightly smaller than before (at epsilon .817: df 1.71, 53.12 where
 nothing is corrected (df 2, 62 where 1.92, 59.47 was shown). At .75
 and below nothing changes; F and partial eta squared never change;
 two conditions were never corrected. Choosing Greenhouse-Geisser on
-the Omnibus tab gives the old numbers. Checked against jamovi's
+the Omnibus tab gives the old numbers. A project saved before this
+change (its saved list of changes lacks this entry) reopens on
+Greenhouse-Geisser, the correction it was computed with, so its df and
+p do not move (Torry's ruling, Dec 13 2026, after an outside method
+audit found a saved p of .053 reopening as .048); Automatic applies to
+charts made from then on, and the Omnibus tab can switch an old chart
+to it. Checked against jamovi's
 Repeated Measures ANOVA under each of its three corrections on four
 datasets, a mixed design among them (`stats-judgment-check`,
 `spher-unit`). Affects: the Omnibus tab, the repeated-measures ANOVA

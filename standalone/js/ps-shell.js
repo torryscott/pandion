@@ -552,6 +552,10 @@
   // Files from before the id list fall back to the version compare.
   // The check is a pure function so the gate can probe it directly.
   var NUMERICAL_CHANGES = [
+    { id: "cross-panel-pooled-both-panels", since: "3.3.1",
+      label: "a Compare pairs comparison across two panels pools the cells of both panels under a correction with Test on Auto, so its result no longer depends on which panel comes first" },
+    { id: "placed-brackets-table-family", since: "3.3.1",
+      label: "brackets placed from Compare pairs are corrected over the table's whole family, so placing only some rows no longer shrinks the correction" },
     { id: "rm-sphericity-automatic", since: "3.3.1",
       label: "the repeated-measures Omnibus picks its sphericity correction by epsilon (Huynh-Feldt above .75, Greenhouse-Geisser at .75 and below), which changes df and p where epsilon is above .75" },
     { id: "histogram-auto-bins-top-edge", since: "3.3.0",
@@ -634,7 +638,9 @@
       ids.push(NUMERICAL_CHANGES[i].id);
     return ids;
   }
-  function _numericalNoticeFor(fileVer, appVer, fileIds) {
+  // skipIds: entries that cannot change this file's numbers however old it
+  // is, because opening it kept the earlier method (keepSavedSphericity).
+  function _numericalNoticeFor(fileVer, appVer, fileIds, skipIds) {
     var byId = Array.isArray(fileIds), known = {}, i;
     if (byId) for (i = 0; i < fileIds.length; i++) known[String(fileIds[i])] = 1;
     var hits = [];
@@ -648,6 +654,7 @@
       // recomputed under the unreleased sphericity rule with no notice
       // (PP-01, Dec 2026 persistence audit).
       if (_cmpVer(c.since, appVer) > 0 && appVer !== APP_VERSION) continue;
+      if (skipIds && skipIds[c.id]) continue;
       if (byId) {
         if (known[c.id]) continue;                       // file was computed under it
       } else if (fileVer && _cmpVer(fileVer, c.since) >= 0) {
@@ -660,6 +667,32 @@
       "been recomputed under version " + appVer + ". What changed: " +
       hits.join("; ") + ". The full record is the numerical-changes " +
       "ledger published with each release.";
+  }
+  // Torry's ruling on PP-01 / MS-09 (Dec 13 2026): a project saved before
+  // the Automatic sphericity choice existed keeps the Greenhouse-Geisser
+  // correction it was computed with, so reopening it gives the same df and
+  // p (the audit's example went from .053 to .048 across .05 with no data
+  // change). Every Repeated Measures chart in such a file that states no
+  // choice of its own is pinned to "gg"; new charts keep Automatic. Returns
+  // how many charts were pinned. A file is "before" when its id list lacks
+  // the entry, or, for a pre-id file, when its version predates it.
+  function keepSavedSphericity(snapshot, fileVer, fileIds) {
+    var known = Array.isArray(fileIds)
+      ? fileIds.indexOf("rm-sphericity-automatic") !== -1
+      : !!(fileVer && _cmpVer(fileVer, "3.3.1") >= 0);
+    if (known || !snapshot || !Array.isArray(snapshot.charts)) return 0;
+    var n = 0;
+    snapshot.charts.forEach(function (c) {
+      if (!c || typeof c !== "object") return;
+      if (!c.options || typeof c.options !== "object") return;
+      var o = c.options.rmplotbuilder;
+      if (o == null && c.module === "rmplotbuilder") o = c.options.rmplotbuilder = {};
+      if (!o || typeof o !== "object" || Array.isArray(o)) return;
+      if (typeof o.rmSphericity === "string" && o.rmSphericity) return;
+      o.rmSphericity = "gg";
+      n++;
+    });
+    return n;
   }
   var AUTOSAVE_HEALTH = "ok";
   var AUTOSAVE_DETAIL = "Local recovery is current";
@@ -2278,7 +2311,15 @@
   // inside that window (Dec 2026 follow-up to the outside review).
   var ENGINE_GUARD_KEYS = ["__gb2_corrMethGuard", "__gb2_statsGuard",
                            "__gb2_fitGuard", "__gb2_d2dGuard",
-                           "__gb2_titleGuard", "__gb2_lkFillerGuard"];
+                           "__gb2_titleGuard", "__gb2_lkFillerGuard",
+  // Compare pairs' Test, Comparisons to show, ticked rows and sort are
+  // engine window state too, and they do not expire. A Wilcoxon or
+  // Mann-Whitney picked on one chart ran on the next chart or project
+  // opened in this window, and with it the table could vanish (Dec 2026
+  // method audit, MS-04). Parked with the chart like the guards, so each
+  // chart keeps its own and a newly opened project starts on Auto.
+                           "__gb2_cmpTest", "__gb2_cmpScope",
+                           "__gb2_cmpSel", "__gb2_cmpSort"];
   // Owned by the chart OBJECT, not its id: every project's first chart is
   // "c1", so an id-keyed owner let a method picked in one project ride into
   // the next project opened inside the window (Dec 2026 second outside
@@ -10109,6 +10150,10 @@
       return { error: invalid };
     }
     var replaced = captureReplacedProject();      // item 13
+    // Before applySnapshot, so the first render already uses the saved
+    // correction. The sphericity entry then no longer changes this file's
+    // numbers, so the reopen notice leaves it out.
+    keepSavedSphericity(parsed.snapshot, parsed.fileAppVersion, parsed.fileNumericalChanges);
     if (!applySnapshot(parsed.snapshot)) {
       showLoaderMessage(
         "Could not read that project file (unrecognized contents).");
@@ -10120,7 +10165,8 @@
     dataHistoryClear();
     importLibraries(parsed.libraries);
     var numNote = _numericalNoticeFor(parsed.fileAppVersion, APP_VERSION,
-                                      parsed.fileNumericalChanges);
+                                      parsed.fileNumericalChanges,
+                                      { "rm-sphericity-automatic": 1 });
     PROJECT_REV = 0; PROJECT_GEN++;
     // A project fetched from a link is not a file on this machine: it is
     // autosaved like any new project, and Save writes a fresh copy.
@@ -10475,6 +10521,17 @@
     }
     var opts = MODULES[mod].optsFrom(st, tpl.payload);
     opts.spec = parseSpec(typeof st.chartSpec === "string" ? st.chartSpec : tpl.payload.chartSpec);
+    // REP-03 (Dec 2026 replication audit): the reverse-scored items reach
+    // the engine two ways, the spec blob (which wins when it holds the key)
+    // and the plain option beneath it. The data layer read the blob alone,
+    // so a project whose reversal sat only in the plain option drew reversed
+    // means while alpha (.43) and its warning scored the item unreversed.
+    // Resolve it the engine's way, once: the blob if it states the key,
+    // otherwise the plain option. Never both, so nothing reverses twice.
+    if (!Object.prototype.hasOwnProperty.call(opts.spec, "likertReverseItems") &&
+        Object.prototype.hasOwnProperty.call(st, "likertReverseItems") &&
+        st.likertReverseItems != null)
+      opts.spec.likertReverseItems = st.likertReverseItems;
     // t4-165/t4-167: template values for these keys are widget.R
     // boilerplate, not user choices. When the user never picked one
     // (neither the raw store nor the spec blob carries the key), ship
@@ -23096,7 +23153,8 @@
         nominal: 0, ordinal: 0, continuous: 0, manyLevel: 0, id: 0
       },
       likertLikely: false, likertNumBattery: false, likertK: 0,
-      likertNames: [], repeatedLikely: false, repeatedTimeNames: false
+      likertNames: [], repeatedLikely: false, repeatedTimeNames: false,
+      repeatedNames: []
     };
     if (!t) return summary;
     var signatures = {}, continuousNames = [];
@@ -23187,6 +23245,21 @@
           return summary.likertNames.indexOf(name) !== -1;
         });
       return names.length >= 2 && !!timeWords[normalized];
+    });
+    // The occasion columns themselves (MS-07, Dec 2026 method audit): the
+    // repeated-measures prefill used every numeric column, so Week1, Week2
+    // and Age_years became three occasions of one measure and Age was
+    // tested against Week1 as a paired difference. Only the columns of
+    // one sequential family are occasions; a name with a time word wins,
+    // then the largest family, then the first.
+    summary.repeatedNames = [];
+    repeatedPrefixes.slice().sort(function (a, b) {
+      var ta = timeWords[a.toLowerCase().replace(/[._ \-]+$/, "")] ? 1 : 0;
+      var tb = timeWords[b.toLowerCase().replace(/[._ \-]+$/, "")] ? 1 : 0;
+      if (ta !== tb) return tb - ta;
+      return prefixes[b].length - prefixes[a].length;
+    }).slice(0, 1).forEach(function (prefix) {
+      summary.repeatedNames = prefixes[prefix].slice();
     });
     return summary;
   }
@@ -23345,6 +23418,12 @@
       omitted = omitted.concat(cats.map(function (r) { return r.name; }));
     if (cap.num === 0 && nums.length)
       omitted = omitted.concat(nums.map(function (r) { return r.name; }));
+    if (result.module === "rmplotbuilder") {
+      var occ = hmcOccasionNames(summary, nums.map(function (r) { return r.name; }));
+      omitted = omitted.concat(nums.filter(function (r) {
+        return occ.indexOf(r.name) === -1;
+      }).map(function (r) { return r.name; }));
+    }
     if (result.module === "likertplotbuilder" &&
         recommendation && recommendation.batteryNames) {
       omitted = summary.vars.filter(function (r) {
@@ -23377,6 +23456,13 @@
     }
     body.appendChild(progress);
   }
+  // MS-07: the matched occasion columns when the names show a sequence,
+  // otherwise every numeric column (the user said they are occasions).
+  function hmcOccasionNames(summary, nums) {
+    var rep = summary && Array.isArray(summary.repeatedNames)
+      ? summary.repeatedNames.filter(function (n) { return nums.indexOf(n) !== -1; }) : [];
+    return rep.length >= 2 ? rep : nums.slice();
+  }
   function hmcRolesForRecommendation(moduleKey, summary, recommendation) {
     var cats = hmcRecordsByKind(summary, "cat").map(function (r) {
       return r.name;
@@ -23398,7 +23484,7 @@
         groupVar: cats[0] || "", facetVar: cats[1] || "" };
     if (moduleKey === "corrplotbuilder") return { vars: nums.slice() };
     if (moduleKey === "rmplotbuilder")
-      return { measures: nums.slice(), betweenVar: cats[0] || "" };
+      return { measures: hmcOccasionNames(summary, nums), betweenVar: cats[0] || "" };
     if (moduleKey === "likertplotbuilder") {
       var items = recommendation && recommendation.batteryNames &&
         recommendation.batteryNames.length

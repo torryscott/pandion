@@ -1332,6 +1332,18 @@ window.PSData = (function () {
       }
     }
 
+    // Which items this alpha reflected (REP-04, Dec 2026 replication
+    // audit): the engine compares it with the reversal the chart now shows,
+    // so after any change of scoring, an undo and a redo included, the old
+    // alpha and its warning are held back until this one arrives.
+    if (alpha && typeof alpha === "object") {
+      var revNow = spec.likertReverseItems == null ? []
+        : (Array.isArray(spec.likertReverseItems) ? spec.likertReverseItems
+                                                  : [spec.likertReverseItems]).map(String);
+      alpha.scoredReversed = items.map(String).filter(function (x) {
+        return revNow.indexOf(x) !== -1;
+      });
+    }
     var ch = {
       likertItems: items.slice(),
       likertLevels: continuous ? [] : lvAll,
