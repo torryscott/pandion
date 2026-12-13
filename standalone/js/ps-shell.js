@@ -1737,7 +1737,7 @@
   // YYYY-MM-DD with optional time is exactly what ps-xlsx emits and what a
   // CSV exported from anywhere sensible carries.
   var ISO_DATE_RE =
-    /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/;
+    /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?)?$/;
   function isoDateKey(value) {
     var m = ISO_DATE_RE.exec(String(value == null ? "" : value).trim());
     if (!m) return null;
@@ -1749,8 +1749,11 @@
     // A sortable key rather than a Date: string comparison on zero-padded
     // ISO is chronological by construction, and it cannot drift with the
     // local timezone the way a parsed Date can.
+    // Milliseconds ride at the end (ps-xlsx keeps them, DI-13), padded so
+    // every key has the same length and string order stays chronological.
     return m[1] + m[2] + m[3] +
-      (m[4] ? m[4] + (m[5] || "00") + (m[6] || "00") : "000000");
+      (m[4] ? m[4] + (m[5] || "00") + (m[6] || "00") : "000000") +
+      ((m[7] || "") + "000").slice(0, 3);
   }
   // EVERY non-missing value must parse, and there must be enough of them to
   // be evidence. One stray date in a text column is not a date column, and a
@@ -1886,7 +1889,14 @@
   function isIdCoded(s) {
     // Leading zeros ("007", "-0012") and hex forms ("0x1f") - the shapes
     // where Number() changes the text. Deliberately NOT "0", "0.5" or "0e5".
-    return /^[+-]?0\d/.test(s) || /^0[xX][0-9a-fA-F]+$/.test(s);
+    // Also whole numbers past 2^53, where a double can no longer hold every
+    // integer: 9007199254740992 and ...993 both became ...992, so two
+    // participants shared one key and a filter for one returned both (Dec
+    // 2026 data integrity audit, DI-03). Such values are kept as typed.
+    // Binary and octal literals ("0b10" -> 2) are the same trap.
+    return /^[+-]?0\d/.test(s) || /^0[xX][0-9a-fA-F]+$/.test(s) ||
+      /^0[bB][01]+$/.test(s) || /^0[oO][0-7]+$/.test(s) ||
+      (/^[+-]?\d{16,}$/.test(s) && !Number.isSafeInteger(Number(s)));
   }
   function numericAudit(rawVals, tokens) {
     tokens = tokens || MISSING_TOKENS;
@@ -2778,45 +2788,69 @@
         text: occCol + " has " + occLevels.length + " levels - that would " +
           "create " + occLevels.length + " columns. Pick the occasions " +
           "column (sessions, timepoints), not a measurement." } };
+    // Built from the RAW cells, with every column's settings carried over.
+    // It read the typed values, so an excluded score was already null and
+    // came out as an empty cell with nothing to restore (DI-11), and the
+    // wide table was then rebuilt with inferred types and the default
+    // missing labels, so an ID column turned numeric and merged two people,
+    // a valid "NA" went missing, and an ordinal lost its declared levels
+    // (DI-10). Dec 2026 data integrity audit.
     var ids = [], idIndex = dataMap(), skipped = 0;
-    var cells = {};   // id  occ -> [typed values]
-    var idOf = t.columns[idCol], occOf = t.columns[occCol],
-        valOf = t.columns[valCol];
+    var cells = {};   // id  occ -> [{raw, num, excl}]
+    var idRaw = t.raw[idCol], occOf = t.columns[occCol],
+        valRaw = t.raw[valCol], valTyped = t.columns[valCol];
+    var idTokens = tableMissingTokens(t, idCol);
+    var valNumeric = colStoresNumbers(t, valCol);
     for (i = 0; i < n; i++) {
-      var idv = idOf[i], occv = occOf[i];
-      if (idv == null || occv == null) { skipped++; continue; }
-      var idKey = String(idv), occKey = String(occv);
+      var idStr = idRaw[i] == null ? "" : String(idRaw[i]).trim(), occv = occOf[i];
+      if (idTokens[idStr] || occv == null) { skipped++; continue; }
+      var idKey = idStr, occKey = String(occv);
       if (idIndex[idKey] == null) {
         idIndex[idKey] = ids.length; ids.push(idKey);
       }
-      var cellKey = idKey + "" + occKey;
+      var cellKey = idKey + "\u001f" + occKey;
       if (!cells[cellKey]) cells[cellKey] = [];
-      cells[cellKey].push(valOf[i]);
+      var vraw = valRaw[i] == null ? "" : String(valRaw[i]);
+      var vexcl = isExcluded(t, valCol, i);
+      var vnum = null;
+      if (valNumeric) {
+        if (valTyped[i] != null) vnum = valTyped[i];
+        else if (vexcl && vraw.trim() !== "" && isFinite(Number(vraw.trim())) &&
+                 !tableMissingTokens(t, valCol)[vraw.trim()]) vnum = Number(vraw.trim());
+      }
+      cells[cellKey].push({ raw: vraw, num: vnum, excl: vexcl });
     }
     if (!ids.length)
       return { problem: { kind: "pick",
         text: "No rows carry both an ID and an occasion value." } };
     // Duplicates: refuse with a concrete example unless the user chose
-    // the averaging remedy.
+    // the averaging remedy. Averaging is offered only for a numeric
+    // measurement: for text it kept the first answer and said it had
+    // averaged ("poor" and "good" became "poor", DI-09).
     var dupCells = 0, dupExample = null;
     for (var ck in cells) {
       if (!Object.prototype.hasOwnProperty.call(cells, ck)) continue;
       if (cells[ck].length > 1) {
         dupCells++;
         if (!dupExample) {
-          var parts = ck.split("");
+          var parts = ck.split("\u001f");
           dupExample = { id: parts[0], occ: parts[1],
                          count: cells[ck].length };
         }
       }
     }
-    if (dupCells && !opts.aggregateMean) {
-      return { problem: { kind: "duplicates",
-        text: dupExample.id + " has " + dupExample.count + " rows for " +
+    if (dupCells && (!opts.aggregateMean || !valNumeric)) {
+      var dupText = dupExample.id + " has " + dupExample.count + " rows for " +
           dupExample.occ + (dupCells > 1
             ? " (and " + (dupCells - 1) + " more cell" +
               (dupCells > 2 ? "s" : "") + " like it)" : "") +
-          ". Reshaping needs ONE measurement per person per occasion.",
+          ". Reshaping needs ONE measurement per person per occasion.";
+      if (!valNumeric)
+        return { problem: { kind: "duplicates",
+          text: dupText + " " + valCol + " is not numeric, so its values " +
+            "cannot be averaged: keep one row per person and occasion in " +
+            "the data, then reshape." } };
+      return { problem: { kind: "duplicates", text: dupText,
         remedy: "Average them into one value per cell",
         remedyKey: "aggregateMean" } };
     }
@@ -2826,16 +2860,20 @@
     });
     var carriedValues = dataMap(), conflict = null;
     for (var c0 = 0; c0 < carried.length && !conflict; c0++) {
-      var col = carried[c0], perId = dataMap();
+      var col = carried[c0], perId = dataMap(), cTok = tableMissingTokens(t, col);
+      var cNum = colStoresNumbers(t, col);
       for (i = 0; i < n; i++) {
-        var idv2 = idOf[i];
-        if (idv2 == null) continue;
-        var v = t.columns[col][i];
-        if (v == null) continue;
-        var key = String(idv2), sv = String(v);
-        if (perId[key] == null) perId[key] = sv;
-        else if (perId[key] !== sv && !opts.carryFirst) {
-          conflict = { col: col, id: key, a: perId[key], b: sv };
+        var idS = idRaw[i] == null ? "" : String(idRaw[i]).trim();
+        if (idTokens[idS]) continue;
+        var cr = t.raw[col][i] == null ? "" : String(t.raw[col][i]);
+        if (cTok[cr.trim()]) continue;
+        var cx = isExcluded(t, col, i);
+        var same = cNum && isFinite(Number(cr.trim())) ? String(Number(cr.trim())) : cr.trim();
+        var got0 = perId[idS];
+        if (got0 == null || (got0.excl && !cx)) {
+          perId[idS] = { raw: cr, key: same, excl: cx };
+        } else if (!cx && got0.key !== same && !opts.carryFirst) {
+          conflict = { col: col, id: idS, a: got0.raw, b: cr };
         }
       }
       carriedValues[col] = perId;
@@ -2855,42 +2893,88 @@
       return valCol + "_" + lvl;
     });
     for (var w = 0; w < wideNames.length; w++) header.push(wideNames[w]);
-    var rows = [];
+    var rows = [], excludedOut = {}, averaged = 0, exclCarried = 0, exclVals = 0;
+    function markExcl(colName, rowIdx) {
+      (excludedOut[colName] = excludedOut[colName] || {})[rowIdx] = true;
+    }
     for (i = 0; i < ids.length; i++) {
       var row = [ids[i]];
       for (cc = 0; cc < carried.length; cc++) {
         var got = carriedValues[carried[cc]][ids[i]];
-        row.push(got == null ? "" : got);
+        row.push(got == null ? "" : got.raw);
+        if (got && got.excl) { markExcl(carried[cc], i); exclCarried++; }
       }
       for (var L = 0; L < occLevels.length; L++) {
-        var vs = cells[ids[i] + "" + occLevels[L]] || [];
-        var nums = vs.filter(function (x) {
-          return typeof x === "number" && isFinite(x);
-        });
-        var out;
-        if (!vs.length) out = "";
-        else if (vs.length === 1)
-          out = vs[0] == null ? "" : String(vs[0]);
-        else if (nums.length) {
-          var sum = 0;
-          for (var q = 0; q < nums.length; q++) sum += nums[q];
-          out = String(sum / nums.length);
-        } else out = vs[0] == null ? "" : String(vs[0]);
+        var vs = cells[ids[i] + "\u001f" + occLevels[L]] || [];
+        var out = "", outExcl = false;
+        if (vs.length === 1) { out = vs[0].raw; outExcl = vs[0].excl; }
+        else if (vs.length > 1) {
+          // The mean of the included numbers; when every one of them is
+          // excluded, the mean of those, still excluded.
+          var inc = vs.filter(function (x) { return !x.excl && x.num != null; });
+          var use = inc.length ? inc : vs.filter(function (x) { return x.num != null; });
+          if (use.length) {
+            var sum = 0;
+            for (var q = 0; q < use.length; q++) sum += use[q].num;
+            out = String(sum / use.length);
+            outExcl = !inc.length;
+            averaged++;
+          }
+        }
         row.push(out);
+        if (outExcl) { markExcl(wideNames[L], i); exclVals++; }
       }
       rows.push(row);
     }
+    // Every column keeps its type, declared level order and missing labels;
+    // the new occasion columns take the measurement's.
+    var types = {}, declared = {}, byCol = {}, srcOf = {};
+    srcOf[idCol] = idCol;
+    for (cc = 0; cc < carried.length; cc++) srcOf[carried[cc]] = carried[cc];
+    for (w = 0; w < wideNames.length; w++) srcOf[wideNames[w]] = valCol;
+    var anyDeclared = false;
+    for (var hc = 0; hc < header.length; hc++) {
+      var hn = header[hc], src = srcOf[hn];
+      types[hn] = t.types[src];
+      if (t.declaredLevels && t.declaredLevels[src]) {
+        declared[hn] = t.declaredLevels[src].slice(); anyDeclared = true;
+      }
+      if (hasColumnTokens(t, src)) byCol[hn] = columnTokenList(t, src).slice();
+    }
+    // Filters on a column that survives (the ID, a carried column) keep
+    // working on the wide rows; a filter on the occasions or the measurement
+    // has no wide meaning, so it is named rather than silently dropped.
+    var keptFilters = [], droppedFilters = [];
+    var fl = Array.isArray(t.filters) ? t.filters : [];
+    for (var fi = 0; fi < fl.length; fi++) {
+      if (fl[fi] && srcOf[fl[fi].col] === fl[fi].col) keptFilters.push(Object.assign({}, fl[fi]));
+      else if (fl[fi]) droppedFilters.push(fl[fi].col);
+    }
     var notes = [];
-    if (opts.aggregateMean && dupCells)
-      notes.push(dupCells + " cell" + (dupCells === 1 ? "" : "s") +
+    if (opts.aggregateMean && averaged)
+      notes.push(averaged + " cell" + (averaged === 1 ? "" : "s") +
         " averaged across repeated measurements (mean)");
     if (opts.carryFirst)
       notes.push("carried columns use each person's first value");
     if (skipped)
       notes.push(skipped + " row" + (skipped === 1 ? "" : "s") +
         " without an ID or occasion left out");
+    if (exclVals + exclCarried)
+      notes.push((exclVals + exclCarried) + " excluded value" +
+        (exclVals + exclCarried === 1 ? " stays" : "s stay") + " excluded");
+    if (keptFilters.length)
+      notes.push("the filter on " + keptFilters.map(function (f) { return f.col; })
+        .filter(function (v, k, a) { return a.indexOf(v) === k; }).join(", ") + " still applies");
+    if (droppedFilters.length)
+      notes.push("the filter on " + droppedFilters.filter(function (v, k, a) {
+        return a.indexOf(v) === k; }).join(", ") + " cannot apply to the wide " +
+        "table and is removed, so every person is shown");
     return { header: header, rows: rows, notes: notes,
-             people: ids.length, occasions: occLevels.length };
+             people: ids.length, occasions: occLevels.length,
+             types: types, declaredLevels: anyDeclared ? declared : null,
+             excluded: excludedOut,
+             missingTokens: Array.isArray(t.missingTokens) ? t.missingTokens.slice() : null,
+             missingTokensByCol: byCol, filters: keptFilters };
   }
   var RESHAPE_OPTS = { aggregateMean: false, carryFirst: false };
   function reshapePickerDefaults(t) {
@@ -2994,7 +3078,18 @@
     if (res.problem) return;
     dataMark("the reshape");
     var name = t.name;
-    PROJECT.table = buildTable(name, res.header, res.rows, null);
+    PROJECT.table = buildTable(name, res.header, res.rows, res.types,
+                               res.declaredLevels, res.excluded,
+                               res.missingTokens);
+    var nt = PROJECT.table, needRetype = false;
+    if (res.missingTokensByCol && Object.keys(res.missingTokensByCol).length) {
+      nt.missingTokensByCol = dataMap();
+      for (var mk in res.missingTokensByCol)
+        nt.missingTokensByCol[mk] = res.missingTokensByCol[mk];
+      needRetype = true;
+    }
+    if (res.filters && res.filters.length) { nt.filters = res.filters; needRetype = true; }
+    if (needRetype) retype(nt);
     PROJECT.table.edited = true;
     GRID_NATURAL_WIDTHS = dataMap();
     gridResetColumnView();
@@ -4523,6 +4618,14 @@
       }
       var values = compiled.run(t.columns, n);
       var raw = new Array(n), typed = new Array(n);
+      // The computed column's own exclusions and missing labels apply
+      // BEFORE any formula that reads it runs. The final typing pass did
+      // apply them, but only after the chain had already read the
+      // unmasked values, so an excluded Change of 12 still reached
+      // Scaled = Change * 2 (as 24), VMEAN(Change) and ISMISSING(Change)
+      // (Dec 2026 data integrity audit, DI-01). The raw value is kept, so
+      // lifting the exclusion restores it.
+      var ownTokens = tableMissingTokens(t, col);
       for (r = 0; r < n; r++) {
         var v = values[r];
         if (v == null) { raw[r] = ""; typed[r] = null; }
@@ -4531,6 +4634,9 @@
           // Payload/display rounding belongs at the chart boundary.
           raw[r] = String(v); typed[r] = v;
         } else { raw[r] = String(v); typed[r] = String(v); }
+        if (typed[r] != null &&
+            (isExcluded(t, col, r) || ownTokens[raw[r].trim()]))
+          typed[r] = null;
       }
       t.raw[col] = raw;
       t.columns[col] = typed;   // later formulas in the chain see these
@@ -17194,13 +17300,73 @@
         head.push(tsvCell(copyCols[hi]));
       lines.push(head.join("\t"));
     }
+    var matrix = [];
+    if (lines.length) matrix.push(copyCols.map(String));
     for (var row = r.r0; row <= r.r1; row++) {
-      var cells = [];
-      for (var ci = 0; ci < copyCols.length; ci++)
-        cells.push(tsvCell(t.raw[copyCols[ci]][row]));
+      var cells = [], plain = [];
+      for (var ci = 0; ci < copyCols.length; ci++) {
+        var rv = t.raw[copyCols[ci]][row];
+        plain.push(rv == null ? "" : String(rv));
+        cells.push(tsvCell(rv));
+      }
       lines.push(cells.join("\t"));
+      matrix.push(plain);
     }
-    return lines.join("\n");
+    var text = lines.join("\n");
+    GRID_COPY_MEMO = { text: text, matrix: matrix };
+    return text;
+  }
+  // The exact rectangle behind the last text this grid put out. A paste of
+  // that same text takes the rectangle back as it was, rather than
+  // re-reading it: a single cell "Paris, France" has no tab, so the
+  // delimiter sniffer split it on the comma and wrote " France" over the
+  // neighbouring cell (DI-06), and a copied range ending in a blank lost
+  // that blank row, leaving stale data under it (DI-08). Text from
+  // anywhere else is parsed exactly as before.
+  var GRID_COPY_MEMO = null;
+  function gridMatrixFromText(text) {
+    if (GRID_COPY_MEMO && GRID_COPY_MEMO.text === text)
+      return GRID_COPY_MEMO.matrix.map(function (r) { return r.slice(); });
+    var delimiter = text.indexOf("\t") !== -1 ? "\t" : sniffDelimiter(text);
+    var rows = parseDelimitedRows(text, delimiter, true);
+    warnUnclosedPasteQuote();
+    return rows;
+  }
+  // Clipboard reads and writes are asynchronous: the selection can move,
+  // and the table change, before they land. A snapshot of where the
+  // command started lets it act THERE, or not at all (DI-05, DI-07).
+  function gridSelectionSnapshot() {
+    var t = PROJECT.table, r = gridSelectionRect();
+    if (!t || !r || !GRID_SELECTION) return null;
+    return { t: t, sel: Object.assign({}, GRID_SELECTION),
+             kind: GRID_SELECTION_KIND,
+             cols: GRID_SELECTION_COLS ? GRID_SELECTION_COLS.slice() : null,
+             ids: t.caseIds.slice(r.r0, r.r1 + 1).join("\u0001"),
+             order: t.order.join("\u0001") };
+  }
+  // True when the snapshot's cells still exist as they were (same table,
+  // same rows by case id, same columns); the selection is put back on them.
+  function gridRestoreSnapshot(snap) {
+    var t = PROJECT.table;
+    if (!snap || t !== snap.t || t.order.join("\u0001") !== snap.order)
+      return false;
+    var cur = GRID_SELECTION;
+    var same = cur && cur.anchorCol === snap.sel.anchorCol &&
+      cur.focusCol === snap.sel.focusCol &&
+      Number(cur.anchorRow) === Number(snap.sel.anchorRow) &&
+      Number(cur.focusRow) === Number(snap.sel.focusRow) &&
+      GRID_SELECTION_KIND === snap.kind &&
+      JSON.stringify(GRID_SELECTION_COLS) === JSON.stringify(snap.cols);
+    if (!same) {
+      GRID_SELECTION = Object.assign({}, snap.sel);
+      GRID_SELECTION_KIND = snap.kind;
+      GRID_SELECTION_COLS = snap.cols ? snap.cols.slice() : null;
+    }
+    var r = gridSelectionRect();
+    if (!r || t.caseIds.slice(r.r0, r.r1 + 1).join("\u0001") !== snap.ids)
+      return false;
+    if (!same) gridApplySelection();
+    return true;
   }
   function uniqueColumnName(base) {
     var t = PROJECT.table, name = String(base || "Variable").trim() || "Variable";
@@ -20967,10 +21133,7 @@
         sink.value = "";
         gridFocusSelf();
         if (!text || !GRID_SELECTION || GRID_EDIT) return;
-        var delimiter = text.indexOf("\t") !== -1
-          ? "\t" : sniffDelimiter(text);
-        var matrix = parseDelimitedRows(text, delimiter, true);
-        warnUnclosedPasteQuote();
+        var matrix = gridMatrixFromText(text);
         if (matrix.length) gridApplyMatrix(matrix);
       });
       // A typed character reaches the sink as well as the grid's
@@ -21070,10 +21233,8 @@
         return;
       var text = e.clipboardData.getData("text/plain");
       if (!text) return;
-      var delimiter = text.indexOf("\t") !== -1 ? "\t" : sniffDelimiter(text);
-      var matrix = parseDelimitedRows(text, delimiter, true);
+      var matrix = gridMatrixFromText(text);
       if (!matrix.length) return;
-      warnUnclosedPasteQuote();
       e.preventDefault();
       gridApplyMatrix(matrix);
     });
@@ -40446,6 +40607,35 @@
     FILE_HANDLE = null;
     PROJECT.table = buildTable(parsed.name, parsed.header, parsed.rows,
                                parsed.types, parsed.levels);
+    // A jamovi file says what is missing explicitly (an empty cell, or the
+    // column's own rules below), so a category whose label happens to equal
+    // one of this app's missing labels ("NA" for North America) is data.
+    // The dataset-wide list used to swallow it, and four responses became
+    // three (Dec 2026 data integrity audit, DI-04). Such a column gets its
+    // own list without the colliding label, which the variable panel shows
+    // and can change; the file's own rules join it below as before.
+    var omvCollide = [];
+    (function () {
+      var tb = PROJECT.table;
+      for (var oc = 0; oc < tb.order.length; oc++) {
+        var ocol = tb.order[oc];
+        if (colStoresNumbers(tb, ocol)) continue;
+        var have = Object.create(null), rv = tb.raw[ocol] || [];
+        for (var ri = 0; ri < rv.length; ri++) have[String(rv[ri]).trim()] = 1;
+        var lv = (parsed.levels && parsed.levels[ocol]) || [];
+        for (var li = 0; li < lv.length; li++) have[String(lv[li]).trim()] = 1;
+        var cur = columnTokenList(tb, ocol), keep = [], hit = [];
+        for (var ti = 0; ti < cur.length; ti++) {
+          var tok = String(cur[ti]).trim();
+          if (tok !== "" && have[tok]) hit.push(tok); else keep.push(cur[ti]);
+        }
+        if (!hit.length) continue;
+        if (!tb.missingTokensByCol) tb.missingTokensByCol = dataMap();
+        tb.missingTokensByCol[ocol] = keep;
+        omvCollide.push(ocol + " (" + hit.join(", ") + ")");
+      }
+      if (omvCollide.length) retype(tb);
+    })();
     // The sender's own per-column missing rules, which were being dropped, so
     // a value they had declared missing arrived as ordinary data and was
     // counted in the mean. Applied after the build and retyped once, because
@@ -40467,6 +40657,10 @@
         }
         mtb[mbk] = mbSeed;
       }
+      var prevByCol = PROJECT.table.missingTokensByCol || {};
+      for (var pbk in prevByCol)
+        if (Object.prototype.hasOwnProperty.call(prevByCol, pbk) && !mtb[pbk])
+          mtb[pbk] = prevByCol[pbk];
       PROJECT.table.missingTokensByCol = mtb;
       retype(PROJECT.table);
     }
@@ -40513,6 +40707,10 @@
     // them, rather than reporting a clean success.
     // Two separate things to disclose, and they are about different columns,
     // so they are two sentences rather than one merged apology.
+    if (omvCollide.length)
+      showToast("Imported. In " + omvCollide.join("; ") + ", the label is a " +
+        "category in the jamovi file, so it is kept as data rather than " +
+        "read as missing.", true);
     var mbc = parsed.missingByCol ? Object.keys(parsed.missingByCol) : [];
     if (mbc.length)
       showToast("Imported. " + mbc.length +
@@ -40576,6 +40774,30 @@
   var XLSX_SHEETS = null;     // [{name, tsv}] while an .xlsx is previewed
   var XLSX_ACTIVE = 0;
   var XLSX_BASENAME = "";
+  // A formula the workbook never calculated and an Excel error both arrive
+  // blank, and looked exactly like a real empty cell (Dec 2026 data
+  // integrity audit, DI-14). Said by address before the table is adopted:
+  // the cure (open and save in Excel, or treat them as missing knowingly)
+  // is the user's, and the cells stay blank rather than guessed.
+  function xlsxCellList(list) {
+    var shown = list.slice(0, 5).join(", ");
+    return list.length > 5 ? shown + " and " + (list.length - 5) + " more" : shown;
+  }
+  function xlsxBlankCellsNote(sheet) {
+    if (!sheet) return "";
+    var parts = [], u = sheet.uncached || [], er = sheet.errors || [];
+    if (u.length)
+      parts.push(u.length + (u.length === 1 ? " formula has" : " formulas have") +
+        " no saved result and " + (u.length === 1 ? "imports" : "import") +
+        " blank (" + xlsxCellList(u) + "); open and save the workbook in " +
+        "Excel to store the results");
+    if (er.length)
+      parts.push(er.length + (er.length === 1 ? " cell holds an Excel error"
+                                              : " cells hold Excel errors") +
+        " and " + (er.length === 1 ? "imports" : "import") + " blank (" +
+        xlsxCellList(er.map(function (e) { return e.cell + " " + e.code; })) + ")");
+    return parts.join("; ");
+  }
   function showXlsxSheet(idx) {
     if (!XLSX_SHEETS || !XLSX_SHEETS[idx]) return;
     XLSX_ACTIVE = idx;
@@ -40607,7 +40829,8 @@
     rd.onload = function () {
       window.PSXlsx.parse(rd.result, f.name).then(function (wb) {
         XLSX_SHEETS = wb.sheets.map(function (s) {
-          return { name: s.name, tsv: window.PSXlsx.sheetToTsv(s) };
+          return { name: s.name, tsv: window.PSXlsx.sheetToTsv(s),
+                   uncached: s.uncached || [], errors: s.errors || [] };
         });
         XLSX_BASENAME = wb.name;
         XLSX_ACTIVE = 0;
@@ -40737,6 +40960,10 @@
       notes += ' <span class="ps-import-warning">\u00b7 ' +
         parsed.blankRowsDropped + (parsed.blankRowsDropped === 1
           ? " blank row skipped" : " blank rows skipped") + "</span>";
+    var xlNote = xlsxBlankCellsNote(XLSX_SHEETS && XLSX_SHEETS[XLSX_ACTIVE]);
+    if (xlNote)
+      notes += ' <span class="ps-import-warning" data-import-warning="xlsx-blanks">\u00b7 ' +
+        escHtml(xlNote) + "</span>";
     var renameNote = renameNoteText(parsed.renamed);
     if (renameNote)
       notes += ' <span class="ps-import-warning">\u00b7 ' +
@@ -43251,6 +43478,8 @@
           for (var i = 0; i < sheets.length; i++)
             if (s.read.sheet && sheets[i].name === s.read.sheet) { pick = sheets[i]; found = true; }
           if (!pick) throw new Error("The workbook has no sheets.");
+          var xlBlank = xlsxBlankCellsNote(pick);
+          if (xlBlank && s.notes) s.notes.push("In the workbook, " + xlBlank + ".");
           if (s.read.sheet && !found && s.notes)
             s.notes.push("The setup asks for a sheet called " + s.read.sheet +
               ", which this workbook does not have, so its first sheet was used.");
@@ -44374,12 +44603,16 @@
       openSiteLink("site");
     });
   }
-  function copyPlainText(text, okMsg) {
+  // Resolves true once the text is on the clipboard, false when the write
+  // was refused, so a caller can make what it does next depend on that.
+  function copyPlainText(text, okMsg, failMsg) {
+    function fail() { showToast(failMsg || "Could not copy", true); return false; }
     try {
-      navigator.clipboard.writeText(text).then(function () {
+      return navigator.clipboard.writeText(text).then(function () {
         showToast(okMsg);
-      }, function () { showToast("Could not copy", true); });
-    } catch (e) { showToast("Could not copy", true); }
+        return true;
+      }, fail);
+    } catch (e) { return Promise.resolve(fail()); }
   }
   // The "Show me how" walkthroughs (ps-tour.js, Jul 25 2026) were removed
   // Sep 16 2026 (Torry: buggy enough to mislead). The code is parked on
@@ -45441,8 +45674,22 @@
   function gridMenuCopy(alsoClear) {
     var text = gridSelectionText();
     if (!text) { showToast("Select cells in the Data workspace first."); return; }
-    copyPlainText(text, alsoClear ? "Cut to the clipboard" : "Copied");
-    if (alsoClear) gridClearSelected();
+    // Cut clears only once the clipboard HAS the text. It cleared at once,
+    // so a refused write said "Could not copy" over a cell it had already
+    // emptied (Dec 2026 data integrity audit, DI-05). And it clears the
+    // cells it copied, even if the selection has moved since.
+    var snap = alsoClear ? gridSelectionSnapshot() : null;
+    copyPlainText(text, alsoClear ? "Cut to the clipboard" : "Copied",
+      alsoClear ? "Could not copy, so nothing was cut" : null)
+      .then(function (ok) {
+        if (!ok || !alsoClear) return;
+        if (!gridRestoreSnapshot(snap)) {
+          showToast("Copied. The table changed before the cut finished, " +
+                    "so the cells were left in place.", true);
+          return;
+        }
+        gridClearSelected();
+      });
   }
   function gridMenuPaste() {
     if (appWorkspace() !== "data" || !gridSelectionRect()) {
@@ -45453,16 +45700,23 @@
       showToast("This browser only allows pasting with Cmd/Ctrl+V.");
       return;
     }
+    // Where the paste was asked for. The clipboard answers later, and the
+    // value used to land wherever the selection had moved by then: 77
+    // meant for X row 2 replaced 19 in Y row 4 (DI-07).
+    var snap = gridSelectionSnapshot();
     navigator.clipboard.readText().then(function (text) {
       if (!text) return;
+      if (!gridRestoreSnapshot(snap)) {
+        showToast("The table changed while the clipboard was being read, " +
+                  "so nothing was pasted. Select the cell and paste again.", true);
+        return;
+      }
       // The SAME parser as the direct Cmd/Ctrl+V path - quote handling,
       // delimiter sniffing, the lot. This route used to split on tabs
       // only, so comma-separated or quoted clipboard text pasted as ONE
       // mangled column with the quote marks kept: Torry's wall-of-IDs
       // chart, Jul 29 2026. Two paste routes, one parser, forever.
-      var delimiter = text.indexOf("\t") !== -1 ? "\t" : sniffDelimiter(text);
-      var rows = parseDelimitedRows(text, delimiter, true);
-      warnUnclosedPasteQuote();
+      var rows = gridMatrixFromText(text);
       if (rows.length) gridApplyMatrix(rows);
     }, function () {
       showToast("This browser blocks menu paste for local files. " +
