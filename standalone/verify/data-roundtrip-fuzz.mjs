@@ -46,7 +46,11 @@ const RECIPES = [
   { name: 'ints', type: 'continuous', gen: () => String(Math.floor(rnd() * 200 - 50)) },
   { name: 'floats', type: 'continuous', gen: () => (rnd() * 100 - 20).toFixed(1 + Math.floor(rnd() * 6)) },
   { name: 'sci', type: 'continuous', gen: () => (rnd() * 9 + 1).toFixed(3) + 'e' + (rnd() < 0.5 ? '-' : '') + Math.ceil(rnd() * 8) },
-  { name: 'bigint', type: 'continuous', gen: () => String(9007199254740000 + Math.floor(rnd() * 2000)) },
+  // Straddles 2^53. Past it a double cannot hold every integer, so two
+  // different keys can read as one number: those columns keep their text
+  // and type nominal (Dec 2026 data integrity audit, DI-03).
+  { name: 'bigint', type: 'continuous', gen: () => String(9007199254740000 + Math.floor(rnd() * 2000)),
+    expect: vals => vals.every(v => Number.isSafeInteger(Number(v))) ? 'continuous' : 'nominal' },
   { name: 'padded', type: 'continuous', gen: () => '  ' + Math.floor(rnd() * 90) + ' ' },
   { name: 'negzero', type: 'continuous', gen: () => pick(['-0', '0', '0.0', '-0.0']) },
   { name: 'idcoded', type: 'nominal', gen: () => '00' + Math.floor(rnd() * 900 + 100) },
