@@ -180,7 +180,10 @@ window.PSOmv = (function () {
       // found no labels, and every participant ID arrived blank, in the
       // grid and in the saved project (Dec 2026 data integrity audit,
       // DI-02). An offset outside strings.bin is refused rather than read.
-      if (!isNum && String(f.type || "").toLowerCase() === "string") {
+      // A "string" field that carries value labels and no strings.bin is
+      // the older label-coded shape: read it as codes, as before.
+      var labelCoded = !entries["strings.bin"] && Object.keys(labelOf).length > 0;
+      if (!isNum && !labelCoded && String(f.type || "").toLowerCase() === "string") {
         var sbin = entries["strings.bin"];
         if (!sbin)
           throw new Error("the column " + f.name + " stores text in " +

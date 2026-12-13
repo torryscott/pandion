@@ -590,10 +590,17 @@ window.PSData = (function () {
 
     var nMissing = 0, rowsIdx = [], i;
     for (i = 0; i < nTotal; i++) {
+      // CFG-07 (configuration audit, Dec 2026): a row with no value for an
+      // assigned group or panel variable is not drawn. It used to be plotted
+      // with an empty group, which the engine painted in the FIRST group's
+      // color while leaving it out of every fit, and a missing panel value
+      // was counted as missing yet plotted anyway. It is counted in the
+      // "not shown" note instead, the rule Compare Groups already follows.
       var complete = isFinite(xv.vals[i]) && isFinite(yv.vals[i]) &&
+                     (!gs || !isMissing(gs[i])) &&
                      (!fs || !isMissing(fs[i]));
       if (!complete) nMissing++;
-      if (isFinite(xv.vals[i]) && isFinite(yv.vals[i])) rowsIdx.push(i);
+      else rowsIdx.push(i);
     }
 
     var gLevels = gs ? levelsOf(table, roles.groupVar, rowsIdx) : [];
@@ -855,9 +862,15 @@ window.PSData = (function () {
     var allIdx = [];
     for (i = 0; i < nTotal; i++) allIdx.push(i);
     var gLevels = gs ? levelsOf(table, roles.betweenVar, allIdx) : [];
-    var hasGroup = !!gs && gLevels.length > 0;
+    // CFG-06 (configuration audit, Dec 2026): an ASSIGNED group or panel
+    // role with no surviving level (a filter or exclusions removed every
+    // labelled case) is not the same as no role. It used to fall back to the
+    // ungrouped chart and pool every unlabelled case into it, so tightening
+    // a filter by one row brought five people in. Assigned means every case
+    // needs a level, and with no levels there is nothing to draw.
+    var hasGroup = !!gs;
     var fLevels = fs ? levelsOf(table, roles.facetVar, allIdx) : [];
-    var hasFacet = !!fs && fLevels.length > 0;
+    var hasFacet = !!fs;
     function mkx(fl, m) { return hasFacet ? (fl + FACET_SEP + m) : m; }
 
     var bars = [];

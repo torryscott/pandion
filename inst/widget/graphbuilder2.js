@@ -6735,16 +6735,12 @@
         function _tCriticalTwoSided(alpha, df) {
             // Find t such that 2*(1 - F_t(|t|, df)) = alpha
             // → F_t(t, df) = 1 - alpha/2
+            // CFG-05 (Dec 2026): this was a bisection on [0, 20], so every
+            // quantile above 20 came back as 20 (df = 1 at 99% is 63.657,
+            // and the chart drew a third of the interval). The shared
+            // quantile the error-bar multipliers use has no ceiling.
             if (!(df > 0)) return NaN;
-            var target = 1 - alpha / 2;
-            var lo = 0, hi = 20;
-            for (var i = 0; i < 60; i++) {
-                var mid = (lo + hi) / 2;
-                var p = _gb2Stats._tCDF(mid, df);
-                if (p < target) lo = mid;
-                else hi = mid;
-            }
-            return (lo + hi) / 2;
+            return _gb2QtTail(1 - alpha / 2, df);
         }
         (function _applyHiddenPointsToBars() {
             var ebType = data.errorBarType || "se";
@@ -6787,7 +6783,6 @@
                     sum += v;
                     n++;
                 }
-                if (n < 1) continue;
                 if (b._origMean   === undefined) b._origMean   = b.mean;
                 if (b._origSE     === undefined) b._origSE     = b.se;
                 if (b._origN      === undefined) b._origN      = b.n;
@@ -6800,6 +6795,18 @@
                 // renderDataPoints reads _origValues to draw the
                 // slashed dots for hidden positions.
                 b.values = visibleVals;
+                // The host already computed this cell's statistics from the
+                // eligible values (standalone: the configuration audit,
+                // CFG-01/03/04/05), including the within-subject
+                // normalization this pass cannot redo. Keep them.
+                if (b.statsExcludeHidden === true) continue;
+                // CFG-01: every value in the cell is hidden. Nothing is
+                // left to summarize, so no center and no error bar: the
+                // slashed markers alone remain.
+                if (n < 1) {
+                    b.mean = NaN; b.se = 0; b.n = 0;
+                    continue;
+                }
                 if (data.summaryFunc === "median") {
                     // Median charts: the center is the visible median and
                     // no SE/SD/CI bar draws (mean-model formulas; mirrors
@@ -6822,19 +6829,31 @@
                     }
                     var sd = Math.sqrt(ssq / (n - 1));
                     var se = sd / Math.sqrt(n);
-                    if (ebType === "sd")          b.se = sd;
-                    else if (ebType === "ci95")   b.se = se * _tCriticalTwoSided(0.05, n - 1);
-                    else if (ebType === "ci99")   b.se = se * _tCriticalTwoSided(0.01, n - 1);
-                    else                          b.se = se;
+                    // CFG-04: the shared multiplier, so the difference-
+                    // adjusted interval keeps its root-2 factor instead of
+                    // falling back to one standard error.
+                    if (ebType === "sd" || ebType === "ci95" || ebType === "ci99" ||
+                        ebType === "ci95c")
+                        b.se = se * _gb2ErrMult(ebType, n);
+                    else
+                        b.se = se;
                 }
             }
         })();
         // XY scatter data path (parallel to `bars`). When graphType
         // is "scatter", the widget reads xyPoints + xyFits instead
         // of the per-cell bars and renders dual continuous axes.
+        // CFG-07: when points carry groups, a point without one (R ships
+        // NA for a blank group cell) has no color of its own and enters no
+        // fit, so it is not drawn - before this it took the first group's
+        // color and read as a member of that group.
+        var _xyGrouped = Array.isArray(data.xyPoints) && data.xyPoints.some(function (p) {
+            return p && p.group != null && p.group !== "";
+        });
         var xyPoints = Array.isArray(data.xyPoints) ? data.xyPoints.filter(function (p) {
             return p && typeof p.x === "number" && isFinite(p.x)
-                && typeof p.y === "number" && isFinite(p.y);
+                && typeof p.y === "number" && isFinite(p.y)
+                && !(_xyGrouped && (p.group == null || p.group === ""));
         }) : [];
         var xyFits = Array.isArray(data.xyFits) ? data.xyFits : [];
         var xCats = data.xCategories || [];
@@ -7386,7 +7405,13 @@
         // dist options (histStat / histPosition / histBins / bandwidth).
         // Called at render setup AND from redraw() so panel edits rescale
         // the axis without waiting for the R round-trip.
-        function _recomputeDistRange() {
+        // sharedX (CFG-08, Dec 2026): a wrapped panel with a free Y scale
+        // sizes its value axis from its OWN bars while keeping the chart's
+        // shared X range, so every panel bins on the same edges. Without it
+        // the panel loop used the summary-bar range, which clipped
+        // histogram counts, Q-Q points, the 0-1 cumulative axis and the
+        // density curve.
+        function _recomputeDistRange(sharedX) {
             var _allV = [];
             for (var _dbi = 0; _dbi < bars.length; _dbi++) {
                 var _dv = bars[_dbi].values;
@@ -7480,6 +7505,7 @@
                     if (_xMinFixed) xMin = data.xMin;
                     if (_xMaxFixed) xMax = data.xMax;
                     if (xMax <= xMin) xMax = xMin + Math.max(1, Math.abs(xMin) || 1);
+                    if (sharedX) { xMin = sharedX.xMin; xMax = sharedX.xMax; }
                     if (_distType === "ecdf") { yMin = 0; yMax = 1; yStep = niceTickStep(0, 1, 5); }
                     else {
                         var _yTop = 0;
@@ -7494,6 +7520,7 @@
                                 var _kk = _computeKDE(bars[_ki].values, data.densBandwidthAdjust || 1, false, data.densKernel);
                                 if (!_kk || !_kk.points.length) continue;
                                 if (_kk.maxD > _yTop) _yTop = _kk.maxD;
+                                if (sharedX) continue;
                                 var _kHi = _kk.points[_kk.points.length - 1].v;
                                 if (_kHi > xMax) xMax = _kHi;
                                 if (_vMin < 0) { var _kLo = _kk.points[0].v; if (_kLo < xMin) xMin = _kLo; }
@@ -7602,6 +7629,7 @@
             else xStep = niceTickStep(xMin, xMax, 6);
             if (data.yIntervalOverride === true && typeof data.yInterval === "number" && data.yInterval > 0) yStep = data.yInterval;
             else yStep = _gb2CountStep(niceTickStep(yMin, yMax, 6));
+            if (sharedX) { xMin = sharedX.xMin; xMax = sharedX.xMax; xStep = sharedX.xStep; }
         }
         var xMin = 0, xMax = 1, xStep = 1;
         if (_isScatterGraph) {
@@ -34455,6 +34483,7 @@
                     document.addEventListener("pointercancel", up, true);
                 });
             }
+            var _panelSharedX = null;
             for (var _panelIdx = 0; _panelIdx < _panels.length; _panelIdx++) {
             var _panel = _panels[_panelIdx];
             // Per-iteration reassignments: shadow the outer-scope
@@ -34485,6 +34514,14 @@
             // yMax / yStep / yTicks variables so toPxY and the
             // grid / tick renderers below use this panel's scale.
             if (_facetFreeYLive && _facetLayoutLive === "wrap"
+                && _panel.bars && _panel.bars.length > 0 && _isContinuousDistGraph) {
+                // CFG-08: a distribution panel's own value axis (counts,
+                // densities, 0-1 or the plotted sample quantiles), on the
+                // chart's shared X range and bin edges.
+                if (!_panelSharedX) _panelSharedX = { xMin: xMin, xMax: xMax, xStep: xStep };
+                _recomputeDistRange(_panelSharedX);
+                yTicks = buildTicks(yMin, yMax, yStep);
+            } else if (_facetFreeYLive && _facetLayoutLive === "wrap"
                 && _panel.bars && _panel.bars.length > 0) {
                 var _yRp = _computeYRange(_panel.bars);
                 yMin  = _yRp.yMin;

@@ -131,8 +131,12 @@ await page.evaluate(() => {
 });
 await page.waitForTimeout(1200);
 const chartNote = await page.evaluate(() => {
+    // Every kept row has no score, so there is nothing to plot: since the
+    // configuration audit (Dec 2026) the chart is replaced by a message
+    // instead of keeping the previous figure, and the condition rides that.
     const p = window.PS_SHELL.buildPayload();
-    return (p && p.chartNote) || '';
+    if (p) return p.chartNote || '';
+    return String(window.PS_SHELL.buildRaw().placeholder || '').replace(/<[^>]+>/g, '');
 });
 ok(/is missing/.test(chartNote),
    'the chart carries the condition in words, got ' +
