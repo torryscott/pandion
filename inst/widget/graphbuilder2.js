@@ -17340,10 +17340,24 @@
                            ((_pc === "bonferroni" || _pc === "holm" || _pc === "fdrBH") &&
                             (!ann.autoPTest || ann.autoPTest === "auto"))) {
                     try {
-                        var _fcP = _facetCells(_facetOf(ann.anchorLeftCat || ""));
+                        // A pair ACROSS two panels pools the cells of BOTH
+                        // panels. It used to take the left panel's error
+                        // term alone, so the same two samples got t = -7.00
+                        // (p < .001) or t = 0.44 (p = .670) depending only
+                        // on which panel came first (Dec 2026 method audit,
+                        // MS-01). The two panels' cells are gathered in a
+                        // fixed order so the result is identical either way.
+                        var _fLP = _facetOf(ann.anchorLeftCat || ""),
+                            _fRP = _facetOf(ann.anchorRightCat || "");
+                        var _fcP = _facetCells(_fLP < _fRP ? _fLP : _fRP), _xPanels = 1;
+                        if (_fRP !== _fLP) {
+                            var _fcP2 = _facetCells(_fLP < _fRP ? _fRP : _fLP);
+                            _fcP = { levels: _fcP.levels.concat(_fcP2.levels), k: _fcP.k + _fcP2.k };
+                            _xPanels = 2;
+                        }
                         var _aovP = (_fcP.k >= 2) ? _gb2Stats.oneWayANOVA(_fcP.levels) : null;
                         if (_aovP && _aovP.msw > 0 && isFinite(_aovP.df2) && _aovP.df2 >= 1) {
-                            _poolModel = { mse: _aovP.msw, df: _aovP.df2, k: _fcP.k };
+                            _poolModel = { mse: _aovP.msw, df: _aovP.df2, k: _fcP.k, panels: _xPanels };
                             testKind = "studentT";
                         }
                     } catch (_ePool) { _poolModel = null; }
@@ -17379,7 +17393,8 @@
                                 p: _gb2Stats._tTailP(_tP, _poolModel.df, _tail),
                                 m1: res.m1, m2: res.m2, sd1: res.sd1, sd2: res.sd2,
                                 n1: res.n1, n2: res.n2,
-                                pooled: { mse: _poolModel.mse, df: _poolModel.df, k: _poolModel.k } };
+                                pooled: { mse: _poolModel.mse, df: _poolModel.df, k: _poolModel.k,
+                                          panels: _poolModel.panels || 1 } };
                     }
                 }
             } else if (testKind === "pairedT") {
@@ -17880,6 +17895,79 @@
         // dozen brackets so the recomputation cost is negligible,
         // and avoiding a cache means we don't have to worry about
         // invalidation across edits.
+        function _autoPTableFamilies(brackets, rawResults, correction) {
+            var out = {}, byKey = {}, groups = {}, order = [];
+            // Brackets placed before the family was recorded (no
+            // autoPFamily, or the empty one jamovi's round trip writes) get the smallest table scope that lists them
+            // all: "every" when one crosses panels, "all" when one differs
+            // in both category and group, else the default "both". A scope
+            // narrower than "both" can only have been a subset of it, so
+            // this never shrinks a family below what the table showed.
+            var legacy = null;
+            for (var li = 0; li < brackets.length; li++) {
+                var la = brackets[li];
+                if (!la || la.autoGen !== true || (typeof la.autoPFamily === "string" && la.autoPFamily)) continue;
+                var lf = _facetOf(la.anchorLeftCat || ""), rf = _facetOf(la.anchorRightCat || "");
+                var sc = "both";
+                if (lf !== rf) sc = "every";
+                else if (_catWithoutFacet(la.anchorLeftCat || "") !== _catWithoutFacet(la.anchorRightCat || "") &&
+                         String(la.anchorLeftGroup || "") !== String(la.anchorRightGroup || "")) sc = "all";
+                if (legacy === "every" || (legacy === "all" && sc === "both")) continue;
+                legacy = sc;
+            }
+            for (var i = 0; i < brackets.length; i++) {
+                var a = brackets[i], r = rawResults[i];
+                var fam = (a && a.autoGen === true)
+                    ? ((typeof a.autoPFamily === "string" && a.autoPFamily) ? a.autoPFamily : legacy) : null;
+                if (!a || typeof fam !== "string" || !fam || !(r && r.ok)) continue;
+                if (a.autoPTail && a.autoPTail !== "two") continue;
+                var gk = (a.autoPTest || "auto") + "::" + fam;
+                if (!groups[gk]) { groups[gk] = []; order.push(gk); }
+                groups[gk].push(i);
+            }
+            if (!order.length) return out;
+            // Memoized per render payload + hidden state (every bracket's
+            // label asks for the family, and the enumeration runs every
+            // pairwise test); _renderHash for the reason the Compare pairs
+            // cache gives.
+            var sig = _renderHash ? (_renderHash + "::" + JSON.stringify([data.hiddenPoints || null,
+                                     data.hiddenBars || null, data.hiddenElements || null])) : null;
+            var cache = window.__gb2_cmpFamCache;
+            if (!sig || !cache || cache.sig !== sig) cache = { sig: sig, map: {} };
+            if (sig) window.__gb2_cmpFamCache = cache;
+            for (var g = 0; g < order.length; g++) {
+                var parts = order[g].split("::"), en = null;
+                var ck = order[g] + "::" + correction;
+                if (Object.prototype.hasOwnProperty.call(cache.map, ck)) en = cache.map[ck];
+                else {
+                    try { en = _cmpEnumerate(parts[0], correction, parts[1]); } catch (_eTf) { en = null; }
+                    cache.map[ck] = en;
+                }
+                if (!en || !Array.isArray(en.list)) continue;
+                byKey = {};
+                for (var j = 0; j < en.list.length; j++) byKey[en.list[j].key] = en.list[j];
+                var idx = groups[order[g]];
+                for (var m = 0; m < idx.length; m++) {
+                    var b = brackets[idx[m]];
+                    var pr = byKey[JSON.stringify([b.anchorLeftCat || "", b.anchorLeftGroup || "",
+                                                   b.anchorRightCat || "", b.anchorRightGroup || ""])];
+                    if (!pr || !pr.raw || !pr.raw.ok) continue;
+                    var kDisp = pr.adjN;
+                    if (correction === "tukey" || correction === "gamesHowell") {
+                        try { kDisp = _facetCells(pr.facet).k; } catch (_eK) {}
+                    }
+                    out[idx[m]] = {
+                        adjustedP: pr.adjP,
+                        familyK: kDisp,
+                        facet: pr.facet,
+                        corrApplied: pr.adjApplied === true,
+                        corrStat: pr.corrStat || null,
+                        tableFamily: true
+                    };
+                }
+            }
+            return out;
+        }
         function _autoPComputeFamily() {
             var byId = {};
             var brackets = [];
@@ -17924,10 +18012,20 @@
             // comparison is itself ill-defined, and the prior chart-wide
             // pooling was no better, so this is accepted rather than special-
             // cased.
+            // Brackets placed from Compare pairs keep the family the table
+            // corrected over (MS-02, Dec 2026 method audit): the table is
+            // enumerated again with the bracket's own test and the scope it
+            // was placed from, and the bracket takes that row's adjusted p.
+            // So the chart, the export and a reopened project make the same
+            // call as the table, however few of its rows are placed. A
+            // bracket whose pair is no longer in that table (a hidden cell,
+            // a one-tailed edit) falls back to the brackets' own family.
+            var tableFam = _autoPTableFamilies(brackets, rawResults, correction);
             var facetGroups = {}, facetOrder = [];
             for (var bi2 = 0; bi2 < brackets.length; bi2++) {
                 var rr2 = rawResults[bi2];
                 if (!(rr2 && rr2.ok)) continue;
+                if (tableFam[bi2]) { byId[brackets[bi2].id] = tableFam[bi2]; continue; }
                 var bf = _facetOf(brackets[bi2].anchorLeftCat || "");
                 if (!facetGroups[bf]) { facetGroups[bf] = []; facetOrder.push(bf); }
                 facetGroups[bf].push(bi2);
@@ -53305,7 +53403,7 @@
             netSort: { name: "Net-agreement sort", sym: "", body: "Net-agreement sort orders the Likert items by net agreement, the agree-side share minus the disagree-side share. It ranks items by overall favorability rather than by any single response column.", read: "With Most agree, read the top item as the most net-positive and the bottom as the most net-negative; Least agree flips that order. Dragging a row afterward switches the sort to Custom." },
             topBox: { name: "Bar-end summary (favorable %)", sym: "", body: "In Pandion Plots, the favorable bar-end summary adds every response level on the agree side and excludes a neutral middle level; the unfavorable summary analogously adds the disagree side. Industry usage varies: 'top-box' sometimes means only the single highest category, so Pandion Plots' value is more precisely an agree-side or favorable percentage.", read: "Read it as the share selecting any favorable level under the chart's ordered scale and center boundary. State the included response levels when reporting it." },
             alphaLevel: { name: "Alpha (significance cutoff)", sym: "", body: "Alpha is the p cutoff for calling a result significant, commonly .05. Set it before testing; a smaller alpha is a stricter standard for declaring an effect.", read: "Read 'significant' as 'p came in below alpha,' so at alpha = .05 a p of .03 counts and a p of .07 does not." },
-            testChoice: { name: "Test (which one to pick)", sym: "", body: "The menu offers mean-based and rank-based tests suited to the current comparison. Auto uses Welch's t test for independent groups and a paired t test for two measurements from the same people. Student's t test adds an equal-population-variance assumption. Mann-Whitney and Wilcoxon compare ranks and are not assumption-free versions of the t tests.", read: "Choose the test from the study design and the question you want to answer, not by trying several tests and keeping the smallest p value. In mixed repeated-measures analyses, Auto is useful because some rows compare the same people and others compare independent groups." },
+            testChoice: { name: "Test (which one to pick)", sym: "", body: "The menu offers mean-based and rank-based tests suited to the current comparison. Auto uses Welch's t test for independent groups and a paired t test for two measurements from the same people. With a correction on (Tukey or Dunnett, or Bonferroni, Holm or FDR), Auto instead runs every independent pair on the pooled error term of the panel's one-way ANOVA, as jamovi's ANOVA post hoc does; pick Welch's t under Test to keep each pair's own test. Student's t test adds an equal-population-variance assumption. Mann-Whitney and Wilcoxon compare ranks and are not assumption-free versions of the t tests.", read: "Choose the test from the study design and the question you want to answer, not by trying several tests and keeping the smallest p value. In mixed repeated-measures analyses, Auto is useful because some rows compare the same people and others compare independent groups." },
             mcCorrections: { name: "Multiple-comparison correction", sym: "", body: "When several related hypotheses are tested, the chance of at least one false positive can increase. Bonferroni and Holm control the chance of one or more false positives across the chosen family of tests. Benjamini-Hochberg controls the expected proportion of false positives among the results called significant, under its conditions. Tukey, Games-Howell, and Dunnett use methods designed for particular sets of group comparisons.", read: "Use the corrected p value for the claim, and report both the correction method and the set of comparisons corrected together. Bonferroni, Holm, and Benjamini-Hochberg adjusted p values are never smaller than their corresponding raw p values. Tukey, Games-Howell, and Dunnett use different reference distributions, so their p values need not be larger than a p value from a separately run test." },
             cmCorrection: { name: "Within-subject error method (Cousineau-Morey)", sym: "", body: "For repeated-measures error bars, Pandion Plots first removes each person's overall level. Within each group and panel, it subtracts that person's mean across the displayed conditions and adds the grand mean across those conditions. It calculates the requested SD, SE, or CI from these normalized values and applies Morey's square-root(k/(k - 1)) correction, where k is the number of conditions. The plotted center remains the raw mean.", read: "This focuses the bars on within-person variation by removing stable differences between people. The bars describe one condition at a time: they are not the SE or CI of a difference between two conditions, do not measure the reliability of change, and should not be used for between-group comparisons." },
             histStatCount: { name: "Count (the histogram statistic)", sym: "", body: "As a Statistic choice, Count makes each bar show a raw tally: how many cases fall in that interval. Taller means more cases, and a group with more data gets taller bars overall, so counts are hard to compare across groups of different sizes.", read: "Read the y-axis as a number of cases; a group's bar heights add up to its sample size." },
@@ -54758,7 +54856,7 @@
             {g:2,n:"paired t-test",y:"t",m:["RM"],s:["paired","dependent t","repeated t","before after"],b:"A test of whether the population's average paired difference is zero,for example, when the same people are measured before and after. It works on each matched pair's difference score.",r:"t is the mean difference divided by its SE. The sign shows direction; report the mean difference, confidence interval, and p value rather than t alone.",w:"Pairs must be correctly matched and independent of other pairs, and the difference-score mean needs an adequate normal or large-sample approximation. Significance does not mean every unit changed or that change was large."},
             {g:2,n:"Mann-Whitney U",y:"U",m:["Compare"],s:["u test","mann whitney","wilcoxon rank sum","nonparametric","rank test"],b:"A test for two independent groups that works with ranked values rather than means. In general, it asks whether values from the two groups tend to occupy different ranks; it is not automatically a test of medians.",r:"Use the p value to assess the rank-distribution difference and report both groups' distributions plus a rank-based effect size. If the group distributions have similar shapes, the result can be interpreted as a location shift; if their shapes differ, the test can respond to those differences too.",w:"Skewness alone does not make Mann-Whitney preferable to Welch's t-test. Different shapes can produce significance even when medians are equal."},
             {g:2,n:"Wilcoxon signed-rank",y:"V",m:["RM"],s:["signed rank","wilcoxon","nonparametric paired","rank test"],b:"A paired test that ranks the sizes of nonzero differences, then compares ranks attached to positive and negative differences. Its usual null assumes the difference distribution is symmetric around zero; under that assumption, it tests whether the distribution is centered at zero,technically, whether its pseudomedian is zero.",r:"Pandion Plots reports V as the sum of positive ranks. Use its p value to assess the signed-rank imbalance, and also report the paired differences and a rank-based effect size.",w:"The test uses both signs and ranked magnitudes, so it is not assumption-free and is not generally justified by saying the scores are merely ordinal or skewed."},
-            {g:2,n:"Which test?",y:"",m:["Compare","RM"],s:["which test","choose a test","welch or student","t test or mann whitney","test selection","equal variances","levene"],b:"Welch's t is the default for comparing two independent group means: it does not assume equal spread, and when spreads happen to be equal it gives nearly the same answer as Student's t, so it costs almost nothing. Testing for equal variances first and then choosing a test does not hold the error rate that Welch's t holds when used every time (the pretest misses unequal variances in small samples, exactly where Student's t then goes wrong), so Pandion Plots never does it. Student's t stays available for teaching or matching a textbook. Mann-Whitney U answers a different question (whether one group's values tend to be larger, not whether means differ), so reach for it when the outcome is ordinal or when the mean is not the summary you care about.",r:"Leave Test on Auto: it picks a paired test when the two cells are the same subjects and Welch's t otherwise, and the readout always names what ran.",w:"Skewed or non-normal data alone is not a reason to switch to Mann-Whitney: at moderate sample sizes the t family handles it, and under unequal spreads Mann-Whitney has error problems of its own that Welch's t does not."},
+            {g:2,n:"Which test?",y:"",m:["Compare","RM"],s:["which test","choose a test","welch or student","t test or mann whitney","test selection","equal variances","levene"],b:"Welch's t is the default for comparing two independent group means: it does not assume equal spread, and when spreads happen to be equal it gives nearly the same answer as Student's t, so it costs almost nothing. Testing for equal variances first and then choosing a test does not hold the error rate that Welch's t holds when used every time (the pretest misses unequal variances in small samples, exactly where Student's t then goes wrong), so Pandion Plots never does it. Student's t stays available for teaching or matching a textbook. Mann-Whitney U answers a different question (whether one group's values tend to be larger, not whether means differ), so reach for it when the outcome is ordinal or when the mean is not the summary you care about.",r:"Leave Test on Auto: it picks a paired test when the two cells are the same subjects and Welch's t otherwise, and the readout always names what ran. With a multiple-comparison correction on, Auto runs independent pairs as pooled t tests on the panel's one-way ANOVA error term (jamovi's post hoc); choose Welch's t to keep each pair's own spread.",w:"Skewed or non-normal data alone is not a reason to switch to Mann-Whitney: at moderate sample sizes the t family handles it, and under unequal spreads Mann-Whitney has error problems of its own that Welch's t does not."},
             {g:2,n:"the t statistic",y:"t",m:["Compare","RM"],s:["t","t value","signal to noise"],b:"A single number that scales the size of a difference by the noise around it, so bigger differences and less noise both push it away from 0. It feeds into the p value; on its own it is a signal-to-noise ratio, not a probability.",r:"Look at how far t sits from 0: further out (in either direction) means a stronger difference relative to noise, and the sign just shows which group or direction is higher.",w:"t by itself is not a p value and not an effect size; a large t can come from a tiny difference measured very precisely."},
             {g:2,n:"the U statistic",y:"U",m:["Compare"],s:["u"],b:"A Mann-Whitney statistic equivalent to counting pairwise orderings between groups, with tied pairs contributing half. Pandion Plots displays the smaller of the two complementary U values, while rank-biserial sign follows jamovi's first-sample convention.",r:"Interpret U through the group sizes and its null distribution; report the group distributions and rank-biserial effect.",w:"U is not itself a difference in means or medians, and software may display U for a particular group rather than the smaller U."},
             {g:2,n:"the V statistic",y:"V",m:["RM"],s:["v"],b:"Pandion Plots removes zero paired differences, ranks the absolute nonzero differences, and reports V as the sum of ranks attached to positive differences, matching R's convention.",r:"Interpret V through its null distribution and p value; report the paired-difference distribution and rank-biserial effect size.",w:"V is not a median and different software can report a different signed-rank sum, so always name the convention when comparing output."},
@@ -56754,7 +56852,7 @@
         // the RENDER-SCOPE yMax variable — data.yMax alone doesn't take
         // on redraw — then recomputing the layout against the expanded
         // axis), REPLACE semantics vs previously placed.
-        function _cmpPlace(selPairs) {
+        function _cmpPlace(selPairs, famScope) {
             if (data.chartOrientation === "horizontal") return 0;
             if (typeof window.__gb2_valAxis !== "function") return 0;
             var va = window.__gb2_valAxis();
@@ -56827,6 +56925,12 @@
                 def.anchorRightCat = rows[a2].ann.anchorRightCat;
                 def.anchorRightGroup = rows[a2].ann.anchorRightGroup;
                 def.autoGen = true;
+                // The family the table corrected over (its Comparisons to
+                // show scope). Placing a subset must not shrink it: one
+                // placed pair used to become a family of one and earn a
+                // star the table had just called n.s. (Dec 2026 method
+                // audit, MS-02). _autoPComputeFamily rebuilds this family.
+                def.autoPFamily = (typeof famScope === "string" && famScope) ? famScope : "both";
                 data.annotations.push(def);
             }
             persistAnnotations();
@@ -58736,6 +58840,13 @@
                         cmpTest = "auto";
                         window.__gb2_cmpTest = "auto";
                     }
+                } else if (!{ auto: 1, welch: 1, studentT: 1, mannWhitneyU: 1 }[cmpTest]) {
+                    // Compare Groups has independent samples only. A paired
+                    // pick carried in from another chart refused every pair
+                    // and took the whole table, Test select included, with
+                    // it (Dec 2026 method audit, MS-04).
+                    cmpTest = "auto";
+                    window.__gb2_cmpTest = "auto";
                 }
                 var cmpSort = window.__gb2_cmpSort || "chart";
                 var cmpPairs = [], cmpDropped = 0, cmpDroppedNC = 0, cmpUnavail = [];
@@ -59325,10 +59436,14 @@
                             if (!cmpIsRM) {
                                 // Compare Groups: a pooled correction ran
                                 // every row on the one-way ANOVA's term.
-                                var pm = null;
+                                var pm = null, pmCross = false, pmWithin = false;
                                 for (var pi = 0; pi < cmpPairs.length; pi++) {
                                     var pr = cmpPairs[pi] && cmpPairs[pi].raw;
-                                    if (pr && pr.res && pr.res.pooled) { pm = pr.res.pooled; break; }
+                                    if (pr && pr.res && pr.res.pooled) {
+                                        if (!pm) pm = pr.res.pooled;
+                                        if (pr.res.pooled.panels > 1) pmCross = true;
+                                        else pmWithin = true;
+                                    }
                                 }
                                 // Dunnett with no pair against a common
                                 // control adjusts nothing: the tally says
@@ -59341,6 +59456,17 @@
                                 if (!pm) return "";
                                 var dfTxt = (pm.df % 1 === 0) ? String(pm.df) : pm.df.toFixed(2);
                                 var pmModel = (cmpCorr === "tukey" || cmpCorr === "dunnett");
+                                // Across panels the rows do not share one
+                                // term (MS-01, Dec 2026 method audit): say
+                                // which cells each kind of row pools.
+                                if (pmCross)
+                                    return _stFoot("With " + _gb2CorrName(cmpCorr) + " on" +
+                                        (pmModel ? "" : " and Test left on Auto") +
+                                        ", every row's statistic and unadjusted p use a pooled variance (a one-way ANOVA's error term), as jamovi's ANOVA post hoc does: " +
+                                        (pmWithin ? "a pair within one panel pools every " + (data.hasGroups ? "cell" : "group") + " of that panel, and " : "") +
+                                        "a pair across two panels pools every " + (data.hasGroups ? "cell" : "group") +
+                                        " of both panels, so its result does not depend on which panel comes first." +
+                                        (pmModel ? "" : " To keep each pair's own two-group test, pick Welch's or Student's t under Test."));
                                 return _stFoot("With " + _gb2CorrName(cmpCorr) + " on" +
                                     (pmModel ? "" : " and Test left on Auto") +
                                     ", every row's statistic and unadjusted p use the pooled variance of all " +
@@ -59358,18 +59484,33 @@
                                 if (!seen[kk]) { seen[kk] = lw; keys.push(kk); }
                             }
                             if (!keys.length) return "";
+                            // Rows between independent groups (across a
+                            // between-subjects panel or group) are not
+                            // paired and use every value they have; the note
+                            // spoke of every pair (MS-08, Dec 2026 method
+                            // audit).
+                            var indep = cmpPairs.some(function (cpI) {
+                                var rk = cpI && cpI.raw && cpI.raw.testKind;
+                                return rk === "welch" || rk === "studentT" || rk === "mannWhitneyU";
+                            });
+                            var indepTxt = indep
+                                ? " Comparisons between independent groups (Welch's t, Student's t or Mann-Whitney U) are not paired: they use every value each group has, so their n can be larger."
+                                : "";
+                            var everyPair = indep ? "every paired comparison" : "every pair";
                             var txt;
                             if (keys.length === 1) {
                                 var one = seen[keys[0]];
-                                txt = "With a correction on, every pair uses the " + one.n +
+                                txt = "With a correction on, " + everyPair + " uses the " + one.n +
                                     " subjects complete across all occasions (the RM ANOVA rule)" +
                                     (one.excluded > 0
                                         ? "; " + one.excluded + " with a missing occasion " +
                                           (one.excluded === 1 ? "is" : "are") + " left out."
                                         : ".") +
-                                    " With Correct set to None each pair uses everyone who has both occasions.";
+                                    " With Correct set to None each " + (indep ? "paired comparison" : "pair") +
+                                    " uses everyone who has both occasions." + indepTxt;
                             } else {
-                                txt = "With a correction on, every pair uses the subjects complete across all occasions of its panel (the RM ANOVA rule); subjects with a missing occasion are left out. With Correct set to None each pair uses everyone who has both occasions.";
+                                txt = "With a correction on, " + everyPair + " uses the subjects complete across all occasions of its panel (the RM ANOVA rule); subjects with a missing occasion are left out. With Correct set to None each " +
+                                    (indep ? "paired comparison" : "pair") + " uses everyone who has both occasions." + indepTxt;
                             }
                             return _stFoot(txt);
                         })()) +
@@ -59495,7 +59636,7 @@
                             for (var s2 = 0; s2 < cmpPairs.length; s2++) {
                                 if (window.__gb2_cmpSel[cmpPairs[s2].key]) sel2.push(cmpPairs[s2]);
                             }
-                            _cmpPlace(sel2);
+                            _cmpPlace(sel2, cmpScope);
                             renderInspectorStats(body);
                         });
                         var clBtn = body.querySelector('[data-st-act="cmpclear"]');
@@ -59634,6 +59775,33 @@
                     var _cuNote = '<div data-role="cmp-unavailable" style="font-size:10.5px;color:#555;margin:8px 0 0;line-height:1.5;">' +
                         (cmpPairs.length ? "Not computed:" : "No comparison could be computed with this test:") +
                         '<ul style="margin:3px 0 0 16px;padding:0;">' + _cuRows + '</ul></div>';
+                    // With no row the table and its controls are gone, so the
+                    // test that refused every pair could not be changed back
+                    // (MS-04). Keep the Test select here.
+                    if (!cmpPairs.length) {
+                        var _cuT = [["auto", "Auto (recommended)"]];
+                        if (mk !== "rm" || _cmpRmTestClass === "independent")
+                            _cuT.push(["welch", "Welch's t-test"], ["studentT", "Student's t-test"],
+                                      ["mannWhitneyU", "Mann-Whitney U"]);
+                        if (mk === "rm" && _cmpRmTestClass === "paired")
+                            _cuT.push(["pairedT", "Paired t-test"], ["wilcoxonSignedRank", "Wilcoxon signed-rank"]);
+                        var _cuSel = '<select data-cmp-test aria-label="Statistical test" style="font-size:10.5px;padding:2px 4px;' +
+                            'border:1px solid #aaa;border-radius:3px;font-family:var(--gb2-ui-font);">' +
+                            _cuT.map(function (o) {
+                                return '<option value="' + o[0] + '"' + (o[0] === cmpTest ? ' selected' : '') + '>' +
+                                    _nmEsc(o[1]) + '</option>';
+                            }).join("") + '</select>';
+                        _cuNote = '<div data-cmp-band data-st-act="cmpwire0" style="display:flex;align-items:center;gap:5px;margin:0 0 4px;padding:5px 8px;background:#f7f8fa;border:1px solid #eee;border-radius:4px;">' +
+                            '<span style="font-size:9px;text-transform:uppercase;letter-spacing:.05em;color:#666;font-weight:600;">Test</span>' +
+                            _cuSel + '</div>' + _cuNote;
+                        wire.push(["cmpwire0", function () {
+                            var tSel0 = body.querySelector('[data-cmp-test]');
+                            if (tSel0) tSel0.addEventListener("change", function () {
+                                window.__gb2_cmpTest = tSel0.value;
+                                renderInspectorStats(body);
+                            });
+                        }]);
+                    }
                     cmpCardHtml = cmpCardHtml ? cmpCardHtml + _cuNote : _stCard("", _cuNote);
                 }
                 // ---- Descriptives (full data, matching the drawn summaries)
@@ -60428,20 +60596,29 @@
                         for (var pw2 = 0; pw2 < pwRows.length; pw2++) {
                             if (String(pwRows[pw2][4]).indexOf("data-cmp-sig") >= 0) pwSigN++;
                         }
+                        // Small counts qualify the tally itself (MS-10, Dec
+                        // 2026 method audit): "1 of 1 significant" sat above
+                        // a warning that the z approximation is unreliable,
+                        // while the Chi-square tab sent the reader to
+                        // Fisher's exact p = .100 for the same 2 by 2 table.
+                        var pwSparse = (pwMinExp < 5 || pwMinSame < 10);
+                        var pw2x2 = pwTwoCat && Object.keys(_pwFacN).every(function (fk) { return _pwFacN[fk] === 1; });
                         fqPwCard = _stCard("",
                             '<div style="display:flex;margin:0 0 6px;">' +
                             '<span data-cmp-tally style="margin-left:auto;white-space:nowrap;' +
-                            'background:white;border:1px solid #dfe5ec;border-radius:10px;' +
+                            'background:white;border:1px solid ' + (pwSparse ? '#f0d9a8' : '#dfe5ec') + ';border-radius:10px;' +
                             'padding:2px 9px;font-size:10.5px;color:#556;">' +
                             '<b style="color:#333;">' + pwSigN + ' of ' + pwRows.length +
-                            '</b> significant at ' + stAlphaLbl + ' (Holm-adjusted)</span></div>' +
+                            '</b> significant at ' + stAlphaLbl + ' (Holm-adjusted' +
+                            (pwSparse ? '; z approximation, rough with these small counts' : '') + ')</span></div>' +
                             _stTable(["Comparison", "Δp", "z", "p", "p (Holm)"], pwRows, pwAttrs, true) +
                             ((pwMinExp < 5 || pwMinSame < 10)
                                 ? '<div data-role="st-pw-small" style="font-size:10.5px;color:#b45309;margin:6px 0 0;line-height:1.5;">' +
                                   (pwMinExp < 5
                                       ? 'Heads up: some of these comparisons rest on very small counts (the smallest expected count is ' +
                                         _stEsc(String(Math.round(pwMinExp * 10) / 10)) +
-                                        '). Below 5 the z approximation is unreliable, so read those p values as rough.'
+                                        '). Below 5 the z approximation is unreliable, so read those p values as rough.' +
+                                        (pw2x2 ? " For a 2 by 2 table, Fisher's exact test on the Chi-square tab needs no such minimum; rely on it rather than this count." : "")
                                       : 'Heads up: some of these comparisons rest on very few cases (two categories holding ' +
                                         _stEsc(String(pwMinSame)) +
                                         ' between them). Under about 10 the z approximation is unreliable, so read those p values as rough.') +
@@ -91095,6 +91272,23 @@
         // the toggle saw; until a fresh one arrives, Reliability says it is
         // updating rather than print the old value beside the new marks.
         function _lkAlphaPending() {
+            // When the alpha says which items it reflected (the standalone
+            // data layer does), compare that with the reversal on the chart:
+            // this also covers undo, redo and a reopened project, where no
+            // toggle set the marker below (REP-04, Dec 2026 replication
+            // audit). R's alpha does not say, so jamovi keeps the marker.
+            var laP = data.likertAlpha;
+            if (laP && Array.isArray(laP.scoredReversed)) {
+                try { delete window.__gb2_lkAlphaPending; } catch (_eLq) {}
+                var itemsP = Array.isArray(data.likertItems) ? data.likertItems.map(String) : [];
+                var nowP = (Array.isArray(data.likertReverseItems) ? data.likertReverseItems : [])
+                    .map(String).filter(function (x) { return itemsP.indexOf(x) !== -1; });
+                var wasP = laP.scoredReversed.map(String);
+                if (nowP.length !== wasP.length) return true;
+                for (var iP = 0; iP < nowP.length; iP++)
+                    if (wasP.indexOf(nowP[iP]) === -1) return true;
+                return false;
+            }
             var pe = window.__gb2_lkAlphaPending;
             if (!pe) return false;
             if (data.likertAlpha !== pe.alpha || (Date.now() - pe.t) > 15000) {
@@ -98989,7 +99183,7 @@
                     lines.push("         pooled t on the one-way ANOVA's error term");
                     lines.push("         over all " + r.res.pooled.k +
                                ((data && data.hasGroups) ? " cells" : " groups") +
-                               " in this panel, df " + _pdf +
+                               (r.res.pooled.panels > 1 ? " in both panels, df " : " in this panel, df ") + _pdf +
                                ((data && (data.autoPCorrection === "tukey" || data.autoPCorrection === "dunnett"))
                                    ? " (Correct: None uses the pair alone)"
                                    : " (Test: Welch's or Student's t keeps the pair's own test)"));

@@ -1,10 +1,10 @@
 // Persistence audit, Dec 2026 (PP-01 to PP-10): one case per finding, with
 // the passing controls the audit named beside each.
 //
-//   PP-01 a file saved before the sphericity rule (its id list lacks it) is
-//         told about the rule when it opens here; a file saved here is not.
-//         (Whether an old file should KEEP Greenhouse-Geisser is a method
-//         decision, not made here.)
+//   PP-01 a file saved before the sphericity rule (its id list lacks it)
+//         reopens on Greenhouse-Geisser, the correction it was computed with
+//         (Torry's ruling, Dec 13 2026), so the notice has no sphericity
+//         change to name; a file saved here is untouched.
 //   PP-02 Save straight after a Statistics or Format change writes the
 //         changed setting: correlation method, a reversed survey item, the
 //         scatter r/p method.
@@ -172,8 +172,15 @@ console.log('PP-01: the opening notice names a change the file never saw');
     const page2 = await boot();
     await open(page2, JSON.stringify(release));
     st = await status(page2);
-    ok(/sphericity correction by epsilon/.test(st.toasts),
-       'a file saved before the rule (as the 3.3.0 release writes it) is told the Omnibus now picks by epsilon');
+    // Torry's ruling (Dec 13 2026, MS-09): such a file keeps the
+    // Greenhouse-Geisser correction it was computed with, so its numbers do
+    // not move and the notice has nothing to say about sphericity.
+    const kept = await page2.evaluate(() => {
+        const c = window.PS_SHELL.chart();
+        return (c.options.rmplotbuilder || {}).rmSphericity;
+    });
+    ok(kept === 'gg' && !/sphericity/.test(st.toasts),
+       'a file saved before the rule (as the 3.3.0 release writes it) reopens on Greenhouse-Geisser, with no sphericity notice (' + kept + ')');
     const pure = await page2.evaluate(ids => window.PS_SHELL.numericalNoticeFor('3.3.0', '3.3.0', ids),
                                       release.numericalChanges);
     ok(/sphericity/.test(pure || ''), 'the pure gate agrees for this build');
