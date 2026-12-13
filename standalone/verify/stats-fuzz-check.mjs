@@ -119,7 +119,10 @@ async function setBand(field, value, refusalExpected = false) {
   }, { field, value });
   if (!selected && refusalExpected) {
     const text = await page.locator('.graphbuilder2-host').innerText();
-    ok(/Not available for this chart/i.test(text),
+    // Since the Dec 2026 statistical audit (STAT-16) Compare pairs keeps an
+    // uncomputable pair listed with its reason instead of dropping the tab,
+    // so either that note or the Omnibus fallback is the explanation.
+    ok(/Not available for this chart|No comparison could be computed|no p value \(/i.test(text),
       "Undefined comparison has a visible unavailable-result explanation");
   } else ok(selected, "Compare-pairs " + field + " control offers " + value);
   // Negative-control mode: erase rendered adjusted p-values AFTER the
