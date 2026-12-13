@@ -206,5 +206,51 @@ const sdOk = new Function(sdOkText + '\nreturn sdOk;')();
     ok(worst < 1e-14, 'STAT-11: log Gamma matches R to ' + worst.toExponential(1) + ' relative');
 }
 
+// ===== Audit part 4 =====
+// STAT-04 extension: Student's interval and the effect sizes follow the
+// mean difference measured from the common origin.
+{
+    const g1 = [1, 2, 3, 3, 4, 5], g2 = [2, 3, 4, 5, 4, 7];
+    const T = v => v.map(a => 2 ** 30 + a * 2 ** -22);
+    const a = WS.studentT(g2, g1), b = WS.studentT(T(g2), T(g1));
+    ok(a && b && Math.abs(b.diff * 2 ** 22 - a.diff) < 1e-12 && Math.abs(b.t - a.t) < 1e-12 && Math.abs(b.p - a.p) < 1e-12,
+        'STAT-04 (part 4): Student t, p and mean difference are the same after 2^30 + x * 2^-22 (t ' + (b && b.t) + ')');
+    const d0 = WS.cohensD(g2, g1), d1 = WS.cohensD(T(g2), T(g1)), da = WS.cohensDAvg(T(g2), T(g1)), da0 = WS.cohensDAvg(g2, g1);
+    ok(Math.abs(d1 - d0) < 1e-12 && Math.abs(da - da0) < 1e-12, 'STAT-04 (part 4): Cohen d and the Welch-row d are unchanged (' + d0 + ', ' + d1 + ')');
+}
+// STAT-10 extension: computed columns.
+{
+    const fctx = { window: {}, Math, console };
+    vm.createContext(fctx);
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'standalone/js/ps-formula.js'), 'utf8'), fctx);
+    const F = fctx.window.PSFormula;
+    const cols = { A: [1e16, 1, 1], B: [1, 1e16, -1e16], C: [-1e16, -1e16, 1e16],
+                   D: [2 ** 30 + 5 * 2 ** -22, 2 ** 30 + 4 * 2 ** -22, 2 ** 30 + 5 * 2 ** -22] };
+    const run = f => { const c = F.compile(f, Object.keys(cols)); return c.ok ? c.run(cols, 3) : c.error; };
+    const sum = run('SUM(A,B,C)'), mean = run('MEAN(A,B,C)');
+    ok(sum.every(v => v === 1) && mean.every(v => Math.abs(v - 1 / 3) < 1e-15), 'STAT-10 (part 4): SUM and MEAN of 1e16, 1, -1e16 are 1 and 1/3 in every order (' + sum + ')');
+    const vs = run('VSUM(B)'), vm2 = run('VMEAN(B)');
+    ok(vs[0] === 1 && Math.abs(vm2[0] - 1 / 3) < 1e-15, 'STAT-10 (part 4): VSUM and VMEAN (' + vs[0] + ', ' + vm2[0] + ')');
+    const sd = run('VSD(D)')[0] * 2 ** 22;
+    ok(Math.abs(sd - 0.57735026918962573) < 1e-12, 'STAT-10 (part 4): VSD of 2^30 + {5, 4, 5} * 2^-22 is 0.57735 units, as R (' + sd + ')');
+}
+// STAT-18: the density keeps its shape at 1e-12.
+{
+    const K = new Function(fnText('_computeKDEUncached') + '\nreturn _computeKDEUncached;')();
+    const x = [0, 1, 1, 2, 3, 4, 4, 6, 10, 16];
+    let worst = 0, posOk = true;
+    for (const kern of ['gaussian', 'epanechnikov', 'rectangular', 'triangular']) {
+        for (const trim of [true, false]) {
+            const a = K(x, 1, trim, kern), b = K(x.map(v => v * 1e-12), 1, trim, kern);
+            if (a.points.filter(p => p.d > 0).length !== b.points.filter(p => p.d > 0).length) posOk = false;
+            for (let i = 0; i < a.points.length; i++) {
+                worst = Math.max(worst, Math.abs(b.points[i].v * 1e12 - a.points[i].v) / 16,
+                                        Math.abs(b.points[i].d * 1e-12 - a.points[i].d) / a.maxD);
+            }
+        }
+    }
+    ok(posOk && worst < 1e-9, 'STAT-18: four kernels, trimmed or not, give the same curve at 1e-12 scale (worst ' + worst.toExponential(1) + ')');
+}
+
 console.log((fail === 0 ? 'STAT AUDIT 02 UNIT PASS' : 'STAT AUDIT 02 UNIT FAIL') + ' (' + pass + ' ok, ' + fail + ' failing)');
 process.exit(fail === 0 ? 0 : 1);

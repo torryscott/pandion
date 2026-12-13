@@ -419,6 +419,56 @@ const HELPERS = `
     await ctx.close();
 }
 
+// ======== Audit part 4 ========
+
+// ---- STAT-17: a bracket whose test can no longer run says n/a, not "*" ----
+{
+    const { ctx, page } = await boot();
+    const r = await page.evaluate(async () => {
+        const O = window.__sa, S = window.PS_SHELL, out = {};
+        S.loadTable('brk', ['A', 'B'], [[1, 6], [2, 5], [3, null], [null, 7]], { A: 'continuous', B: 'continuous' });
+        S.setModule('rmplotbuilder'); S.setRoles('rmplotbuilder', { measures: ['A', 'B'] });
+        await O.s(1500);
+        window.__gb2_setOption('annotationsJson', JSON.stringify([{ id: 'brk17', kind: 'bracket', text: '*',
+            autoPValue: true, autoPTest: 'auto', autoPTail: 'two', anchorLeftCat: 'A', anchorRightCat: 'B', x: 200, x2: 320, y: 60 }]));
+        const label = () => [...document.querySelectorAll('.graphbuilder2-host [data-role="bracket-text"]')].map(t => t.textContent.trim());
+        for (let i = 0; i < 40 && !label().length; i++) await O.s(150);
+        await O.s(600);
+        out.two = label();
+        S.setExcluded('B', 1, true); await O.s(1600);
+        out.one = label();
+        S.setExcluded('B', 1, false); await O.s(1600);
+        out.back = label();
+        return out;
+    });
+    ok(r.two.length === 1 && r.two[0] !== '*' && r.two[0] !== 'n/a', 'STAT-17: two complete pairs label the bracket with the test (' + JSON.stringify(r.two) + ')');
+    ok(r.one.length === 1 && r.one[0] === 'n/a', 'STAT-17: after excluding B = 5 the bracket says n/a, not "*" (' + JSON.stringify(r.one) + ')');
+    ok(JSON.stringify(r.back) === JSON.stringify(r.two), 'STAT-17: restoring the value restores the label (' + JSON.stringify(r.back) + ')');
+    await ctx.close();
+}
+
+// ---- STAT-19: bin labels stay distinct for nano-scale data ----
+{
+    const { ctx, page } = await boot();
+    const r = await page.evaluate(async () => {
+        const O = window.__sa, S = window.PS_SHELL;
+        const v = [0, 1, 1, 2, 3, 4, 4, 6, 10, 16].map(x => [x * 1e-9]);
+        S.loadTable('nano', ['x'], v, { x: 'continuous' });
+        S.setModule('distplotbuilder'); S.setRoles('distplotbuilder', { var: 'x' });
+        await O.s(600);
+        window.setOption('graphType', 'histogram'); await O.s(300);
+        window.setOption('histBins', 4); await O.s(1500);
+        await O.openStats('bins');
+        const pane = document.querySelector('[data-st-pane="bins"]');
+        const txt = pane ? pane.innerText : '';
+        const labs = (txt.match(/[-0-9.e]+ to <?[-0-9.e]+/g) || []);
+        return { labs, txt: txt.slice(0, 400) };
+    });
+    ok(r.labs.length >= 4 && new Set(r.labs).size === r.labs.length && !r.labs.some(l => /^0\.0+ to <?0\.0+$/.test(l)),
+        'STAT-19: the four bins have distinct labels (' + JSON.stringify(r.labs) + ')' + (r.labs.length ? '' : ' -- ' + JSON.stringify(r.txt)));
+    await ctx.close();
+}
+
 ok(pageErrors.length === 0, 'no page errors (' + pageErrors.slice(0, 2).join(' | ') + ')');
 console.log((fail === 0 ? 'STAT AUDIT 02 CHECK PASS' : 'STAT AUDIT 02 CHECK FAIL') + ' (' + pass + ' ok, ' + fail + ' failing)');
 await browser.close();
