@@ -2256,11 +2256,16 @@
   // inside that window (Dec 2026 follow-up to the outside review).
   var ENGINE_GUARD_KEYS = ["__gb2_corrMethGuard", "__gb2_statsGuard",
                            "__gb2_fitGuard", "__gb2_d2dGuard",
-                           "__gb2_titleGuard"];
+                           "__gb2_titleGuard", "__gb2_lkFillerGuard"];
+  // Owned by the chart OBJECT, not its id: every project's first chart is
+  // "c1", so an id-keyed owner let a method picked in one project ride into
+  // the next project opened inside the window (Dec 2026 second outside
+  // review, issue 01). Opening a project, a sample or new data builds new
+  // chart objects, so its charts can never inherit another project's guards.
   var ENGINE_GUARD_OWNER = null;
-  var ENGINE_GUARD_PARKED = Object.create(null);
-  function engineGuardsFollowChart(id) {
-    if (id == null || id === ENGINE_GUARD_OWNER) return;
+  var ENGINE_GUARD_PARKED = (typeof WeakMap === "function") ? new WeakMap() : null;
+  function engineGuardsFollowChart(chart) {
+    if (!chart || chart === ENGINE_GUARD_OWNER) return;
     var k, i, parked = null;
     for (i = 0; i < ENGINE_GUARD_KEYS.length; i++) {
       k = ENGINE_GUARD_KEYS[i];
@@ -2269,16 +2274,24 @@
         delete window[k];
       } catch (e) {}
     }
-    if (ENGINE_GUARD_OWNER != null) {
-      if (parked) ENGINE_GUARD_PARKED[ENGINE_GUARD_OWNER] = parked;
-      else delete ENGINE_GUARD_PARKED[ENGINE_GUARD_OWNER];
+    if (ENGINE_GUARD_OWNER && ENGINE_GUARD_PARKED) {
+      if (parked) ENGINE_GUARD_PARKED.set(ENGINE_GUARD_OWNER, parked);
+      else ENGINE_GUARD_PARKED["delete"](ENGINE_GUARD_OWNER);
     }
-    var back = ENGINE_GUARD_PARKED[id];
+    var back = ENGINE_GUARD_PARKED ? ENGINE_GUARD_PARKED.get(chart) : null;
     if (back) {
       for (k in back) try { window[k] = back[k]; } catch (e) {}
-      delete ENGINE_GUARD_PARKED[id];
+      ENGINE_GUARD_PARKED["delete"](chart);
     }
-    ENGINE_GUARD_OWNER = id;
+    ENGINE_GUARD_OWNER = chart;
+  }
+  // A whole new set of documents (a project opened, the engine's per-document
+  // state wiped): nothing parked or live belongs to any of them.
+  function dropAllEngineGuards() {
+    for (var i = 0; i < ENGINE_GUARD_KEYS.length; i++)
+      try { delete window[ENGINE_GUARD_KEYS[i]]; } catch (e) {}
+    ENGINE_GUARD_OWNER = null;
+    ENGINE_GUARD_PARKED = (typeof WeakMap === "function") ? new WeakMap() : null;
   }
   // Column names are data, including Object.prototype property names.
   // JSON preserves own keys but does not preserve null prototypes, so redo
@@ -12007,6 +12020,7 @@
         ls.setItem(ENGINE_LS_KEYS[i], ENGINE_LS_EMPTY[ENGINE_LS_KEYS[i]]);
     } catch (e) {}
     ENGINE_LS_DOC = null;
+    dropAllEngineGuards();
   }
   function forgetEngineDocState(docId) {
     try {
@@ -12311,7 +12325,7 @@
     // idempotent, so a settled chart costs nothing.
     try { fitSchedule(); } catch (e) {}
     try { buildDebugOverlay(); } catch (e) {}   // t4-16, if it is switched on
-    try { var _gOwner = activeChartTab(); engineGuardsFollowChart(_gOwner && _gOwner.id); } catch (e) {}
+    try { engineGuardsFollowChart(activeChartTab()); } catch (e) {}
     try {
       window.GraphBuilder2.render("psroot", built.payload);
       window.setTimeout(dockChartZoomInToolbar, 0);
