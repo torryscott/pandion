@@ -6803,28 +6803,98 @@
   // getBBox on the root svg unions its children INCLUDING their drag
   // transforms, which is exactly the drawn extent.
   function svgContentBox(svgEl) {
-    var targets = [], styles = [];
+    var restore = [];
+    function hide(el) {
+      restore.push({ el: el, style: el.getAttribute("style") });
+      el.style.setProperty("display", "none", "important");
+    }
     try {
       if (!svgEl || typeof svgEl.getBBox !== "function") return null;
       // Exclude the invisible legend hit area from all export/snapshot
       // bounds. A delayed sizing callback otherwise adds four pixels and
       // makes a Notebook page report drift without any chart edit.
-      targets = svgEl.querySelectorAll('[data-role="legend-bg"]');
-      for (var i = 0; i < targets.length; i++) {
-        styles.push(targets[i].getAttribute("style"));
-        targets[i].style.setProperty("display", "none", "important");
-      }
+      var targets = svgEl.querySelectorAll('[data-role="legend-bg"]');
+      for (var i = 0; i < targets.length; i++) hide(targets[i]);
+      // Clipped content counts only as far as its clip lets it paint. A
+      // bar clipped at a fixed Y range keeps its full geometry, and the
+      // root getBBox measured that invisible part too, so the export grew
+      // by 262 units of blank page (Dec 2026 graphical accuracy audit,
+      // GA-06). Each outermost clipped element is set aside, the rest is
+      // measured as before, and the clipped element joins as the part of
+      // its box inside its clip.
+      var clipBoxes = clippedInkBoxes(svgEl, hide);
       var bb = svgEl.getBBox();
-      if (!bb || !isFinite(bb.width) || !isFinite(bb.height) ||
-          bb.width <= 0 || bb.height <= 0) return null;
-      return { x: bb.x, y: bb.y, w: bb.width, h: bb.height };
+      var have = bb && isFinite(bb.width) && isFinite(bb.height) &&
+        bb.width > 0 && bb.height > 0;
+      var x0 = have ? bb.x : Infinity, y0 = have ? bb.y : Infinity,
+          x1 = have ? bb.x + bb.width : -Infinity, y1 = have ? bb.y + bb.height : -Infinity;
+      for (var cb = 0; cb < clipBoxes.length; cb++) {
+        var q = clipBoxes[cb];
+        if (q.x < x0) x0 = q.x;
+        if (q.y < y0) y0 = q.y;
+        if (q.x + q.w > x1) x1 = q.x + q.w;
+        if (q.y + q.h > y1) y1 = q.y + q.h;
+      }
+      if (!isFinite(x0) || !isFinite(y0) || !(x1 > x0) || !(y1 > y0)) return null;
+      return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
     } catch (e) { return null; }
     finally {
-      for (var j = 0; j < styles.length; j++) {
-        if (styles[j] === null) targets[j].removeAttribute("style");
-        else targets[j].setAttribute("style", styles[j]);
+      for (var j = restore.length - 1; j >= 0; j--) {
+        if (restore[j].style === null) restore[j].el.removeAttribute("style");
+        else restore[j].el.setAttribute("style", restore[j].style);
       }
     }
+  }
+  // The visible boxes, in the root svg's user space, of the outermost
+  // elements that carry a single-rectangle clip; each such element is
+  // handed to hide() so the root measurement leaves it out. When the clip
+  // or the element's placement cannot be read, the element stays in and
+  // is measured whole, as before.
+  function clippedInkBoxes(svgEl, hide) {
+    var out = [];
+    if (typeof svgEl.getScreenCTM !== "function") return out;
+    var rootCtm = svgEl.getScreenCTM();
+    if (!rootCtm) return out;
+    var inv = rootCtm.inverse();
+    var list = svgEl.querySelectorAll("[clip-path]");
+    var hidden = [];
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i], inside = false;
+      for (var h = 0; h < hidden.length; h++) if (hidden[h].contains(el)) { inside = true; break; }
+      if (inside) continue;
+      var m = /url\(\s*["']?#([^"')\s]+)["']?\s*\)/.exec(el.getAttribute("clip-path") || "");
+      var cp = null;
+      if (m) {
+        var cps = svgEl.querySelectorAll("clipPath");
+        for (var c = 0; c < cps.length; c++) if (cps[c].id === m[1]) { cp = cps[c]; break; }
+      }
+      if (!cp || (cp.getAttribute("clipPathUnits") || "userSpaceOnUse") !== "userSpaceOnUse") continue;
+      if (cp.children.length !== 1 || cp.children[0].tagName.toLowerCase() !== "rect" ||
+          cp.children[0].getAttribute("transform")) continue;
+      var r = cp.children[0];
+      var cx = parseFloat(r.getAttribute("x") || "0"), cy = parseFloat(r.getAttribute("y") || "0"),
+          cw = parseFloat(r.getAttribute("width")), ch = parseFloat(r.getAttribute("height"));
+      if (!isFinite(cx) || !isFinite(cy) || !(cw >= 0) || !(ch >= 0)) continue;
+      var ebb, ectm;
+      try { ebb = el.getBBox(); ectm = el.getScreenCTM(); } catch (e) { continue; }
+      if (!ebb || !ectm) continue;
+      // The clip applies in the referencing element's user space, the same
+      // space its getBBox reports in.
+      var ix0 = Math.max(ebb.x, cx), iy0 = Math.max(ebb.y, cy);
+      var ix1 = Math.min(ebb.x + ebb.width, cx + cw), iy1 = Math.min(ebb.y + ebb.height, cy + ch);
+      hidden.push(el);
+      hide(el);
+      if (!(ix1 > ix0) || !(iy1 > iy0)) continue;   // nothing of it shows
+      var mm = inv.multiply(ectm);
+      var px = [], py = [], corners = [[ix0, iy0], [ix1, iy0], [ix0, iy1], [ix1, iy1]];
+      for (var k = 0; k < 4; k++) {
+        px.push(mm.a * corners[k][0] + mm.c * corners[k][1] + mm.e);
+        py.push(mm.b * corners[k][0] + mm.d * corners[k][1] + mm.f);
+      }
+      var bx0 = Math.min.apply(null, px), by0 = Math.min.apply(null, py);
+      out.push({ x: bx0, y: by0, w: Math.max.apply(null, px) - bx0, h: Math.max.apply(null, py) - by0 });
+    }
+    return out;
   }
   function liveChartSvg() {
     var host = hostEl();

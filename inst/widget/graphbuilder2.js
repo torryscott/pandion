@@ -3720,8 +3720,25 @@
 
     function fmt(v, step) {
         if (!isFinite(v)) return "";
-        if (Math.abs(v) < 1e-12) return "0";
-        if (!isFinite(step) || step <= 0) return String(+(+v).toPrecision(12));
+        if (!isFinite(step) || step <= 0) {
+            if (Math.abs(v) < 1e-12) return "0";
+            return String(+(+v).toPrecision(12));
+        }
+        // Zero relative to the step, so ticks 1e-13 apart are not all "0".
+        if (Math.abs(v) < step * 1e-9) return "0";
+        // Steps below 1e-4 print in scientific notation with one shared
+        // power of ten: "0.000000000003" next to "0.000000000004" ran into
+        // each other on a default-sized chart (Dec 2026 graphical accuracy
+        // audit, GA-05). The mantissa keeps as many decimals as the step
+        // needs, so 2.5e-7 stays distinct from 2e-7 and 3e-7.
+        if (step < 1e-4) {
+            var ex = Math.floor(Math.log(step) / Math.LN10 + 1e-9);
+            var unit = Math.pow(10, ex), ms = step / unit, mdp = 0;
+            while (mdp < 6 && Math.abs(+ms.toFixed(mdp) - ms) > ms * 1e-9) mdp++;
+            var mant = (v / unit).toFixed(mdp);
+            if (/^-?0(\.0*)?$/.test(mant)) return "0";
+            return mant + "e" + ex;
+        }
         // Whole numbers only for a whole-number step: a typed step of 2.5
         // used to print its ticks 0, 3, 5, 8 (Dec 2026 outside review,
         // issue 04) - right bars, wrong numbers, in the SVG too. A
@@ -3946,11 +3963,30 @@
         return { w: _distNice125(Math.round(w / step)) * step, step: step,
                  min: min, max: max };
     }
+    // An interior edge as the shortest decimal within 1e-12 of the span of
+    // where arithmetic put it: -0.3 + 1/10 is -0.19999999999999998, which
+    // put -0.2 in the bin labelled "-0.3 to <-0.2" (GA-04). Data typed as
+    // -0.2 parse to exactly the double the snapped edge is.
+    function _distSnapEdge(e, span) {
+        if (!isFinite(e)) return e;
+        var tol = Math.abs(span) * 1e-12;
+        for (var p = 1; p <= 17; p++) {
+            var c = Number(e.toPrecision(p));
+            if (Math.abs(c - e) <= tol) return c;
+        }
+        return e;
+    }
     function _distBinEdges(lo, hi, nBins, binWidth, bars) {
         var edges = [], i;
         if (typeof binWidth === "number" && binWidth > 0) {
             var start = Math.floor(lo / binWidth) * binWidth;
-            for (var x = start; x < hi + binWidth * 0.5; x += binWidth) edges.push(x);
+            // From the index, not accumulated: repeated += drifts, and a
+            // drifted edge moves values between bins (GA-04).
+            for (var bk = 0; bk < 100000; bk++) {
+                var x = bk ? _distSnapEdge(start + bk * binWidth, binWidth) : start;
+                if (!(x < hi + binWidth * 0.5)) break;
+                edges.push(x);
+            }
             if (edges.length < 2) edges = [lo, hi];
             return edges;
         }
@@ -3984,20 +4020,38 @@
             }
         }
         var nb = Math.max(1, Math.round(nBins > 0 ? nBins : 30));
-        var span = (hi - lo) || 1, w = span / nb;
-        for (i = 0; i <= nb; i++) edges.push(lo + i * w);
+        var span = (hi - lo) || 1;
+        // Each edge as lo + span * i / nb, dividing LAST, and the final
+        // edge exactly the requested end. lo + i * (span / nb) put the
+        // 11th edge of 0-15 at 14.999999999999998, so 15 fell outside the
+        // histogram (GA-03), and put 0.3 just above 3 tenths, so 0.3 was
+        // counted in the bin labelled "0.2 to <0.3" (GA-04). Dec 2026
+        // graphical accuracy audit.
+        edges.push(lo);
+        for (i = 1; i < nb; i++) edges.push(_distSnapEdge(lo + (span * i) / nb, span));
+        edges.push(lo + span);
         return edges;
     }
     function _distBinCounts(values, edges) {
         var nb = edges.length - 1, counts = new Array(nb), i;
         for (i = 0; i < nb; i++) counts[i] = 0;
         if (!Array.isArray(values) || nb < 1) return counts;
-        var lo = edges[0], hi = edges[nb], w = (hi - lo) / nb;
+        var lo = edges[0], hi = edges[nb];
+        // Membership is read against the edges themselves, half-open
+        // [edge, next edge) with the last bin closed, so every count
+        // matches the interval its label prints. Dividing by the width
+        // and flooring disagreed with the edges for decimal data (0.3 /
+        // 0.1 is 2.9999999999999996), leaving empty and doubled bins in
+        // a uniform sequence (GA-04).
         for (i = 0; i < values.length; i++) {
             var v = values[i]; if (typeof v !== "number" || !isFinite(v)) continue;
             if (v < lo || v > hi) continue;
-            var bi = Math.floor((v - lo) / w); if (bi < 0) bi = 0; if (bi >= nb) bi = nb - 1;
-            counts[bi]++;
+            var a = 0, b = nb - 1;
+            while (a < b) {
+                var m = (a + b + 1) >> 1;
+                if (v >= edges[m]) a = m; else b = m - 1;
+            }
+            counts[a]++;
         }
         return counts;
     }
@@ -7417,6 +7471,15 @@
                     // min so the left tail is never clipped. (qq is handled in the branch
                     // above — its theoretical-quantile axis is symmetric about 0.)
                     xMin = _vMin < 0 ? _vMin - _xp : 0; xMax = _vMax + _xp; xStep = niceTickStep(xMin, xMax, 6);
+                    // The user's X range decides the bins BEFORE the
+                    // automatic Y is sized from them. Sized from the data's
+                    // own range, then binned over 0-100, a bar of 20 stood
+                    // against a ceiling of 4.32 (GA-02).
+                    var _xMinFixed = data.xMinOverride === true && typeof data.xMin === "number" && isFinite(data.xMin);
+                    var _xMaxFixed = data.xMaxOverride === true && typeof data.xMax === "number" && isFinite(data.xMax);
+                    if (_xMinFixed) xMin = data.xMin;
+                    if (_xMaxFixed) xMax = data.xMax;
+                    if (xMax <= xMin) xMax = xMin + Math.max(1, Math.abs(xMin) || 1);
                     if (_distType === "ecdf") { yMin = 0; yMax = 1; yStep = niceTickStep(0, 1, 5); }
                     else {
                         var _yTop = 0;
@@ -48871,10 +48934,39 @@
                     var _scPointOutlineW = (typeof data.pointOutlineWidth === "number" && data.pointOutlineWidth > 0)
                         ? data.pointOutlineWidth : 0;
                     var _scClipR = (_scPointSize / 2) + (_scPointOutlineW / 2) + 1;
-                    for (var _scSi = 0; _scSi < _scMaxN; _scSi++) {
+                    // Join by PERSON, not by position. Each cell drops its
+                    // missing scores, so after a gap the k-th value of one
+                    // measure and the k-th of the next belong to different
+                    // rows, and six of nine lines joined different people
+                    // (Dec 2026 graphical accuracy audit, GA-01). When every
+                    // cell carries its case ids (or row ids), a subject is
+                    // an id and each cell is looked up by it; otherwise the
+                    // old positional pairing stands.
+                    var _scKeyed = _scCells.length > 0, _scIdx = [], _scKeys = [], _scSeen = {};
+                    for (var _scK = 0; _scK < _scCells.length && _scKeyed; _scK++) {
+                        var _scKc = _scCells[_scK];
+                        var _scKv = _scKc._origValues || _scKc.values;
+                        var _scKid = Array.isArray(_scKc.caseIds) ? _scKc.caseIds
+                            : (Array.isArray(_scKc.rowIds) ? _scKc.rowIds : null);
+                        if (!_scKid || !Array.isArray(_scKv) || _scKid.length !== _scKv.length) { _scKeyed = false; break; }
+                        var _scMap = {};
+                        for (var _scKj = 0; _scKj < _scKid.length; _scKj++) {
+                            var _scKey = "k" + String(_scKid[_scKj]);
+                            if (!(_scKey in _scMap)) _scMap[_scKey] = _scKj;
+                            if (!_scSeen[_scKey]) { _scSeen[_scKey] = 1; _scKeys.push(_scKey); }
+                        }
+                        _scIdx.push(_scMap);
+                    }
+                    var _scSubjects = _scKeyed ? _scKeys.length : _scMaxN;
+                    for (var _scSi = 0; _scSi < _scSubjects; _scSi++) {
                         var _scPts = [];
                         for (var _scCi = 0; _scCi < _scCells.length; _scCi++) {
                             var _scCell = _scCells[_scCi];
+                            var _scJ = _scSi;
+                            if (_scKeyed) {
+                                _scJ = _scIdx[_scCi][_scKeys[_scSi]];
+                                if (_scJ == null) continue;
+                            }
                             // Use _origValues so hidden-point
                             // filtering doesn't shift indices.
                             // (Pre-processing replaces .values
@@ -48884,13 +48976,13 @@
                             var _scVals = _scCell._origValues ||
                                           _scCell.values;
                             var _scVal = (Array.isArray(_scVals) &&
-                                          _scVals.length > _scSi)
-                                ? _scVals[_scSi] : NaN;
+                                          _scVals.length > _scJ)
+                                ? _scVals[_scJ] : NaN;
                             if (!isFinite(_scVal)) continue;
                             if (typeof _isPointHidden === "function" &&
                                 _isPointHidden(_scCell.x,
                                                _scCell.group || "",
-                                               _scSi)) continue;
+                                               _scJ)) continue;
                             var _scCoord = _scCellCoord[_scCi];
                             if (_scCoord == null) continue;
                             // Apply the same per-subject offset
@@ -48905,9 +48997,9 @@
                             // points off).
                             var _scOff = 0;
                             if (_scCell._pointOffsets &&
-                                typeof _scCell._pointOffsets[_scSi] === "number" &&
-                                isFinite(_scCell._pointOffsets[_scSi])) {
-                                _scOff = _scCell._pointOffsets[_scSi];
+                                typeof _scCell._pointOffsets[_scJ] === "number" &&
+                                isFinite(_scCell._pointOffsets[_scJ])) {
+                                _scOff = _scCell._pointOffsets[_scJ];
                             }
                             var _scPx, _scPy;
                             if (horizontal) {
