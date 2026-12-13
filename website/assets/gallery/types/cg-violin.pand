@@ -1,0 +1,264 @@
+{
+ "kind": "pandion-plots-project",
+ "formatVersion": 3,
+ "savedAt": "2026-12-08T02:59:26.612Z",
+ "app": "pandion-plots-standalone",
+ "appVersion": "3.3.0",
+ "appBuild": "2026-11-14T01:10Z b24c775",
+ "numericalChanges": [
+  "histogram-auto-bins-top-edge",
+  "cg-single-value-group-pooled-pairs",
+  "anova-effect-size-table-total",
+  "freq-pairwise-two-category-once",
+  "likert-means-own-codes",
+  "corrections-follow-test-menu",
+  "ptukey-df-scaled-grid",
+  "cg-posthoc-pooled-error-term",
+  "rm-posthoc-complete-subjects",
+  "ptukey-extreme-tail",
+  "facet-histogram-shared-bins",
+  "anova-residual-stability",
+  "rm-crossed-numeric-precision",
+  "facet-fit-populations",
+  "scatter-stats-unavailable",
+  "fit-extension-evaluates-model",
+  "literal-group-names",
+  "axis-tick-loop-guard",
+  "loess-direct-surface",
+  "direct-tail-probabilities",
+  "loess-band-residual-df",
+  "polynomial-scaled-qr",
+  "constant-sample-zero-variance",
+  "full-precision",
+  "computed-columns-full-precision",
+  "round-extreme-decimals",
+  "round-half-even",
+  "mwu-exact-large-n",
+  "spearman-as89"
+ ],
+ "libraries": {
+  "palettes": {},
+  "styles": {}
+ },
+ "project": {
+  "version": 5,
+  "savedAt": "2026-12-08T02:59:26.612Z",
+  "id": "pmxe41xgt4tc0a8",
+  "name": "Dose response study",
+  "sourceUrl": "",
+  "setupUrl": "",
+  "charts": [
+   {
+    "id": "c1",
+    "name": "Chart 1",
+    "module": "plotbuilder",
+    "roles": {
+     "plotbuilder": {
+      "xvar": "condition",
+      "yvar": "score",
+      "groupVar": "site"
+     },
+     "distplotbuilder": {
+      "var": "score"
+     },
+     "xyplotbuilder": {
+      "xvar": "hours",
+      "yvar": "score"
+     },
+     "freqplotbuilder": {
+      "var": "condition"
+     },
+     "corrplotbuilder": {
+      "vars": [
+       "score",
+       "hours"
+      ]
+     }
+    },
+    "options": {
+     "plotbuilder": {
+      "graphType": "violin"
+     }
+    },
+    "styleStamp": false
+   }
+  ],
+  "pinboards": [
+   {
+    "id": "b1",
+    "name": "Section 1",
+    "pins": []
+   }
+  ],
+  "activeChart": "c1",
+  "ui": {
+   "dataOpen": false,
+   "workspace": "chart",
+   "lastChart": "c1",
+   "lastLayout": null,
+   "columnWidths": {},
+   "collapsedBoards": {}
+  },
+  "table": {
+   "name": "sample-dose-response",
+   "order": [
+    "condition",
+    "score",
+    "hours",
+    "site"
+   ],
+   "raw": {
+    "condition": [
+     "Control",
+     "Control",
+     "Control",
+     "Control",
+     "Control",
+     "Control",
+     "Control",
+     "Control",
+     "Low dose",
+     "Low dose",
+     "Low dose",
+     "Low dose",
+     "Low dose",
+     "Low dose",
+     "Low dose",
+     "Low dose",
+     "High dose",
+     "High dose",
+     "High dose",
+     "High dose",
+     "High dose",
+     "High dose",
+     "High dose",
+     "High dose"
+    ],
+    "score": [
+     "61",
+     "55",
+     "68",
+     "58",
+     "64",
+     "52",
+     "59",
+     "66",
+     "70",
+     "74",
+     "66",
+     "79",
+     "72",
+     "68",
+     "77",
+     "71",
+     "82",
+     "88",
+     "79",
+     "91",
+     "84",
+     "77",
+     "86",
+     "90"
+    ],
+    "hours": [
+     "3.1",
+     "2.2",
+     "4.6",
+     "2.9",
+     "3.8",
+     "1.8",
+     "3.0",
+     "4.1",
+     "4.4",
+     "5.1",
+     "3.6",
+     "5.8",
+     "4.7",
+     "3.9",
+     "5.5",
+     "4.5",
+     "6.1",
+     "7.2",
+     "5.7",
+     "7.8",
+     "6.4",
+     "5.3",
+     "6.8",
+     "7.5"
+    ],
+    "site": [
+     "East",
+     "West",
+     "East",
+     "West",
+     "East",
+     "West",
+     "East",
+     "West",
+     "East",
+     "West",
+     "East",
+     "West",
+     "East",
+     "West",
+     "East",
+     "West",
+     "East",
+     "West",
+     "East",
+     "West",
+     "East",
+     "West",
+     "East",
+     "West"
+    ]
+   },
+   "types": {
+    "condition": "nominal",
+    "score": "continuous",
+    "hours": "continuous",
+    "site": "nominal"
+   },
+   "declaredLevels": null,
+   "edited": false,
+   "levelOrderDefaults": {},
+   "excluded": {},
+   "caseIds": [
+    "case-mxe41xgt-p",
+    "case-mxe41xgt-q",
+    "case-mxe41xgt-r",
+    "case-mxe41xgt-s",
+    "case-mxe41xgt-t",
+    "case-mxe41xgt-u",
+    "case-mxe41xgt-v",
+    "case-mxe41xgt-w",
+    "case-mxe41xgt-x",
+    "case-mxe41xgt-y",
+    "case-mxe41xgt-z",
+    "case-mxe41xgt-10",
+    "case-mxe41xgt-11",
+    "case-mxe41xgt-12",
+    "case-mxe41xgt-13",
+    "case-mxe41xgt-14",
+    "case-mxe41xgt-15",
+    "case-mxe41xgt-16",
+    "case-mxe41xgt-17",
+    "case-mxe41xgt-18",
+    "case-mxe41xgt-19",
+    "case-mxe41xgt-1a",
+    "case-mxe41xgt-1b",
+    "case-mxe41xgt-1c"
+   ],
+   "excludedRows": {},
+   "filters": [],
+   "computed": {},
+   "importedFormulas": {},
+   "importedFilters": [],
+   "missingTokens": [
+    "NA"
+   ],
+   "missingTokensByCol": {},
+   "sourceNames": {}
+  }
+ }
+}

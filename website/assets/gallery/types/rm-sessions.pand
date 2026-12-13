@@ -1,0 +1,268 @@
+{
+ "kind": "pandion-plots-project",
+ "formatVersion": 3,
+ "savedAt": "2026-12-08T03:00:01.482Z",
+ "app": "pandion-plots-standalone",
+ "appVersion": "3.3.0",
+ "appBuild": "2026-11-14T01:10Z b24c775",
+ "numericalChanges": [
+  "histogram-auto-bins-top-edge",
+  "cg-single-value-group-pooled-pairs",
+  "anova-effect-size-table-total",
+  "freq-pairwise-two-category-once",
+  "likert-means-own-codes",
+  "corrections-follow-test-menu",
+  "ptukey-df-scaled-grid",
+  "cg-posthoc-pooled-error-term",
+  "rm-posthoc-complete-subjects",
+  "ptukey-extreme-tail",
+  "facet-histogram-shared-bins",
+  "anova-residual-stability",
+  "rm-crossed-numeric-precision",
+  "facet-fit-populations",
+  "scatter-stats-unavailable",
+  "fit-extension-evaluates-model",
+  "literal-group-names",
+  "axis-tick-loop-guard",
+  "loess-direct-surface",
+  "direct-tail-probabilities",
+  "loess-band-residual-df",
+  "polynomial-scaled-qr",
+  "constant-sample-zero-variance",
+  "full-precision",
+  "computed-columns-full-precision",
+  "round-extreme-decimals",
+  "round-half-even",
+  "mwu-exact-large-n",
+  "spearman-as89"
+ ],
+ "libraries": {
+  "palettes": {},
+  "styles": {}
+ },
+ "project": {
+  "version": 5,
+  "savedAt": "2026-12-08T03:00:01.482Z",
+  "id": "pmxe42odozjv73r",
+  "name": "Reaction time practice",
+  "sourceUrl": "",
+  "setupUrl": "",
+  "charts": [
+   {
+    "id": "c1",
+    "name": "Chart 1",
+    "module": "rmplotbuilder",
+    "roles": {
+     "rmplotbuilder": {
+      "measures": [
+       "session1",
+       "session2",
+       "session3",
+       "session4"
+      ],
+      "betweenVar": "group"
+     },
+     "corrplotbuilder": {
+      "vars": [
+       "session1",
+       "session2",
+       "session3",
+       "session4"
+      ]
+     },
+     "distplotbuilder": {
+      "var": "session1",
+      "groupVar": "group"
+     },
+     "plotbuilder": {
+      "xvar": "group",
+      "yvar": "session4"
+     }
+    },
+    "options": {
+     "rmplotbuilder": {
+      "graphType": "line"
+     }
+    },
+    "styleStamp": false
+   }
+  ],
+  "pinboards": [
+   {
+    "id": "b1",
+    "name": "Section 1",
+    "pins": []
+   }
+  ],
+  "activeChart": "c1",
+  "ui": {
+   "dataOpen": false,
+   "workspace": "chart",
+   "lastChart": "c1",
+   "lastLayout": null,
+   "columnWidths": {},
+   "collapsedBoards": {}
+  },
+  "table": {
+   "name": "sample-practice-sessions",
+   "order": [
+    "person",
+    "group",
+    "session1",
+    "session2",
+    "session3",
+    "session4"
+   ],
+   "raw": {
+    "person": [
+     "p01",
+     "p02",
+     "p03",
+     "p04",
+     "p05",
+     "p06",
+     "p07",
+     "p08",
+     "p09",
+     "p10",
+     "p11",
+     "p12",
+     "p13",
+     "p14",
+     "p15",
+     "p16"
+    ],
+    "group": [
+     "Massed",
+     "Massed",
+     "Massed",
+     "Massed",
+     "Massed",
+     "Massed",
+     "Massed",
+     "Massed",
+     "Spaced",
+     "Spaced",
+     "Spaced",
+     "Spaced",
+     "Spaced",
+     "Spaced",
+     "Spaced",
+     "Spaced"
+    ],
+    "session1": [
+     "412",
+     "455",
+     "398",
+     "471",
+     "433",
+     "409",
+     "462",
+     "425",
+     "418",
+     "447",
+     "402",
+     "466",
+     "429",
+     "414",
+     "458",
+     "436"
+    ],
+    "session2": [
+     "395",
+     "441",
+     "377",
+     "459",
+     "418",
+     "401",
+     "444",
+     "412",
+     "386",
+     "409",
+     "371",
+     "428",
+     "396",
+     "379",
+     "421",
+     "402"
+    ],
+    "session3": [
+     "381",
+     "430",
+     "369",
+     "444",
+     "402",
+     "388",
+     "437",
+     "399",
+     "358",
+     "377",
+     "344",
+     "394",
+     "366",
+     "351",
+     "388",
+     "372"
+    ],
+    "session4": [
+     "372",
+     "424",
+     "358",
+     "438",
+     "396",
+     "379",
+     "428",
+     "391",
+     "334",
+     "351",
+     "319",
+     "366",
+     "341",
+     "327",
+     "359",
+     "347"
+    ]
+   },
+   "types": {
+    "person": "id",
+    "group": "nominal",
+    "session1": "continuous",
+    "session2": "continuous",
+    "session3": "continuous",
+    "session4": "continuous"
+   },
+   "declaredLevels": null,
+   "edited": false,
+   "levelOrderDefaults": {},
+   "excluded": {},
+   "caseIds": [
+    "case-mxe42odo-p",
+    "case-mxe42odo-q",
+    "case-mxe42odo-r",
+    "case-mxe42odo-s",
+    "case-mxe42odo-t",
+    "case-mxe42odo-u",
+    "case-mxe42odo-v",
+    "case-mxe42odo-w",
+    "case-mxe42odo-x",
+    "case-mxe42odo-y",
+    "case-mxe42odo-z",
+    "case-mxe42odo-10",
+    "case-mxe42odo-11",
+    "case-mxe42odo-12",
+    "case-mxe42odo-13",
+    "case-mxe42odo-14"
+   ],
+   "excludedRows": {},
+   "filters": [],
+   "computed": {},
+   "importedFormulas": {},
+   "importedFilters": [],
+   "missingTokens": [
+    "NA"
+   ],
+   "missingTokensByCol": {},
+   "sourceNames": {}
+  }
+ }
+}
