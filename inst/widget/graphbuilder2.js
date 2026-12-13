@@ -2427,7 +2427,15 @@
         formatP: function (p) {
             if (!isFinite(p)) return "p = —";
             if (p < 0.001) return "p < .001";
-            return "p = " + p.toFixed(3).replace(/^0/, "");
+            // RP-11 (reporting audit, Dec 2026): .0496 and .0504 both printed
+            // .050, one significant and one not, so a pasted table could not
+            // show the decision its brackets drew. A p that rounds ONTO a
+            // conventional threshold without equalling it gets the digits
+            // that show which side it is on.
+            var d = 3, s3 = p.toFixed(3), TH = [0.1, 0.05, 0.01, 0.001];
+            while (d < 6 && TH.indexOf(Number(p.toFixed(d))) !== -1 &&
+                   TH.indexOf(p) === -1) { d++; s3 = p.toFixed(d); }
+            return "p = " + s3.replace(/^0/, "");
         },
         // Star-coded significance.
         // Thresholds default to standard ***/.001 **/.01 */.05.
@@ -10856,10 +10864,14 @@
         // label instead via the levels arrays below.
         function _xyFmtNum(v) {
             if (typeof v !== "number" || !isFinite(v)) return "—";
-            if (Math.abs(v - Math.round(v)) < 1e-9) {
+            // RP-06: the near-integer snap used an absolute 1e-9, so an X of
+            // 1e-11 read as 0, and four significant figures printed 1000.01
+            // as 1000. The snap is now relative and values from 1000 up get
+            // six figures, as the bar readout does.
+            if (v === Math.round(v) ||
+                (Math.abs(v) >= 1 && Math.abs(v - Math.round(v)) < Math.abs(v) * 1e-12))
                 return String(Math.round(v));
-            }
-            return String(+v.toPrecision(4));
+            return String(+v.toPrecision(Math.abs(v) >= 1000 ? 6 : 4));
         }
         // Position the tooltip near (clientX, clientY). Flips to
         // the left of the cursor when the natural right-anchor
@@ -10926,7 +10938,11 @@
         function _tipNum(v) {
             v = +v;
             if (!isFinite(v)) return "";
-            if (Math.abs(v) >= 1000) return String(Math.round(v));
+            // RP-06: from 1000 up this printed whole numbers, so means of
+            // 1000.035 and 1000.065 and both ends of their intervals all read
+            // 1000. Six significant figures there keeps them apart and
+            // still prints whole numbers as whole numbers.
+            if (Math.abs(v) >= 1000) return (+v.toPrecision(6)).toString();
             return (+v.toPrecision(4)).toString();
         }
         function _tipLine(label, value) {
@@ -12656,8 +12672,14 @@
                 // was spoken for histograms, box plots and median charts,
                 // which draw none.
                 var _ebGt = String(d.graphType || "");
+                // RP-07: nor when the error bars are hidden, or when no cell
+                // has the two values an error bar needs.
                 var _ebDrawn = (_ebGt === "bar" || _ebGt === "line" || _ebGt === "dot") &&
-                    d.freqMode !== true && d.summaryFunc !== "median";
+                    d.freqMode !== true && d.summaryFunc !== "median" &&
+                    !(Array.isArray(d.hiddenElements) && d.hiddenElements.indexOf("errorBars") !== -1) &&
+                    (!Array.isArray(d.bars) || d.bars.some(function (_eb) {
+                        return _eb && typeof _eb.se === "number" && _eb.se > 0 && (_eb.n == null || _eb.n >= 2);
+                    }));
                 if (_ebName && _ebDrawn) {
                     // Repeated measures draws within-subject bars by default
                     // (Nov 2026, the statistical review): say so, and on a
@@ -45852,10 +45874,28 @@
                                 }
                             });
                             hit.addEventListener("mousemove", function (ev) {
+                                // RP-10: the active method's symbol, not r for
+                                // every method. RP-04: a variable against
+                                // itself is not a test - no p value, and no
+                                // coefficient when the variable has no
+                                // variation (fewer than 2 distinct values).
+                                var _cm = (typeof data.corrMethod === "string" && data.corrMethod) || "pearson";
+                                var _cSym = _cm === "spearman" ? "\u03c1" : _cm === "kendall" ? "\u03c4-b" : "r";
+                                if (vaL === vbL) {
+                                    _xyTooltipShow(
+                                        "<div style='font-weight:600;margin-bottom:2px;'>"
+                                        + _crEsc(dispVar(vaL)) + " \u00d7 " + _crEsc(dispVar(vbL)) + "</div>"
+                                        + (_corrVarHasSpread(vaL)
+                                            ? "<div>Same variable: 1 by definition, not a test</div>"
+                                            : "<div>Undefined: this variable has no variation</div>")
+                                        + (nn2 != null ? "<div>n = " + nn2 + "</div>" : ""),
+                                        ev.clientX, ev.clientY);
+                                    return;
+                                }
                                 _xyTooltipShow(
                                     "<div style='font-weight:600;margin-bottom:2px;'>"
                                     + _crEsc(dispVar(vaL)) + " \u00d7 " + _crEsc(dispVar(vbL)) + "</div>"
-                                    + "<div>r = " + fmtR(rr) + "</div>"
+                                    + "<div>" + _cSym + " = " + fmtR(rr) + "</div>"
                                     + (_crAdjMap
                                         ? "<div>p (" + _corrPAdjLabel() + ") " + fmtP(pp) + "</div>"
                                           + (ppRaw != null && ppRaw !== pp
@@ -54309,6 +54349,27 @@
         // significance chrome waits for the echo. Returns a fresh cells
         // array, or null when the payload ships no corrRaw (size-gated
         // R-side; the switch stays R-bound on big data).
+        // RP-04: does this matrix variable vary at all? A self-correlation
+        // of 1 is only defined for a variable with at least two different
+        // values. From corrRaw when shipped; otherwise from whether any of
+        // its pairs produced a coefficient (no evidence either way reads as
+        // defined, the old display).
+        function _corrVarHasSpread(v) {
+            var vars = Array.isArray(data.corrVars) ? data.corrVars : [];
+            var vi = vars.indexOf(v);
+            var raw = data.corrRaw;
+            if (vi >= 0 && Array.isArray(raw) && Array.isArray(raw[vi])) {
+                var first = null;
+                for (var i = 0; i < raw[vi].length; i++) {
+                    var x = raw[vi][i];
+                    if (typeof x !== "number" || !isFinite(x)) continue;
+                    if (first === null) first = x;
+                    else if (x !== first) return true;
+                }
+                return false;
+            }
+            return true;
+        }
         function _corrComputeCellsClient(method) {
             var raw = data.corrRaw, vars = data.corrVars;
             if (!Array.isArray(raw) || !Array.isArray(vars) ||
@@ -56772,8 +56833,13 @@
                 .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
         }
         function _stNum(v, d) {
-            return (typeof v === "number" && isFinite(v))
-                ? v.toFixed(d == null ? 2 : d) : "—";
+            if (!(typeof v === "number" && isFinite(v))) return "—";
+            // RP-05 (reporting audit, Dec 2026): two decimals turned every
+            // nonzero value below .005 into 0.00, so two groups measured in
+            // small units copied as identical zeros with zero spread. Such
+            // values keep three significant figures instead.
+            if (d == null && v !== 0 && Math.abs(v) < 0.005) return v.toPrecision(3);
+            return v.toFixed(d == null ? 2 : d);
         }
         function _stStrip0(v, d) {
             return (typeof v === "number" && isFinite(v))
@@ -59540,6 +59606,65 @@
                 // 99% CI bars are drawn), matching the Descriptives table.
                 var _ciP = (data.errorBarType === "ci99") ? 99 : 95;
                 var _ciAlpha = (data.errorBarType === "ci99") ? 0.01 : 0.05;
+                // RP-02/RP-03 (reporting audit, Dec 2026): the within-subject
+                // SE straight from the Cousineau-Morey normalized scores, per
+                // bar. It used to be recovered by dividing the drawn
+                // half-width by the interval multiplier, which turned into a
+                // zero SE (and a zero-width CI) whenever no error bar is
+                // drawn, as on a median chart. Needs each bar's subject ids;
+                // returns null otherwise and the old recovery stays.
+                var _rmWithinSE = (function () {
+                    if (data.isRepeatedMeasures !== true || data.errorBarMethod !== "within") return null;
+                    if (Array.isArray(data.pivotFactors) && data.pivotFactors.length > 0) return null;
+                    var sep = (typeof data.facetSeparator === "string") ? data.facetSeparator : "";
+                    var fLv = Array.isArray(data.facetLevels) ? data.facetLevels : [];
+                    var cells = {}, keys = [], obs = [], i2, j2;
+                    for (i2 = 0; i2 < bars.length; i2++) {
+                        var b2 = bars[i2];
+                        if (!b2) { obs.push(null); continue; }
+                        var src = Array.isArray(b2._origValues) ? b2._origValues : b2.values;
+                        var ids = b2.rowIds;
+                        if (!Array.isArray(src) || !Array.isArray(ids) || ids.length !== src.length) return null;
+                        var hs = _gb2PtsExcluded() ? _hiddenSetForBar(b2) : null;
+                        var list = [];
+                        for (j2 = 0; j2 < src.length; j2++) {
+                            if (hs && hs[j2]) continue;
+                            if (typeof src[j2] !== "number" || !isFinite(src[j2])) continue;
+                            list.push({ id: String(ids[j2]), v: src[j2] });
+                        }
+                        obs.push(list);
+                        var fac = (typeof b2.facet === "string" && b2.facet.length) ? b2.facet
+                            : (sep && typeof b2.x === "string") ? _gb2FacetOfKey(b2.x, sep, fLv) : "";
+                        var key = String(fac || "") + "\u001F" + (typeof b2.group === "string" ? b2.group : "");
+                        if (!cells[key]) { cells[key] = []; keys.push(key); }
+                        cells[key].push(i2);
+                    }
+                    var out = new Array(bars.length);
+                    for (var c2 = 0; c2 < keys.length; c2++) {
+                        var idxs = cells[keys[c2]], k2 = idxs.length;
+                        var subj = {}, gS = 0, gN = 0;
+                        for (i2 = 0; i2 < idxs.length; i2++) {
+                            var L = obs[idxs[i2]];
+                            for (j2 = 0; j2 < L.length; j2++) {
+                                var sm = subj[L[j2].id] || (subj[L[j2].id] = { s: 0, c: 0 });
+                                sm.s += L[j2].v; sm.c++; gS += L[j2].v; gN++;
+                            }
+                        }
+                        var grand = gN ? gS / gN : 0;
+                        var morey = k2 >= 2 ? Math.sqrt(k2 / (k2 - 1)) : 1;
+                        for (i2 = 0; i2 < idxs.length; i2++) {
+                            var L2 = obs[idxs[i2]], norm = [];
+                            for (j2 = 0; j2 < L2.length; j2++) {
+                                var sm2 = subj[L2[j2].id];
+                                norm.push(L2[j2].v - sm2.s / sm2.c + grand);
+                            }
+                            out[idxs[i2]] = norm.length >= 2
+                                ? Math.sqrt(_gb2Stats.variance(norm)) * morey / Math.sqrt(norm.length)
+                                : NaN;
+                        }
+                    }
+                    return out;
+                })();
                 for (var bi = 0; bi < bars.length; bi++) {
                     var b = bars[bi];
                     if (!b || !Array.isArray(b.values)) continue;
@@ -59554,7 +59679,9 @@
                     var _seNum = NaN;
                     if (mo.n >= 2 && isFinite(mo.sd)) {
                         var _ebT = data.errorBarType || "se";
-                        if (data.isRepeatedMeasures === true &&
+                        if (_rmWithinSE && _ebT !== "none") {
+                            _seNum = _rmWithinSE[bi];
+                        } else if (data.isRepeatedMeasures === true &&
                             data.errorBarMethod === "within" && _ebT !== "none") {
                             var _hw = (!_gb2PtsExcluded() && typeof b._origSE === "number") ? b._origSE : b.se;
                             var _km = (_ebT === "sd") ? Math.sqrt(mo.n)
@@ -60541,13 +60668,24 @@
                             }
                             var multiCell2 = bars.length > 1;
                             var bsSt = window.__gb2_binsSort || { key: "interval", dir: 1 };
-                            var bRows2 = [], bAttrs2 = [];
+                            var bRows2 = [], bAttrs2 = [], _binsOutside2 = 0;
                             for (var bc = 0; bc < bars.length; bc++) {
                                 var bb4 = bars[bc];
                                 if (!bb4 || !Array.isArray(bb4.values)) continue;
                                 var cnt2 = _distBinCounts(bb4.values, edges2);
                                 var tot2 = 0;
                                 for (var t5 = 0; t5 < cnt2.length; t5++) tot2 += cnt2[t5];
+                                // RP-09 (reporting audit, Dec 2026): the chart's
+                                // proportions are of ALL the cell's values, so
+                                // the table's are too. With a narrowed X range
+                                // the table divided by the values still in a
+                                // bin, and printed twice the share the chart
+                                // drew. Values outside every bin are counted
+                                // and named in the note below.
+                                var all2 = 0;
+                                for (var t6 = 0; t6 < bb4.values.length; t6++)
+                                    if (typeof bb4.values[t6] === "number" && isFinite(bb4.values[t6])) all2++;
+                                if (all2 > tot2) { _binsOutside2 += all2 - tot2; tot2 = all2; }
                                 var bg4 = (bb4.group == null) ? "" : String(bb4.group);
                                 var bfc4 = (typeof bb4.facet === "string") ? bb4.facet
                                     : _facetOf((typeof bb4.x === "string") ? bb4.x : "");
@@ -60606,6 +60744,11 @@
                                 _stTable(bCols2, bRows2, bAttrs2, true) +
                                 _stBtnRow(_stBtn("copybins", "Copy table", false)) +
                                 _stFoot("Class intervals mirror the chart's bins and X range. " +
+                                    (_binsOutside2 > 0
+                                        ? "% is of all values, as on the chart: " + _binsOutside2 +
+                                          (_binsOutside2 === 1 ? " value lies" : " values lie") +
+                                          " outside the X range and in no interval, so the percents add to less than 100. "
+                                        : "") +
                                     "Cumulative % always accumulates from the lowest interval " +
                                     "upward, whatever the sort. " + (_gb2PtsExcluded()
                                         ? "Values excluded in the data are left out; hidden groups stay "
@@ -61007,7 +61150,7 @@
                             (_aMS ? "p (" + _corrPAdjLabel() + ")" : "p"), "N"], strongRows, null, true)
                         : "") +
                     _stBtnRow(
-                        _stBtn("copymat", "Copy matrix (r values)", false)) +
+                        _stBtn("copymat", "Copy matrix (" + coefLbl + " values)", false)) +
                     _stFoot(nPairs + " variable pair" + (nPairs === 1 ? "" : "s") +
                         (isFinite(nMin) ? ", pairwise n from " + nMin + " to " + nMax : "") +
                         (_aMS
@@ -61058,11 +61201,18 @@
                             var mcc = cc[mi];
                             if (mcc) lut[mcc.a + "" + mcc.b] = mcc.r;
                         }
-                        var out = [""].concat(vars).join("\t") + "\n";
+                        // RP-10: the corner cell names the coefficient, so a
+                        // pasted matrix says what its numbers are; every
+                        // other cell stays a plain number.
+                        var _cpName = mCur3 === "spearman" ? "Spearman rho"
+                            : mCur3 === "kendall" ? "Kendall tau-b" : "Pearson r";
+                        var out = [_cpName].concat(vars).join("\t") + "\n";
                         for (var vi = 0; vi < vars.length; vi++) {
                             var row = [vars[vi]];
                             for (var vj = 0; vj < vars.length; vj++) {
-                                if (vi === vj) { row.push((1).toFixed(cDec)); continue; }
+                                // RP-04: undefined for a variable without
+                                // variation, so blank like any other missing r.
+                                if (vi === vj) { row.push(_corrVarHasSpread(vars[vi]) ? (1).toFixed(cDec) : ""); continue; }
                                 var rv2 = lut[vars[vi] + "" + vars[vj]];
                                 row.push((typeof rv2 === "number" && isFinite(rv2))
                                     ? rv2.toFixed(cDec).replace(/^(-?)0\./, "$1.") : "");
