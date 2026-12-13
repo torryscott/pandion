@@ -10265,6 +10265,60 @@
     }
     return out;
   }
+  // Statistics from the eligible-data build, point lists from the build that
+  // still holds the excluded values (see buildPayload). A cell is matched on
+  // its category, group and panel. A cell with nothing eligible is absent
+  // from the eligible build and so is not drawn at all, the same as when its
+  // values are blank: an excluded value can be marked, never summarized.
+  function noEligibleRowsMessage(mod, rr) {
+    var t = PROJECT.table;
+    var why = [];
+    if (t && t.filteredView)
+      why.push("the row filter (" + escHtml(filterSummaryText(t)) + ", " +
+               nRows(t.filteredView) + " of " + nRows(t) + " rows) is applied");
+    else if (t && Array.isArray(t.filters) && t.filters.length)
+      why.push("the row filter is applied");
+    if (t && tableHasExclusions(activeDataTable())) why.push("excluded values are left out");
+    var roles = [];
+    if (rr.groupVar || rr.betweenVar) roles.push("<strong>" + escHtml(rr.groupVar || rr.betweenVar) + "</strong>");
+    if (rr.facetVar) roles.push("<strong>" + escHtml(rr.facetVar) + "</strong>");
+    return "No rows are left to plot" +
+      (why.length ? " once " + why.join(" and ") : "") + "." +
+      (roles.length ? " Every row needs a value for " + roles.join(" and ") +
+       " while it is assigned." : "") +
+      " The chart returns when eligible rows do.";
+  }
+  function mergeExcludedPointValues(statRes, pointRes) {
+    var sc = statRes && statRes.channels, pc = pointRes && pointRes.channels;
+    if (!sc || !pc || !Array.isArray(sc.bars) || !Array.isArray(pc.bars)) return statRes;
+    var keyOf = function (b) {
+      return String(b.x == null ? "" : b.x) + "\u0000" +
+             String(b.group == null ? "" : b.group) + "\u0000" +
+             String(b.facet == null ? "" : b.facet);
+    };
+    var byKey = Object.create(null), i;
+    for (i = 0; i < pc.bars.length; i++)
+      if (pc.bars[i]) byKey[keyOf(pc.bars[i])] = pc.bars[i];
+    var POINT_LISTS = ["values", "rowIds", "caseIds", "sourceColumns"];
+    for (i = 0; i < sc.bars.length; i++) {
+      var b = sc.bars[i], src = b && byKey[keyOf(b)];
+      if (!src || !Array.isArray(src.values) || !Array.isArray(b.values) ||
+          src.values.length === b.values.length) continue;
+      for (var L = 0; L < POINT_LISTS.length; L++) {
+        var nm = POINT_LISTS[L];
+        if (Array.isArray(src[nm])) b[nm] = src[nm].slice();
+      }
+      // The engine still filters the excluded positions out of the value
+      // list (box, density, point overlay), but keeps these statistics.
+      b.statsExcludeHidden = true;
+    }
+    // Excluded values are disclosed as "N values excluded", never folded
+    // into the missing-values note, which counts genuinely missing cases.
+    // The note from the build that still holds them is that count.
+    if (Object.prototype.hasOwnProperty.call(pc, "missingNote"))
+      sc.missingNote = pc.missingNote;
+    return statRes;
+  }
   function buildPayload() {
     var mod = curModule();
     var tpl = window.PS_TEMPLATES && window.PS_TEMPLATES[mod];
@@ -10323,8 +10377,33 @@
           && !Object.prototype.hasOwnProperty.call(opts.spec, asK))
         payload[asK] = AUTO_SENTINEL_KEYS[asI][1];
     }
-    var res = MODULES[mod].build(tableForPointVisibility(mod, rr), rr, opts);
+    // CFG-01/03/04/05 (configuration audit, Dec 2026). The point view puts
+    // excluded values back so the chart can draw their slashed markers, and
+    // the engine used to re-derive every statistic from what was left. That
+    // re-derivation was a partial copy of the data layer: it kept a summary
+    // for a cell whose every value was excluded, dropped the difference
+    // adjustment, capped the 99% t value at 20 and could not redo the
+    // within-subject normalization. Now the numbers come from a build over
+    // the real (excluded) table, exactly as if the cells were blank, and the
+    // point view only lends each surviving cell its full value list so the
+    // markers can still be drawn.
+    var baseTable = activeDataTable();
+    var pointTable = tableForPointVisibility(mod, rr);
+    var res = MODULES[mod].build(pointTable, rr, opts);
     if (res.error) return { placeholder: res.error, fix: res.fix || null };
+    if (pointTable && baseTable && pointTable !== baseTable) {
+      var statRes = MODULES[mod].build(baseTable, rr, opts);
+      if (statRes.error) return { placeholder: statRes.error, fix: statRes.fix || null };
+      res = mergeExcludedPointValues(statRes, res);
+    }
+    // CFG-02/06: a chart whose filter, exclusions or role assignments leave
+    // no eligible case has nothing to draw. Say so instead of handing the
+    // engine an empty payload, which it skipped, leaving the previous figure
+    // on screen and in Export.
+    if ((mod === "plotbuilder" || mod === "rmplotbuilder" ||
+         mod === "distplotbuilder") && res.channels &&
+        Array.isArray(res.channels.bars) && !res.channels.bars.length)
+      return { placeholder: noEligibleRowsMessage(mod, rr) };
     // t3-60: what the BUILDER wrote, kept for the channel audit. Auditing the
     // merged payload instead proves nothing - the template is cloned first, so
     // every declared key is present there whether or not anything filled it,
@@ -40149,7 +40228,13 @@
       var group = bar.group == null ? "" : String(bar.group);
       // Never infer participants by dividing measurements. A future
       // payload without identities can still report measurements honestly.
-      if (!Array.isArray(ids) || ids.length !== bar.n ||
+      // A cell built from the eligible data keeps the excluded entries in
+      // its lists (for their markers) but not in n.
+      var hiddenHere = 0;
+      if (bar.statsExcludeHidden && Array.isArray(ids))
+        for (var hj = 0; hj < ids.length; hj++)
+          if (excluded[JSON.stringify([cat, group, hj])]) hiddenHere++;
+      if (!Array.isArray(ids) || ids.length - hiddenHere !== bar.n ||
           !Array.isArray(cols) || cols.length !== ids.length) return null;
       for (var j = 0; j < ids.length; j++) {
         if (hidden.length && excluded[JSON.stringify([cat, group, j])]) continue;
@@ -40187,7 +40272,10 @@
       // on 33 (a first-use walkthrough, Nov 2026). Repeated Measures already
       // leaves them out in repeatedCaseCounts.
       var excludedPts = Array.isArray(p.hiddenPoints) ? p.hiddenPoints.length : 0;
-      if (excludedPts && cells && !repeated) n = Math.max(0, n - excludedPts);
+      // A cell built from the eligible data (statsExcludeHidden, the
+      // configuration audit) already counts only what it used.
+      var flaggedCells = cells && p.bars.some(function (b) { return b && b.statsExcludeHidden; });
+      if (excludedPts && cells && !repeated && !flaggedCells) n = Math.max(0, n - excludedPts);
       var measures = repeated ? (rolesFor(c.module).measures || []) : [];
       var rmCounts = repeated ? repeatedCaseCounts(p, measures) : null;
       if (rmCounts)

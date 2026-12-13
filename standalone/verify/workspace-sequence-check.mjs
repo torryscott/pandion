@@ -56,7 +56,9 @@ try {
   async function verify(label) {
     const actual = JSON.parse(await page.evaluate(() => {
       const S = window.PS_SHELL, t = S.project.table;
-      const payload = S.buildPayload();
+      // No eligible row means no chart (configuration audit, Dec 2026):
+      // the payload is then absent, which is a sample of zero.
+      const payload = S.buildPayload() || { bars: [] };
       return JSON.stringify({ raw: t.raw, types: t.types, order:t.order, ids:t.caseIds,
         cellExcluded:t.caseIds.map((_,i)=>!!(t.excluded && t.excluded[Object.keys(t.raw).find(k=>k==='x'||k==='measurement')]
           && t.excluded[Object.keys(t.raw).find(k=>k==='x'||k==='measurement')][i])),

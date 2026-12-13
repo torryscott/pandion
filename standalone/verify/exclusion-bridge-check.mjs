@@ -103,7 +103,10 @@ const linked = await page.evaluate(caseId => {
 }, before.caseId);
 if (linked.rowExcluded || !linked.hoursCellExcluded || linked.conditionMissing ||
     linked.scoreMissing || !linked.hoursMissing ||
-    linked.chartN !== 2 || linked.projectedHidden.length !== 1 ||
+    // The payload now carries the cell's statistics over its ELIGIBLE
+    // values (configuration audit, Dec 2026), so A has n = 1; the excluded
+    // value still rides the point lists for its marker.
+    linked.chartN !== 1 || linked.projectedHidden.length !== 1 ||
     linked.positionalState.length !== 0 ||
     linked.serializedPositionalState.length !== 0)
     throw new Error('chart exclusion did not become dataset truth: ' +
