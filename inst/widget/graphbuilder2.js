@@ -2467,9 +2467,13 @@
             // show the decision its brackets drew. A p that rounds ONTO a
             // conventional threshold without equalling it gets the digits
             // that show which side it is on.
+            // A p equal to a threshold up to floating-point error (Fisher's
+            // 2/20 comes out .10000000000000002) IS on it and keeps three
+            // digits rather than printing .100000.
             var d = 3, s3 = p.toFixed(3), TH = [0.1, 0.05, 0.01, 0.001];
+            var onTH = TH.some(function (th) { return Math.abs(p - th) <= 1e-12; });
             while (d < 6 && TH.indexOf(Number(p.toFixed(d))) !== -1 &&
-                   TH.indexOf(p) === -1) { d++; s3 = p.toFixed(d); }
+                   !onTH) { d++; s3 = p.toFixed(d); }
             return "p = " + s3.replace(/^0/, "");
         },
         // Star-coded significance.
@@ -3106,6 +3110,79 @@
             if (!isFinite(t) || !(df > 0)) return 0.5;
             var x = df / (df + t * t);
             return 1 - 0.5 * this._incompleteBeta(x, df / 2, 0.5);
+        },
+        // Noncentral t CDF, Pr(T <= t) for T ~ t(df, ncp): R's pnt (Lenth's
+        // AS 243 series), with its normal approximation for very large df
+        // or |ncp| > 37.62. Agrees with R's pt(t, df, ncp) to about 1e-7
+        // (the precision of _normCDF).
+        pnt: function (t, df, ncp) {
+            if (!(df > 0) || !isFinite(t) || !isFinite(ncp)) return NaN;
+            var negdel, tt, del;
+            if (t >= 0) { negdel = false; tt = t; del = ncp; }
+            else { negdel = true; tt = -t; del = -ncp; }
+            if (df > 4e5 || del * del > 2 * Math.LN2 * 1021) {
+                var s0 = 1 / (4 * df);
+                var lo0 = this._normCDF((tt * (1 - s0) - del) / Math.sqrt(1 + tt * tt * 2 * s0));
+                return negdel ? 1 - lo0 : lo0;
+            }
+            var x = t * t; x = x / (x + df);
+            var tnc = 0;
+            if (x > 0) {
+                var lambda = del * del;
+                var p = 0.5 * Math.exp(-0.5 * lambda);
+                var q = Math.sqrt(2 / Math.PI) * p * del;
+                var s = 0.5 - p;
+                if (s < 1e-7) s = -0.5 * (Math.exp(-0.5 * lambda) - 1);
+                var a = 0.5, b = 0.5 * df;
+                var rxb = Math.pow(1 - x, b);
+                var albeta = 0.5 * Math.log(Math.PI) + this._logGamma(b) - this._logGamma(0.5 + b);
+                var xodd = this._incompleteBeta(x, a, b);
+                var godd = 2 * rxb * Math.exp(a * Math.log(x) - albeta);
+                var tn = b * x;
+                var xeven = (tn < 2.220446e-16) ? tn : 1 - rxb;
+                var geven = tn * rxb;
+                tnc = p * xodd + q * xeven;
+                for (var it = 1; it <= 1000; it++) {
+                    a += 1;
+                    xodd -= godd; xeven -= geven;
+                    godd *= x * (a + b - 1) / a;
+                    geven *= x * (a + b - 0.5) / (a + 0.5);
+                    p *= lambda / (2 * it);
+                    q *= lambda / (2 * it + 1);
+                    tnc += p * xodd + q * xeven;
+                    s -= p;
+                    if (s < -1e-10) break;
+                    if (s <= 0 && it > 1) break;
+                    if (Math.abs(2 * s * (xodd - godd)) < 1e-12) break;
+                }
+            }
+            tnc += this._normCDF(-del);
+            if (tnc > 1) tnc = 1;
+            if (tnc < 0) tnc = 0;
+            return negdel ? 1 - tnc : tnc;
+        },
+        // Confidence limits for the noncentrality parameter of an observed
+        // t on df degrees of freedom: the ncp values whose distributions put
+        // t at the upper and lower (1 - level)/2 points (Steiger & Fouladi;
+        // R's MBESS conf.limits.nct). pnt falls as ncp grows, so each limit
+        // is a bisection on a bracket widened until it holds the root.
+        ncpCI: function (t, df, level) {
+            if (!isFinite(t) || !(df > 0)) return null;
+            var a = (1 - (level || 0.95)) / 2, self = this;
+            function solve(target) {
+                var lo = t - 1, hi = t + 1, k = 1, i;
+                for (i = 0; i < 60 && self.pnt(t, df, lo) < target; i++) { lo -= k; k *= 2; }
+                k = 1;
+                for (i = 0; i < 60 && self.pnt(t, df, hi) > target; i++) { hi += k; k *= 2; }
+                for (i = 0; i < 200; i++) {
+                    var mid = (lo + hi) / 2;
+                    if (self.pnt(t, df, mid) > target) lo = mid; else hi = mid;
+                    if (hi - lo < 1e-10 * (1 + Math.abs(mid))) break;
+                }
+                return (lo + hi) / 2;
+            }
+            var L = solve(1 - a), U = solve(a);
+            return (isFinite(L) && isFinite(U)) ? { lo: L, hi: U } : null;
         },
         // Directional p from a signed t. tail: "two"|"greater"|"less";
         // "greater" = upper tail (sample1 predicted above sample2).
@@ -13438,7 +13515,16 @@
                 catch (_eCp) { return false; }
             };
             host.__gb2_accessibleDescription = function () {
-                return _gb2ChartAriaLabel(data, true);
+                // PUB-07: the long description says what the figure's
+                // p-values and marks are, as its caption does.
+                var _ad = _gb2ChartAriaLabel(data, true), _sn = "";
+                try { _sn = _gb2FigureStatsNote(); } catch (_eAd) { _sn = ""; }
+                return _sn ? String(_ad || "").replace(/\s*$/, "") + " " + _sn : _ad;
+            };
+            // PUB-07: the figure's statistics note (tests, adjustment,
+            // tail, significance key, interval scope) for host captions.
+            host.__gb2_statsNote = function () {
+                try { return _gb2FigureStatsNote(); } catch (_eSn) { return ""; }
             };
             host.__gb2_chartSize = function () {
                 try {
@@ -17085,9 +17171,25 @@
             }
             return tot;
         }
-        function _computeFreqPropRaw(ann, leftCell, rightCell) {
-            var _tail = (ann.autoPTail === "greater" || ann.autoPTail === "less")
+        // Tukey, Games-Howell and Dunnett adjust from |t| (studentized
+        // range, two-sided multivariate t), so their adjusted p is two-
+        // sided whatever a bracket's Tails says: with A below B, "A > B"
+        // printed the two-sided .037 as one-tailed where the directional
+        // p is .982 (publication audit PUB-01, Dec 2026). Under them a
+        // bracket is TESTED two-tailed - raw p, label, readout and table
+        // family all follow - and the inspector says why. The saved
+        // autoPTail is kept, so None / Bonferroni / Holm / FDR restore it.
+        function _autoPTwoSidedCorrection() {
+            var c = (data && typeof data.autoPCorrection === "string") ? data.autoPCorrection : "none";
+            return c === "tukey" || c === "gamesHowell" || c === "dunnett";
+        }
+        function _autoPEffTail(ann) {
+            var t = (ann && (ann.autoPTail === "greater" || ann.autoPTail === "less"))
                 ? ann.autoPTail : "two";
+            return (t !== "two" && _autoPTwoSidedCorrection()) ? "two" : t;
+        }
+        function _computeFreqPropRaw(ann, leftCell, rightCell) {
+            var _tail = _autoPEffTail(ann);
             var x1 = _freqRawN(leftCell), x2 = _freqRawN(rightCell);
             var lg = (leftCell.group == null) ? "" : String(leftCell.group);
             var rg = (rightCell.group == null) ? "" : String(rightCell.group);
@@ -17308,9 +17410,9 @@
             // readout's "df" line (rank tests have no df, they have
             // U / V / z instead).
             // Directional hypothesis (per-bracket). "greater" means the
-            // LEFT anchored cell is predicted above the RIGHT one.
-            var _tail = (ann.autoPTail === "greater" || ann.autoPTail === "less")
-                ? ann.autoPTail : "two";
+            // LEFT anchored cell is predicted above the RIGHT one. Two-
+            // tailed under a two-sided-only correction (_autoPEffTail).
+            var _tail = _autoPEffTail(ann);
             // THE FAMILY RULE, Compare Groups half (Torry, Oct 22 2026;
             // widened Oct 26 2026 after his class_year screenshot; narrowed
             // Nov 11 2026, his ruling on the statistical review): under
@@ -17502,17 +17604,41 @@
                            meanDiff: _md, level: 95 };
                 }
                 if (isFinite(effect)) {
-                    var _seD;
+                    // PUB-06 (publication audit, Dec 2026; Torry chose it):
+                    // the interval for d, g and dz inverts the noncentral t
+                    // distribution of the t statistic that the effect
+                    // rescales, exact under normality for d on a pooled SD
+                    // and for dz (R: MBESS ci.smd / ci.sm). The large-sample
+                    // normal interval it replaces covered 0 only 88.7% of
+                    // the time with two per group. Hedges' g takes d's
+                    // limits times the same J. For d beside Welch's t with
+                    // unequal groups (the average-variance d) there is no
+                    // exact pivot: the Welch t and df are inverted and
+                    // rescaled to d, the usual approximation.
+                    var _nct = null, _J = 1, _dB = effect;
                     if (testKind === "pairedT") {
-                        _seD = Math.sqrt(1 / res.n + effect * effect / (2 * res.n));
-                    } else {
-                        var _nn = res.n1 + res.n2;
-                        _seD = Math.sqrt(_nn / (res.n1 * res.n2) +
-                                         effect * effect / (2 * _nn));
+                        if (res.n > 1)
+                            _nct = { t: effect * Math.sqrt(res.n), df: res.n - 1, k: 1 / Math.sqrt(res.n) };
+                    } else if (res.n1 > 0 && res.n2 > 0) {
+                        var _kI = Math.sqrt(1 / res.n1 + 1 / res.n2);
+                        var _dfJ = (res.pooled && res.pooled.mse > 0) ? res.pooled.df : res.n1 + res.n2 - 2;
+                        if (effectKind === "hedgesG" && _dfJ > 0) { _J = 1 - 3 / (4 * _dfJ - 1); _dB = effect / _J; }
+                        if (res.pooled && res.pooled.mse > 0) {
+                            _nct = { t: _dB / _kI, df: res.pooled.df, k: _kI };
+                        } else if (_tkEff === "welch" && res.n1 !== res.n2) {
+                            var _v1 = res.sd1 * res.sd1, _v2 = res.sd2 * res.sd2;
+                            var _seW = Math.sqrt(_v1 / res.n1 + _v2 / res.n2), _asd = Math.sqrt((_v1 + _v2) / 2);
+                            if (_seW > 0 && _asd > 0 && isFinite(res.df))
+                                _nct = { t: _dB * _asd / _seW, df: res.df, k: _seW / _asd };
+                        } else {
+                            _nct = { t: _dB / _kI, df: res.n1 + res.n2 - 2, k: _kI };
+                        }
                     }
-                    if (isFinite(_seD) && _seD > 0) {
-                        var _zc = _qnorm(0.975);
-                        effectCi = { lo: effect - _zc * _seD, hi: effect + _zc * _seD };
+                    var _lim = (_nct && isFinite(_nct.t) && _nct.df > 0)
+                        ? _gb2Stats.ncpCI(_nct.t, _nct.df, 0.95) : null;
+                    if (_lim) {
+                        effectCi = { lo: _lim.lo * _nct.k * _J, hi: _lim.hi * _nct.k * _J,
+                                     method: "noncentral-t" };
                     }
                 }
             }
@@ -17920,7 +18046,7 @@
                 var fam = (a && a.autoGen === true)
                     ? ((typeof a.autoPFamily === "string" && a.autoPFamily) ? a.autoPFamily : legacy) : null;
                 if (!a || typeof fam !== "string" || !fam || !(r && r.ok)) continue;
-                if (a.autoPTail && a.autoPTail !== "two") continue;
+                if (_autoPEffTail(a) !== "two") continue;
                 var gk = (a.autoPTest || "auto") + "::" + fam;
                 if (!groups[gk]) { groups[gk] = []; order.push(gk); }
                 groups[gk].push(i);
@@ -18274,7 +18400,12 @@
             }
             var parts = [];
             if (stat) parts.push(stat);
-            if (isFinite(res.z)) parts.push("z = " + res.z.toFixed(2));
+            // The z is the continuity-corrected normal approximation's
+            // size. With an exact p beside it (small samples, no ties) it
+            // disagreed with that p - U = 0, z = 2.80 suggests .005 where
+            // the exact p is .002 - so an exact result reports U (or V)
+            // and p alone, as R does (publication audit PUB-08, Dec 2026).
+            if (isFinite(res.z) && res.exact !== true) parts.push("z = " + res.z.toFixed(2));
             parts.push(_gb2Stats.formatP(res.p));
             if (tailNote) parts.push(tailNote);
             if (isFinite(effect)) parts.push(sym + " = " + effect.toFixed(2).replace(/^(-?)0\./, "$1."));
@@ -54475,6 +54606,114 @@
             if (id === "dunnett") return "Dunnett";
             return String(id || "");
         }
+        // What a FIGURE's statistics are, as one note for its caption and
+        // long description (publication audit PUB-07, Dec 2026): the tests
+        // the brackets ran, whether the printed p-values are raw or
+        // adjusted and over which family, the tail, the significance key
+        // and what the effect-size intervals cover. A raw-p and a Holm-
+        // adjusted figure otherwise carried word-for-word the same caption.
+        // "" when the figure prints no inferential marks.
+        function _gb2FigureStatsNote() {
+            var mk = "cg";
+            try { mk = _gbModuleKind(); } catch (_eMk) {}
+            var hidEls = Array.isArray(data.hiddenElements) ? data.hiddenElements : [];
+            var lbl = function (a) {
+                return a.toFixed(a < 0.01 ? 3 : 2).replace(/^0/, "");
+            };
+            var _sentences = function (xs) {
+                return xs.map(function (x) { return x.charAt(0).toUpperCase() + x.slice(1); }).join(". ") + ".";
+            };
+            var starKey = function (alpha, dagger) {
+                var k = "* p < .05, ** p < .01, *** p < .001";
+                if (dagger) k = "† p < .10, " + k;
+                if (alpha < 0.05) k += " (marks only where p < " + lbl(alpha) + ")";
+                return k;
+            };
+            if (mk === "corr") {
+                var vc = data.corrValueContent;
+                var showsP = (vc === "rp" || vc === "p");
+                var stars = data.corrSigStars === true;
+                var treat = (typeof data.corrSigTreat === "string") ? data.corrSigTreat : "none";
+                var treats = treat === "fade" || treat === "blank" || treat === "cross";
+                if (!showsP && !stars && !treats) return "";
+                var cAlpha = (typeof data.corrSigLevel === "number" && data.corrSigLevel > 0)
+                    ? data.corrSigLevel : 0.05;
+                var cells = Array.isArray(data.corrCells) ? data.corrCells : [], seenP = {}, nP = 0;
+                for (var ci = 0; ci < cells.length; ci++) {
+                    var cc = cells[ci];
+                    if (!cc || !cc.a || !cc.b || cc.a === cc.b) continue;
+                    if (typeof cc.p !== "number" || !isFinite(cc.p)) continue;
+                    var kk = (String(cc.a) < String(cc.b)) ? (cc.a + "\u0000" + cc.b) : (cc.b + "\u0000" + cc.a);
+                    if (!seenP[kk]) { seenP[kk] = 1; nP++; }
+                }
+                var cm = _corrAdjustMethod(), cs = [];
+                cs.push(cm === "none"
+                    ? "p-values are not adjusted for multiple comparisons"
+                    : "p-values are " + _gb2CorrName(cm) + "-adjusted across the " + nP +
+                      " variable pair" + (nP === 1 ? "" : "s"));
+                if (stars) cs.push("significance: " + starKey(cAlpha, false));
+                if (treats) cs.push("correlations with p at or above " + lbl(cAlpha) + " are " +
+                    (treat === "fade" ? "faded" : treat === "blank" ? "left blank" : "crossed out"));
+                return _sentences(cs);
+            }
+            var anns = Array.isArray(data.annotations) ? data.annotations : [], got = [];
+            for (var ai = 0; ai < anns.length; ai++) {
+                var a = anns[ai];
+                if (!a || a.kind !== "bracket" || !a.autoPValue) continue;
+                if (a.autoPTest === "anovaX" || a.autoPTest === "anovaGroup" || a.autoPTest === "rmAnova") continue;
+                if (hidEls.indexOf("annotation:" + a.id) !== -1) continue;
+                var r = null;
+                try { r = computeAutoPForBracket(a); } catch (_eR) { r = null; }
+                if (r && r.ok) got.push({ a: a, r: r });
+            }
+            if (!got.length) return "";
+            var TN = { welch: "Welch's t", studentT: "Student's t", pairedT: "paired t",
+                       mannWhitneyU: "Mann-Whitney U", wilcoxonSignedRank: "Wilcoxon signed-rank",
+                       propZ: "two-proportion z" };
+            var tests = [], adjN = 0, rawUnder = 0, corrId = "none", famKs = [], oneT = 0,
+                fmtStars = false, ciD = false, facets = {};
+            for (var gi = 0; gi < got.length; gi++) {
+                var rr = got[gi].r, an = got[gi].a, t;
+                if (rr.corrStat && rr.corrStat.basis === "pooled") t = "pooled t on the one-way ANOVA error term";
+                else if (rr.corrStat && rr.corrStat.basis === "rmPaired") t = "paired t over the subjects complete on every occasion";
+                else if (rr.corrStat && rr.corrStat.basis === "welch") t = "Welch's t";
+                else if (rr.res && rr.res.pooled) t = "pooled t on the one-way ANOVA error term";
+                else t = TN[rr.testKind] || (rr.testFamily === "prop" ? "two-proportion z" : String(rr.testKind || "a pairwise test"));
+                if (tests.indexOf(t) < 0) tests.push(t);
+                corrId = rr.correction || "none";
+                if (rr.corrApplied === true) {
+                    adjN++;
+                    if (famKs.indexOf(rr.familyK) < 0) famKs.push(rr.familyK);
+                    facets[rr.facet || ""] = 1;
+                } else if (corrId !== "none") rawUnder++;
+                if (rr.tail === "greater" || rr.tail === "less") oneT++;
+                if (!an.autoPFormat || an.autoPFormat === "asterisks") fmtStars = true;
+                if (an.autoPFormat === "apa" && rr.effectCi && isFinite(rr.effectCi.lo)) ciD = true;
+            }
+            var n = got.length, out = [];
+            out.push((n === 1 ? "The comparison uses " : "The " + n + " comparisons use ") +
+                (tests.length > 1 ? tests.slice(0, -1).join(", ") + " and " + tests[tests.length - 1] : tests[0]) +
+                (oneT === n ? " (one-tailed)" : oneT ? " (one-tailed where marked, otherwise two-tailed)" : " (two-tailed)"));
+            if (corrId === "none" || !adjN) {
+                out.push("p-values are not adjusted for multiple comparisons");
+            } else {
+                var nm = _gb2CorrName(corrId), byPanel = Object.keys(facets).length > 1 ? " within each panel" : "";
+                var famTxt = (corrId === "tukey" || corrId === "gamesHowell")
+                    ? nm + "'s studentized range over " + (famKs.length === 1 ? famKs[0] + " groups" : "each panel's groups")
+                    : corrId === "dunnett"
+                        ? "Dunnett's comparisons with one control"
+                        : nm + " adjustment across " + (famKs.length === 1 ? famKs[0] + " comparison" + (famKs[0] === 1 ? "" : "s") : "each panel's comparisons");
+                out.push("p-values use " + famTxt + byPanel +
+                    (rawUnder ? " (" + rawUnder + " comparison" + (rawUnder === 1 ? " keeps its" : "s keep their") +
+                        " unadjusted p, which " + nm + " does not cover)" : ""));
+            }
+            if (fmtStars) {
+                var bA = _gb2StatsAlpha();
+                out.push("significance: " + starKey(bA, bA >= 0.1) + "; n.s. p ≥ " + lbl(bA));
+            }
+            if (ciD) out.push("95% intervals for the effect size invert the noncentral t distribution and cover each comparison alone, not adjusted for multiple comparisons");
+            return _sentences(out);
+        }
         // Client-side matrix recompute for the INSTANT method switch
         // (Jul 10 2026, Torry: Pearson -> Spearman waited ~2s on R).
         // pearson/spearman fill r AND p with the same _xyCorrClient math
@@ -57151,8 +57390,11 @@
                 'padding:8px 10px;white-space:pre-wrap;line-height:1.5;">' +
                 _stEsc(text) + '</div>';
         }
+        // data-st-note marks text that travels with a copied table as its
+        // Note (publication audit PUB-04/05, Dec 2026): the test, its n and
+        // the missing-data rule, exact results and small-count warnings.
         function _stFoot(text) {
-            return '<div style="font-size:10.5px;color:#666;margin:6px 0 0;line-height:1.4;">' +
+            return '<div data-st-note style="font-size:10.5px;color:#666;margin:6px 0 0;line-height:1.4;">' +
                 _stEsc(text) + '</div>';
         }
         function _stBtn(act, label, primary) {
@@ -57227,6 +57469,31 @@
                 setTimeout(function () { btn.textContent = old; }, 1400);
             });
         }
+        // The pane's notes for a copied table, in reading order, each once:
+        // every visible [data-st-note] (see _stFoot). A pasted table then
+        // keeps what the panel says about it - which test, the n and the
+        // missing-data rule, Fisher's exact p and the small-count warning
+        // beside an approximate chi-square (PUB-04/05).
+        function _stCopyNotes(pn) {
+            var out = [];
+            if (!pn) return out;
+            var ns = pn.querySelectorAll("[data-st-note]");
+            for (var i = 0; i < ns.length; i++) {
+                var el = ns[i], hid = false;
+                for (var up = el; up && up !== pn; up = up.parentNode)
+                    if (up.style && up.style.display === "none") { hid = true; break; }
+                if (hid) continue;
+                // one sentence per line (the chi-square notes are <br>-
+                // separated phrases), each closed with a period
+                var t = String(ns[i].innerText || ns[i].textContent || "").split(/\n+/)
+                    .map(function (x) { return x.replace(/\s+/g, " ").trim(); })
+                    .filter(function (x) { return x.length; })
+                    .map(function (x) { return /[.!?]$/.test(x) ? x : x + "."; })
+                    .join(" ");
+                if (t && out.indexOf(t) < 0) out.push(t);
+            }
+            return out;
+        }
         function _stTsvOfPane(pn) {
             if (!pn) return "";
             var tbl = pn.querySelector("table");
@@ -57252,6 +57519,8 @@
                     if (cs[keep[kj]]) ln.push(_txt(cs[keep[kj]]));
                 out.push(ln.join("\t"));
             }
+            var notes = _stCopyNotes(pn);
+            if (notes.length) out.push("", "Note. " + notes.join(" "));
             return out.join("\n");
         }
         // APA rich text: turn a plain APA sentence into HTML with the
@@ -57278,6 +57547,8 @@
                 .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
             // R-squared: italic R, upright superscript two.
             e = e.replace(/R²/g, "<i>R</i>²");
+            // Paired d: italic d with an upright subscript z (APA; PUB-09).
+            e = e.replace(/(^|[\s(,\[])dz(?=\s*(?:=|&lt;|&gt;))/g, "$1<i>d</i><sub>z</sub>");
             // Latin statistic symbols directly before = , < , > or (.
             e = e.replace(
                 /(^|[\s(,\[])(Mdn|SD|SE|dz|df|M|N|n|t|F|p|r|d|g|z|U|W|V|w)(?=\s*(?:=|&lt;|&gt;|\())/g,
@@ -57374,12 +57645,20 @@
                     var sty = isTh
                         ? "background:#f0f0f0;font-weight:bold;text-align:left;border:1px solid #999;padding:4px 8px;"
                         : "border:1px solid #999;padding:4px 8px;" + (sig ? "background:#e9f4df;" : "");
+                    // Body cells get the APA rich-text treatment (italic
+                    // Latin statistic symbols, d with subscript z) that the
+                    // Copy APA sentences already had (PUB-09); the plain
+                    // TSV beside it stays plain.
                     out.push("<" + (isTh ? "th" : "td") + ' style="' + sty + '">' +
-                        _stEsc(_txt(src)) + "</" + (isTh ? "th" : "td") + ">");
+                        (isTh ? _stEsc(_txt(src)) : _gb2ApaHtml(_txt(src))) + "</" + (isTh ? "th" : "td") + ">");
                 }
                 out.push("</tr>");
             }
             out.push("</table>");
+            var notes = _stCopyNotes(pn);
+            if (notes.length)
+                out.push('<p style="font-family:Calibri,Arial,sans-serif;font-size:10pt;margin:4pt 0 0;">' +
+                    '<i>Note.</i> ' + _stEsc(notes.join(" ")) + '</p>');
             return out.join("");
         }
         // A self-styled <table> built directly from header + row arrays of
@@ -57672,6 +57951,23 @@
         // pooling — x+facet => two-way, x+group+facet => three-way (Type
         // III, matching jamovi). Returns null when the chart is NOT faceted
         // so the caller falls through to the existing one-/two-way paths.
+        // Each omnibus line keeps the unrounded p it prints (lines.rawP,
+        // index-aligned; NaN for a line without one), so the table's
+        // highlight and the interaction caution decide on the number, not
+        // on its rounded text: .0498 printed ".050" read as not below .05
+        // (publication audit PUB-02, Dec 2026). The returned formatter
+        // stands in for _stP while the lines are built; the array's own
+        // push files the last p it formatted under the new line.
+        function _stOmniPRecorder(lines) {
+            var cur = NaN;
+            lines.rawP = [];
+            lines.push = function (ln) {
+                lines.rawP[lines.length] = cur;
+                cur = NaN;
+                return Array.prototype.push.call(lines, ln);
+            };
+            return function (p) { cur = p; return _stP(p); };
+        }
         function _stOmniFacetLines(aName, bName, fName) {
             var xiMap = {}, giMap = {}, fiMap = {}, xL = [], gL = [], fL = [], recs = [];
             var hasG = data.hasGroups === true;
@@ -57700,9 +57996,10 @@
             facs.push({ key: "f", name: fName, k: fL.length });
             var dfF = function (dv) { return (dv % 1 === 0) ? String(dv) : dv.toFixed(2); };
             var out = [];
+            var _stPo = _stOmniPRecorder(out);
             var mkTerm = function (nm, tm, dfe, sse, ssTot, mse) {
                 return nm + ": F(" + dfF(tm.df) + ", " + dfF(dfe) + ") = " + tm.F.toFixed(2) +
-                    ", " + _stP(tm.p) + ", " + _stOmniEffFmt(tm.ss, tm.df, sse, ssTot, mse);
+                    ", " + _stPo(tm.p) + ", " + _stOmniEffFmt(tm.ss, tm.df, sse, ssTot, mse);
             };
             if (facs.length === 1) {
                 var f0 = facs[0], levels = [], li;
@@ -57712,7 +58009,7 @@
                 if (ow) {
                     var ssb0 = ow.msb * ow.df1, ssw0 = ow.msw * ow.df2;
                     out.push("Main effect of " + f0.name + ": F(" + dfF(ow.df1) + ", " +
-                        dfF(ow.df2) + ") = " + ow.F.toFixed(2) + ", " + _stP(ow.p) + ", " +
+                        dfF(ow.df2) + ") = " + ow.F.toFixed(2) + ", " + _stPo(ow.p) + ", " +
                         _stOmniEffFmt(ssb0, ow.df1, ssw0, ssb0 + ssw0, ow.msw));
                 } else {
                     out.push("Main effect of " + f0.name + ": not enough data (each level needs replicates).");
@@ -57789,6 +58086,7 @@
                 return (dv % 1 === 0) ? String(dv) : dv.toFixed(2);
             };
             var oLines = [];
+            var _stPo = _stOmniPRecorder(oLines);
             if (mk2 === "rm") {
                 var occN2 = _stOccName();
                 var rmFac2 = _stRmFaceted();
@@ -57810,7 +58108,7 @@
                         var gN2 = mx2.groupLabel, fN2 = mx2.facetLabel;
                         var mkB2 = function (nm, tm) {
                             return nm + ": F(" + dfF(tm.df1) + ", " + dfF(tm.df2) + ") = " +
-                                tm.F.toFixed(2) + ", " + _stP(tm.p) + ", " +
+                                tm.F.toFixed(2) + ", " + _stPo(tm.p) + ", " +
                                 mx2.effectSym + " = " + _stStrip0(tm.eta);
                         };
                         oLines.push(mkB2("Main effect of " + gN2, m2.grp));
@@ -57854,15 +58152,15 @@
                         var bName2 = mxR.groupLabel;
                         oLines.push("Main effect of " + bName2 + ": F(" +
                             dfF(mr.grp.df1) + ", " + dfF(mr.grp.df2) + ") = " +
-                            mr.grp.F.toFixed(2) + ", " + _stP(mr.grp.p) + ", " +
+                            mr.grp.F.toFixed(2) + ", " + _stPo(mr.grp.p) + ", " +
                             mxR.effectSym + " = " + _stStrip0(mr.grp.eta));
                         oLines.push("Main effect of " + occN2 + ": F(" +
                             dfF(mr.occ.df1) + ", " + dfF(mr.occ.df2) + ") = " +
-                            mr.occ.F.toFixed(2) + ", " + _stP(mr.occ.p) + ", " +
+                            mr.occ.F.toFixed(2) + ", " + _stPo(mr.occ.p) + ", " +
                             mxR.effectSym + " = " + _stStrip0(mr.occ.eta) + ggTail);
                         oLines.push("Interaction " + occN2 + " × " + bName2 + ": F(" +
                             dfF(mr.inter.df1) + ", " + dfF(mr.inter.df2) + ") = " +
-                            mr.inter.F.toFixed(2) + ", " + _stP(mr.inter.p) + ", " +
+                            mr.inter.F.toFixed(2) + ", " + _stPo(mr.inter.p) + ", " +
                             mxR.effectSym + " = " + _stStrip0(mr.inter.eta) + ggTail);
                         return oLines;
                     }
@@ -57885,7 +58183,7 @@
                                      df2u: rr.df2u, mixed: false };
                     var line = "Main effect of " + _stOccName() + ": F(" +
                         dfF(rr.df1) + ", " + dfF(rr.df2) + ") = " +
-                        rr.F.toFixed(2) + ", " + _stP(rr.p) + ", " +
+                        rr.F.toFixed(2) + ", " + _stPo(rr.p) + ", " +
                         rawR.effectSym + " = " + _stStrip0(rawR.effect);
                     if (typeof rr.eps === "number" && rr.eps < 0.9995) {
                         line += ", " + _rmSpherName(rr.corr) + " (eps = " +
@@ -57944,7 +58242,7 @@
                 if (tw && !tw.emptyCells && tw.A) {
                     var mkLine = function (nm, t) {
                         return nm + ": F(" + t.df + ", " + tw.dfe + ") = " +
-                            t.F.toFixed(2) + ", " + _stP(t.p) + ", " +
+                            t.F.toFixed(2) + ", " + _stPo(t.p) + ", " +
                             _stOmniEffFmt(t.ss, t.df, tw.sse, _stTblTotal(tw), tw.mse);
                     };
                     oLines.push(mkLine("Main effect of " + aName, tw.A));
@@ -57974,7 +58272,7 @@
                         oLines.push("Main effect of " +
                             (owOverX ? aName : bName) + ": F(" +
                             dfF(owr.df1) + ", " + dfF(owr.df2) + ") = " +
-                            owr.F.toFixed(2) + ", " + _stP(owr.p) + ", " +
+                            owr.F.toFixed(2) + ", " + _stPo(owr.p) + ", " +
                             _stOmniEffFmt(owSsb, owr.df1, owSsw, owSsb + owSsw, owr.msw) +
                             " (one-way: only one " + (owOverX ? bName : aName) +
                             " level has data)");
@@ -57998,7 +58296,7 @@
                 var ssb = rx.msb * rx.df1, ssw = rx.msw * rx.df2;
                 oLines.push("Main effect of " + aName + ": F(" +
                     dfF(rx.df1) + ", " + dfF(rx.df2) + ") = " +
-                    rx.F.toFixed(2) + ", " + _stP(rx.p) + ", " +
+                    rx.F.toFixed(2) + ", " + _stPo(rx.p) + ", " +
                     _stOmniEffFmt(ssb, rx.df1, ssw, ssb + ssw, rx.msw));
             } else if (rawX) {
                 oLines.push("Main effect of " + aName + ": " +
@@ -58935,7 +59233,8 @@
                         var st = (raw.testKind === "mannWhitneyU" && isFinite(raw.res.U))
                             ? "U = " + (Math.round(raw.res.U * 100) / 100)
                             : (isFinite(raw.res.V) ? "V = " + (Math.round(raw.res.V * 100) / 100) : "");
-                        return st + (isFinite(raw.res.z) ? ", z = " + raw.res.z.toFixed(2) : "");
+                        // exact p: no approximate z beside it (PUB-08)
+                        return st + ((isFinite(raw.res.z) && raw.res.exact !== true) ? ", z = " + raw.res.z.toFixed(2) : "");
                     }
                     var dfS = (raw.res.df % 1 === 0) ? String(raw.res.df) : raw.res.df.toFixed(2);
                     return "t(" + dfS + ") = " + raw.res.t.toFixed(2);
@@ -59046,9 +59345,16 @@
                     if (which === "effect") {
                         if (!isFinite(raw.effect)) return "";
                         var e = raw.effect, m = Math.abs(e), sym = raw.effectSym;
+                        // PUB-08 (publication audit, Dec 2026): 0 is balance,
+                        // not "full overlap" - 1, 2, 3, 38, 39, 40 against
+                        // 17 to 24 gives r = 0 with no shared values - and the
+                        // sign follows the test's own direction.
                         if (sym === "r")
                             return "Here r = " + e.toFixed(2).replace(/^(-?)0\./, "$1.") + " for " + lbl + ": a " + _stMagWord(m, true) +
-                                " rank-based effect, where 0 means the groups overlap fully and 1 means one almost always outranks the other.";
+                                " rank-based effect. " + (raw.testKind === "wilcoxonSignedRank"
+                                    ? "It is the rank sum of the positive differences (first minus second) minus that of the negative ones, as a share of all ranks: positive when the first condition tends to be higher, 0 when the two rank sums balance, and \u00b11 when every difference goes one way."
+                                    : "It is the share of cross-group pairs in which the second group's score is higher minus the share in which the first group's is: positive when the second group tends to rank higher, 0 when those wins balance, and \u00b11 when every score in one group lies above every score in the other.") +
+                                " A value near 0 says neither side tends to outrank the other; it does not say the two sets of scores have the same shape or spread.";
                         var subj = (sym === "dz") ? "the average change is about "
                             : "the two " + (mk === "rm" ? "condition" : "group") + " means sit about ";
                         var unit = (sym === "dz") ? " standard deviations of the change scores" : " standard deviations apart";
@@ -59154,7 +59460,7 @@
                                     '<span data-cmp-chev style="display:inline-block;width:11px;' +
                                     'color:#8aa0bd;">' + (secFolded ? '&#9656;' : '&#9662;') + '</span>' +
                                     secHdr[lastSec] +
-                                    '<span style="font-weight:400;color:#5b6872;' +
+                                    '<span data-cmp-sectally style="font-weight:400;color:#5b6872;' +
                                     'text-transform:none;letter-spacing:0;"> &middot; ' +
                                     (secSig[lastSec] || 0) + ' of ' + secN[lastSec] +
                                     ' significant</span></td></tr>';
@@ -60130,13 +60436,19 @@
                     // interaction significance drives the main-effect
                     // cautions. null = no interaction row in this design.
                     var omniMeNames = [], omniInterSig = null;
+                    // Decisions read the unrounded p (oLines.rawP, PUB-02);
+                    // the text parse is only a fallback.
+                    var _omniRawP = function (ix, txt) {
+                        var rp = (oLines.rawP && typeof oLines.rawP[ix] === "number") ? oLines.rawP[ix] : NaN;
+                        if (isFinite(rp)) return rp < stAlpha;
+                        return (txt.indexOf("<") >= 0) || (parseFloat(txt.replace(/^p = /, "")) < stAlpha);
+                    };
                     for (var oPre = 0; oPre < oLines.length; oPre++) {
                         var mPre = oLines[oPre].match(/^Main effect of (.+?): F\(/);
                         if (mPre) omniMeNames.push(mPre[1]);
                         var iPre = oLines[oPre].match(/^Interaction .*: F\([^)]*\) = [-0-9.]+, (p [=<] [.0-9]+)/);
                         if (iPre) {
-                            var iSig = (iPre[1].indexOf("<") >= 0) ||
-                                (parseFloat(iPre[1].replace(/^p = /, "")) < stAlpha);
+                            var iSig = _omniRawP(oPre, iPre[1]);
                             omniInterSig = (omniInterSig === true) || iSig;
                         }
                     }
@@ -60152,8 +60464,7 @@
                         if (!mLn) { omniPlain.push(oLines[ol2]); continue; }
                         if (!omniSym) omniSym = mLn[6].trim();
                         if (mLn[9]) omniGG = mLn[9];
-                        var pSig2 = (mLn[5].indexOf("<") >= 0) ||
-                            (parseFloat(mLn[5].replace(/^p = /, "")) < stAlpha);
+                        var pSig2 = _omniRawP(ol2, mLn[5]);
                         var pDisp2 = _stEsc(mLn[5].replace(/^p = /, "").replace(/^p /, ""));
                         // Per-row term popover (Torry, Jul 2026): main
                         // effects and interactions each get their own
@@ -60415,12 +60726,12 @@
                     fqChiCard = _stCard("",
                         _stTable(fCols, fRows, null, true) +
                         (fNotes.length
-                            ? '<div style="font-size:10.5px;color:#666;margin:6px 0 0;line-height:1.5;">' +
+                            ? '<div data-st-note style="font-size:10.5px;color:#666;margin:6px 0 0;line-height:1.5;">' +
                               fNotes.map(function (nn) { return _stEsc(nn); }).join("<br>") +
                               '</div>'
                             : "") +
                         (fMinExp < 5
-                            ? '<div style="font-size:10.5px;color:#b45309;margin:6px 0 0;line-height:1.5;">' +
+                            ? '<div data-st-note style="font-size:10.5px;color:#b45309;margin:6px 0 0;line-height:1.5;">' +
                               'Heads up: the smallest expected count is ' +
                               _stEsc(String(Math.round(fMinExp * 10) / 10)) +
                               '. Below 5 the chi-square approximation is unreliable - ' +
@@ -60613,7 +60924,7 @@
                             (pwSparse ? '; z approximation, rough with these small counts' : '') + ')</span></div>' +
                             _stTable(["Comparison", "Δp", "z", "p", "p (Holm)"], pwRows, pwAttrs, true) +
                             ((pwMinExp < 5 || pwMinSame < 10)
-                                ? '<div data-role="st-pw-small" style="font-size:10.5px;color:#b45309;margin:6px 0 0;line-height:1.5;">' +
+                                ? '<div data-role="st-pw-small" data-st-note style="font-size:10.5px;color:#b45309;margin:6px 0 0;line-height:1.5;">' +
                                   (pwMinExp < 5
                                       ? 'Heads up: some of these comparisons rest on very small counts (the smallest expected count is ' +
                                         _stEsc(String(Math.round(pwMinExp * 10) / 10)) +
@@ -98484,7 +98795,8 @@
                         '<option value="greater"' + (ann.autoPTail === "greater" ? ' selected' : '') + '>One-tailed (left &gt; right)</option>' +
                         '<option value="less"' + (ann.autoPTail === "less" ? ' selected' : '') + '>One-tailed (left &lt; right)</option>' +
                       '</select>' +
-                    '</div>') +
+                    '</div>' +
+                    '<div data-role="autoP-tail-note" style="display:none;margin-left:72px;font-size:10.5px;color:#7a4b00;line-height:1.4;"></div>') +
                     // Multiple-comparison correction. Chart-wide
                     // setting (data.autoPCorrection) — shown on
                     // every bracket's Stats tab so it's accessible
@@ -99194,7 +99506,9 @@
                     } else {
                         lines.push("V = " + (Math.round(r.res.V * 100) / 100));
                     }
-                    lines.push("z = " + r.res.z.toFixed(2));
+                    lines.push("z = " + r.res.z.toFixed(2) + (r.res.exact === true
+                        ? "  (normal approximation, size only;\n         the p below is exact)"
+                        : "  (normal approximation with continuity\n         correction, size only)"));
                 } else if (r.testFamily === "anova") {
                     var _dfR = function (dv) {
                         return (typeof dv === "number" && dv % 1 !== 0)
@@ -99230,6 +99544,13 @@
                 if (r.tail === "greater" || r.tail === "less") {
                     lines.push("Tails:   one-tailed (" +
                                (r.tail === "greater" ? "left > right" : "left < right") + ")");
+                } else if (cur && (cur.autoPTail === "greater" || cur.autoPTail === "less") &&
+                           _autoPTwoSidedCorrection()) {
+                    lines.push("Tails:   two-tailed: " +
+                               (data.autoPCorrection === "tukey" ? "Tukey" :
+                                data.autoPCorrection === "gamesHowell" ? "Games-Howell" : "Dunnett") +
+                               "'s p is two-sided,\n" +
+                               "         so the one-tailed setting is not used");
                 }
                 // p-line. When correction is on, show raw → adjusted
                 // (so the user can verify what the correction did).
@@ -99614,6 +99935,32 @@
                     _baPaintStatsResult();
                 });
             })();
+            // Tails under a two-sided-only correction (PUB-01): the select
+            // shows Two-tailed, its one-tailed options are off, and a note
+            // says why and that the saved direction returns with another
+            // correction.
+            var _baSyncTailAvailability = function () {
+                var tEl = body.querySelector('[data-field="autoPTail"]');
+                if (!tEl) return;
+                var two = _autoPTwoSidedCorrection();
+                var curA = findAnnotation(ann.id) || ann;
+                var saved = (curA.autoPTail === "greater" || curA.autoPTail === "less") ? curA.autoPTail : "two";
+                for (var oi = 0; oi < tEl.options.length; oi++) {
+                    if (tEl.options[oi].value !== "two") tEl.options[oi].disabled = two;
+                }
+                tEl.value = two ? "two" : saved;
+                var note = body.querySelector('[data-role="autoP-tail-note"]');
+                if (!note) return;
+                if (!two) { note.style.display = "none"; note.textContent = ""; return; }
+                var cn = data.autoPCorrection === "tukey" ? "Tukey" :
+                         data.autoPCorrection === "gamesHowell" ? "Games-Howell" : "Dunnett";
+                note.textContent = cn + " adjusts two-sided p-values, so this bracket is tested two-tailed." +
+                    (saved !== "two"
+                        ? " Its one-tailed setting (" + (saved === "greater" ? "left > right" : "left < right") +
+                          ") returns with None, Bonferroni, Holm or FDR."
+                        : " For a one-tailed test, pick None, Bonferroni, Holm or FDR.");
+                note.style.display = "";
+            };
             _baWireAutoPSelect("autoPFormat");
             _baWireAutoPSelect("autoPEffect");
             _baWireAutoPSelect("autoPTail");
@@ -99630,10 +99977,12 @@
                         try { _setOption("autoPCorrection", data.autoPCorrection); } catch (_e) {}
                     }
                     redraw();
+                    _baSyncTailAvailability();
                     _baPaintStatsResult();
                 });
             }
             // Initial paint.
+            _baSyncTailAvailability();
             _baPaintStatsResult();
         }
         function renderInspectorAnnotationRefLine(body, ann) {

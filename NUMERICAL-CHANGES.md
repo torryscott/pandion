@@ -30,6 +30,37 @@ the hosted page.
 
 ## v3.3.1 (unreleased; deployment dates noted per change)
 
+**The 95% interval for d, g and dz inverts the noncentral t distribution.** <!-- ledger: effect-size-ci-noncentral-t -->
+The interval printed beside Cohen's d, Hedges' g and dz (full APA
+brackets, the Compare pairs focus card) used a large-sample normal
+approximation, which is too narrow for small samples: with two per group
+it covered zero only 88.7% of the time under the null instead of 95%
+(the outside publication audit's PUB-06). It now inverts the noncentral t
+distribution of the t statistic the effect rescales, exact under
+normality for d on a pooled SD and for dz, as R's MBESS does: two per
+group, d = -5.66 now reads [-11.15, -0.35] (was [-10.04, -1.27]); three
+paired cases, dz = 3.00 reads [0.14, 5.94]. g takes d's limits times the
+same small-sample factor. Beside Welch's t with unequal groups (the
+average-variance d) the Welch t and df are inverted and rescaled to d,
+an approximation. The effect sizes themselves do not change. Affects:
+effect-size intervals on brackets, in Compare pairs and in exports, both
+hosts. Implemented 2026-12-13, Torry's decision. Not yet live on the web
+app.
+
+**One-tailed brackets are tested two-tailed under Tukey, Games-Howell and Dunnett.** <!-- ledger: directional-under-studentized-range -->
+Tukey, Games-Howell and Dunnett adjust from the size of the test
+statistic, so their adjusted p is two-sided. A bracket set to a one-
+tailed test under one of them printed that two-sided p and called it
+one-tailed: with A below B, "A > B" read p = .037, one-tailed, where the
+directional p is .982 (the outside publication audit's PUB-01). Under
+these corrections a bracket is now tested two-tailed: the label drops
+"one-tailed", the readout's raw p is the two-sided one, the Tails menu
+shows Two-tailed with a note, and the saved one-tailed choice returns
+with None, Bonferroni, Holm or FDR. The adjusted p values printed do not
+change. Affects: brackets with a one-tailed Tails setting under Tukey,
+Games-Howell or Dunnett, both hosts. Implemented 2026-12-13. Not yet live
+on the web app.
+
 **A comparison across two panels pools the cells of both panels.** <!-- ledger: cross-panel-pooled-both-panels -->
 With Compare pairs on Every pair, across panels too, and a correction
 on with Test left on Auto, a pair whose two cells sit in different

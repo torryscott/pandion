@@ -554,6 +554,10 @@
   var NUMERICAL_CHANGES = [
     { id: "cross-panel-pooled-both-panels", since: "3.3.1",
       label: "a Compare pairs comparison across two panels pools the cells of both panels under a correction with Test on Auto, so its result no longer depends on which panel comes first" },
+    { id: "effect-size-ci-noncentral-t", since: "3.3.1",
+      label: "the 95% interval beside d, g and dz inverts the noncentral t distribution instead of a large-sample normal approximation, so small-sample intervals are wider" },
+    { id: "directional-under-studentized-range", since: "3.3.1",
+      label: "a bracket set to one-tailed is tested two-tailed under Tukey, Games-Howell and Dunnett, whose adjusted p is two-sided; it no longer prints that two-sided p as one-tailed" },
     { id: "placed-brackets-table-family", since: "3.3.1",
       label: "brackets placed from Compare pairs are corrected over the table's whole family, so placing only some rows no longer shrinks the correction" },
     { id: "rm-sphericity-automatic", since: "3.3.1",
@@ -8755,13 +8759,18 @@
     // The sphericity sentence names whichever correction was applied
     // (Greenhouse-Geisser or Huynh-Feldt), or says that none is when the
     // correction was switched off by hand.
-    var gg = "";
-    for (var si = 0; si < sentences.length; si++)
+    var gg = "", sample = [];
+    for (var si = 0; si < sentences.length; si++) {
       if (/(Greenhouse-Geisser|Huynh-Feldt)-corrected|No sphericity correction is applied/.test(sentences[si]))
         gg = sentences[si].trim();
+      // Who the test used travels with it (publication audit PUB-04, Dec
+      // 2026): the complete-case count when subjects with a missing
+      // occasion drop out.
+      if (/^\s*This test uses the \d+ of \d+ subjects/.test(sentences[si])) sample.push(sentences[si].trim());
+    }
     var eyebrow = [statsPanelModuleName(), "Omnibus"].filter(Boolean).join(" \u00b7 ");
     return composeMomentCard(chart, { eyebrow: eyebrow, title: title || "ANOVA",
-                                      paragraphs: lines.concat(gg ? [gg] : []) });
+                                      paragraphs: lines.concat(sample, gg ? [gg] : []) });
   }
   // The Compare pairs tab: the ticked rows, in display order, as one page.
   function tickedPairRows() {
@@ -8782,10 +8791,15 @@
       var hdr = prev.querySelector("td[colspan]");
       if (!hdr) continue;
       var clone = hdr.cloneNode(true);
-      var strip = clone.querySelectorAll("[data-cmp-chev], [data-cmp-tally], button");
+      // Drop the section's "· 2 of 3 significant" tally and keep the
+      // whole heading: a panel and a dose ("East · Within Low") are both
+      // part of it, and cutting at the first middle dot left two
+      // different comparisons reading "East: Control vs Drug"
+      // (publication audit PUB-03, Dec 2026).
+      var strip = clone.querySelectorAll("[data-cmp-chev], [data-cmp-tally], [data-cmp-sectally], button");
       for (var k = strip.length - 1; k >= 0; k--)
         if (strip[k].parentNode) strip[k].parentNode.removeChild(strip[k]);
-      section = cellText(clone).replace(/\s*\u00b7.*$/, "");
+      section = cellText(clone).replace(/\s*\u00b7\s*\d+ of \d+ significant\s*$/, "");
       break;
     }
     var tds = tr.querySelectorAll("td"), c = [], sig = [];
@@ -8814,6 +8828,14 @@
     var title = rows.length === 1 ? "1 comparison" : rows.length + " comparisons";
     var paragraphs = lines.slice();
     if (tally) paragraphs.push(cellText(tally));
+    // The sample rule the pairs ran on (PUB-04): complete-case subjects
+    // under a correction, values excluded in the data.
+    var notes = pane ? pane.querySelectorAll("[data-st-note]") : [];
+    for (var ni = 0; ni < notes.length; ni++) {
+      var nt = cellText(notes[ni]);
+      if (/subjects complete across|excluded in the data|Hidden bars are left out/.test(nt) && paragraphs.indexOf(nt) < 0)
+        paragraphs.push(nt);
+    }
     return composeMomentCard(chart, { eyebrow: eyebrow, title: title, paragraphs: paragraphs });
   }
   function copyComparisonMoment() { return copyMomentMade(composeComparisonMoment()); }
@@ -10930,6 +10952,7 @@
     // place they would answer from a torn-down DOM.
     host.__gb2_graphLint = null;
     host.__gb2_commitPendingColor = null;
+    host.__gb2_statsNote = null;
     var assignment = /^Assign /.test(String(html).replace(/<[^>]+>/g, ""));
     var acts = assignment
       ? (fix && fix.kind === "example"
@@ -12305,6 +12328,7 @@
       host.__gb2_chartSize = null;
       host.__gb2_graphLint = null;
       host.__gb2_commitPendingColor = null;
+      host.__gb2_statsNote = null;
       // Same bug, third door. The placeholder branch got its receipt sync
       // in the empty-state fix; a render FAILURE tears the chart down the
       // same way and also returned with the previous chart's verdict still
@@ -40470,6 +40494,17 @@
     if (excl) out.push(["Excluded by hand",
       excl + " cell" + (excl === 1 ? "" : "s")]);
     if (drawn && drawn.missingNote) out.push(["Missing data", drawn.missingNote]);
+    // PUB-07 (publication audit, Dec 2026): what the figure's p-values,
+    // stars and intervals are - tests, raw or adjusted and over which
+    // family, tail, significance key - from the engine that drew them.
+    // Only the chart on screen has a live engine to ask.
+    var statsNote = "";
+    try {
+      var hostS = hostEl();
+      if (c === activeChartTab() && hostS && typeof hostS.__gb2_statsNote === "function")
+        statsNote = String(hostS.__gb2_statsNote() || "").trim();
+    } catch (eSn) { statsNote = ""; }
+    if (statsNote) out.push(["Statistics", statsNote]);
     out.push(["Drawn with", "Pandion Plots " + APP_VERSION]);
     return out;
   }
@@ -40481,12 +40516,13 @@
     var bits = [];
     for (var i = 0; i < p.length; i++) {
       // The missing-data note is already a sentence of its own and reads
-      // badly folded into a list.
-      if (p[i][0] === "Missing data") continue;
+      // badly folded into a list; so are the statistics sentences.
+      if (p[i][0] === "Missing data" || p[i][0] === "Statistics") continue;
       bits.push(p[i][0] + ": " + p[i][1]);
     }
     var miss = p.filter(function (r) { return r[0] === "Missing data"; })[0];
-    return bits.join(". ") + "." + (miss ? " " + miss[1] + "." : "");
+    var stat = p.filter(function (r) { return r[0] === "Statistics"; })[0];
+    return bits.join(". ") + "." + (miss ? " " + miss[1] + "." : "") + (stat ? " " + stat[1] : "");
   }
   function chartStatusText(c) {
     var label = MODULES[c.module] ? MODULES[c.module].label : "Chart";
