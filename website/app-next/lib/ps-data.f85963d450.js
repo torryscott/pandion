@@ -59,8 +59,9 @@ window.PSData = (function () {
     if (n >= 2 && errorType !== "none" && summaryFunc !== "median") {
       var sd = S.sdSample(v), se = sd / Math.sqrt(n);
       // ci95c = difference-adjusted (superb): the 95% half-width TIMES
-      // two bars that do not overlap differ at p < .05. Mirrors the same
-      // switch in plotbuilder.b.R cell_stat().
+      // root 2, a visual guide for comparing two means (exact only when
+      // their standard errors match). Mirrors the same switch in
+      // plotbuilder.b.R cell_stat().
       err = errorType === "sd" ? sd
           : errorType === "ci95" ? se * S.qt(0.975, n - 1)
           : errorType === "ci99" ? se * S.qt(0.995, n - 1)
@@ -372,7 +373,8 @@ window.PSData = (function () {
       }
     }
 
-    var freqTests = computeChisqTests(bars, isPie, useGroup, hasFacetUse);
+    var freqTests = computeChisqTests(bars, isPie, useGroup, hasFacetUse,
+      { cats: catLevels, grps: gLevels, facets: hasFacetUse ? fLevels : [] });
 
     function catTotal(cl, fl) {
       var tot = 0;
@@ -458,8 +460,24 @@ window.PSData = (function () {
 
   // freqplotbuilder .computeChisqTests port (independence w/ Haberman
   // stdres, else equal-proportion GOF; per facet block).
-  function computeChisqTests(bars, isPie, useGroup, useFacet) {
-    var entries = [], i;
+  // Chi-square per panel. Every panel keeps a row (inference audit, CT-02
+  // and CT-03, Dec 2026): a panel whose assigned grouping has a single
+  // group used to fall through to an equal-shares test under the
+  // independence heading (Site1, North only: 18 vs 2 read chi-square 12.80
+  // with ".80" in the V column), a panel with one category vanished from
+  // the table, and a category with no responses in a panel was left out of
+  // the equal-shares test (16, 4, 0 tested as 16 vs 4, df 1). Now:
+  //   - independence (a group is assigned): rows and columns with no
+  //     responses in the panel are left out, and named (dropCats,
+  //     dropGrps); fewer than two groups or two categories with data
+  //     leaves the panel "unavailable" with the reason, never a different
+  //     test;
+  //   - equal shares (no group): every category on the axis counts, a
+  //     category with no responses as a zero (zeroCats names them).
+  function computeChisqTests(bars, isPie, useGroup, useFacet, lv) {
+    var i, ri, cj;
+    lv = lv || {};
+    var counts = {}, seenF = [], seenC = [], seenG = [];
     for (i = 0; i < bars.length; i++) {
       var b = bars[i];
       var facetLbl = (useFacet && b.facet != null) ? String(b.facet) : "";
@@ -469,54 +487,68 @@ window.PSData = (function () {
         if (catLbl.indexOf(pre) === 0) catLbl = catLbl.slice(pre.length);
       }
       var grpLbl = (useGroup && b.group != null) ? String(b.group) : "";
-      entries.push({ facet: facetLbl, cat: catLbl, grp: grpLbl, n: b.n });
+      var key = facetLbl + "\u0000" + catLbl + "\u0000" + grpLbl;
+      counts[key] = (counts[key] || 0) + b.n;
+      if (seenF.indexOf(facetLbl) === -1) seenF.push(facetLbl);
+      if (seenC.indexOf(catLbl) === -1) seenC.push(catLbl);
+      if (seenG.indexOf(grpLbl) === -1) seenG.push(grpLbl);
     }
-    var facetKeys = [];
-    for (i = 0; i < entries.length; i++)
-      if (facetKeys.indexOf(entries[i].facet) === -1) facetKeys.push(entries[i].facet);
-
+    var facetKeys = (useFacet && Array.isArray(lv.facets) && lv.facets.length)
+      ? lv.facets.map(String) : seenF;
+    var allCats = (Array.isArray(lv.cats) && lv.cats.length) ? lv.cats.map(String) : seenC;
+    var allGrps = useGroup
+      ? ((Array.isArray(lv.grps) && lv.grps.length) ? lv.grps.map(String) : seenG)
+      : [""];
     var tests = [];
     for (var fk = 0; fk < facetKeys.length; fk++) {
       var fl = facetKeys[fk];
-      var sub = entries.filter(function (e) { return e.facet === fl; });
-      var cats = [], grps = [];
-      for (i = 0; i < sub.length; i++) {
-        if (cats.indexOf(sub[i].cat) === -1) cats.push(sub[i].cat);
-        if (grps.indexOf(sub[i].grp) === -1) grps.push(sub[i].grp);
-      }
-      var obs = cats.map(function () { return grps.map(function () { return 0; }); });
-      for (i = 0; i < sub.length; i++)
-        obs[cats.indexOf(sub[i].cat)][grps.indexOf(sub[i].grp)] += sub[i].n;
-      var n = 0, ri, cj;
-      for (ri = 0; ri < cats.length; ri++)
-        for (cj = 0; cj < grps.length; cj++) n += obs[ri][cj];
+      var obs = allCats.map(function (c) {
+        return allGrps.map(function (g) { return counts[fl + "\u0000" + c + "\u0000" + g] || 0; });
+      });
+      var n = 0;
+      for (ri = 0; ri < allCats.length; ri++)
+        for (cj = 0; cj < allGrps.length; cj++) n += obs[ri][cj];
       if (n <= 0) continue;
       var rowTot = obs.map(function (row) {
         return row.reduce(function (a, x) { return a + x; }, 0);
       });
-      var colTot = grps.map(function (_, j) {
+      var colTot = allGrps.map(function (_, j) {
         return obs.reduce(function (a, row) { return a + row[j]; }, 0);
       });
-      var r = cats.length, cc = grps.length;
-      if (useGroup && cc >= 2 && r >= 2) {
-        var chisq = 0, minExp = Infinity, cells = [];
-        var sres = [];
-        for (ri = 0; ri < r; ri++) {
+      if (useGroup) {
+        var rIdx = [], cIdx = [], dropCats = [], dropGrps = [];
+        for (ri = 0; ri < allCats.length; ri++)
+          if (rowTot[ri] > 0) rIdx.push(ri); else dropCats.push(allCats[ri]);
+        for (cj = 0; cj < allGrps.length; cj++)
+          if (colTot[cj] > 0) cIdx.push(cj); else dropGrps.push(allGrps[cj]);
+        if (cIdx.length < 2 || rIdx.length < 2) {
+          tests.push({
+            facet: fl, type: "independence", n: Math.round(n),
+            unavailable: cIdx.length < 2 ? "one-group" : "one-category",
+            onlyGroup: cIdx.length === 1 ? allGrps[cIdx[0]] : null,
+            onlyCat: rIdx.length === 1 ? allCats[rIdx[0]] : null,
+            r: rIdx.length, c: cIdx.length
+          });
+          continue;
+        }
+        var r = rIdx.length, cc = cIdx.length;
+        var chisq = 0, minExp = Infinity, cells = [], sres = [];
+        for (var a = 0; a < r; a++) {
           sres.push([]);
-          for (cj = 0; cj < cc; cj++) {
-            var expd = rowTot[ri] * colTot[cj] / n;
-            chisq += (obs[ri][cj] - expd) * (obs[ri][cj] - expd) / expd;
+          for (var bb = 0; bb < cc; bb++) {
+            var o = obs[rIdx[a]][cIdx[bb]], rt = rowTot[rIdx[a]], ct = colTot[cIdx[bb]];
+            var expd = rt * ct / n;
+            chisq += (o - expd) * (o - expd) / expd;
             minExp = Math.min(minExp, expd);
-            sres[ri][cj] = (obs[ri][cj] - expd) /
-              Math.sqrt(expd * (1 - rowTot[ri] / n) * (1 - colTot[cj] / n));
+            sres[a][bb] = (o - expd) / Math.sqrt(expd * (1 - rt / n) * (1 - ct / n));
           }
         }
-        for (ri = 0; ri < r; ri++)
-          for (cj = 0; cj < cc; cj++)
-            cells.push({ cat: cats[ri], grp: grps[cj],
-                         stdres: S.sigR(sres[ri][cj]) });
+        for (a = 0; a < r; a++)
+          for (bb = 0; bb < cc; bb++)
+            cells.push({ cat: allCats[rIdx[a]], grp: allGrps[cIdx[bb]],
+                         stdres: S.sigR(sres[a][bb]) });
         var df = (r - 1) * (cc - 1);
-        tests.push({
+        var tI = {
           facet: fl, type: "independence",
           chisq: S.sigR(chisq), df: df,
           p: S.sigR(S.chisqUpperP(chisq, df)),
@@ -525,18 +557,27 @@ window.PSData = (function () {
           esLabel: "V",
           minExp: S.sigR(minExp),
           cells: cells, r: r, c: cc
-        });
+        };
+        if (dropCats.length) tI.dropCats = dropCats;
+        if (dropGrps.length) tI.dropGrps = dropGrps;
+        tests.push(tI);
       } else {
-        var k = rowTot.length;
-        if (k < 2) continue;
-        var expd2 = n / k, chisq2 = 0, cells2 = [];
-        for (ri = 0; ri < k; ri++)
+        var k = allCats.length;
+        if (k < 2) {
+          tests.push({ facet: fl, type: "gof", n: Math.round(n), unavailable: "one-category",
+                       onlyCat: allCats[0], k: k });
+          continue;
+        }
+        var expd2 = n / k, chisq2 = 0, cells2 = [], zeroCats = [];
+        for (ri = 0; ri < k; ri++) {
           chisq2 += (rowTot[ri] - expd2) * (rowTot[ri] - expd2) / expd2;
+          if (rowTot[ri] === 0) zeroCats.push(allCats[ri]);
+        }
         for (ri = 0; ri < k; ri++)
-          cells2.push({ cat: cats[ri], grp: "",
+          cells2.push({ cat: allCats[ri], grp: "",
                         stdres: S.sigR((rowTot[ri] - expd2) /
                                        Math.sqrt(expd2 * (1 - 1 / k))) });
-        tests.push({
+        var tG = {
           facet: fl, type: "gof",
           chisq: S.sigR(chisq2), df: k - 1,
           p: S.sigR(S.chisqUpperP(chisq2, k - 1)),
@@ -545,7 +586,9 @@ window.PSData = (function () {
           esLabel: "w",
           minExp: S.sigR(expd2),
           cells: cells2, k: k
-        });
+        };
+        if (zeroCats.length) tG.zeroCats = zeroCats;
+        tests.push(tG);
       }
     }
     return tests;
@@ -670,12 +713,42 @@ window.PSData = (function () {
     var ciLevel = (opts.ciLevel > 0 && opts.ciLevel < 1) ? opts.ciLevel : 0.95;
     var loessSpan = (opts.loessSpan > 0) ? opts.loessSpan : 0.75;
     var xyFits = [];
+    // Why a cell has no fitted curve or no band (CR-09, the correlation
+    // audit, Dec 2026): a quadratic on two different X values, or a band
+    // with no residual degrees of freedom, used to vanish without a word.
+    // Keyed by facet and group; the Stats table's row carries it.
+    var fitNotes = {};
+    function fitNoteKey(f, g) { return String(f) + "\u0000" + String(g); }
+    var fitName = fitType === "poly3" ? "cubic" : fitType === "poly2" ? "quadratic"
+                : fitType === "loess" ? "LOESS" : "straight-line";
     if (N >= 2) {
       var minN = (fitType === "loess" || fitType === "poly3") ? 4
                : (fitType === "poly2") ? 3 : 2;
+      var nCoef = fitType === "poly3" ? 4 : fitType === "poly2" ? 3 : 2;
       for (var fg = 0; fg < pool.length; fg++) {
         var fe = pool[fg];
-        if (!fe || fe.n < minN) continue;
+        if (!fe) continue;
+        var kX = 0, seenX = {};
+        for (var kq = 0; kq < fe.x.length; kq++)
+          if (!seenX[fe.x[kq]]) { seenX[fe.x[kq]] = true; kX++; }
+        var fNote = null;
+        if (fitType === "loess") {
+          if (fe.n < 4)
+            fNote = { fit: "No LOESS curve: it needs at least 4 points, and this cell has " + fe.n + "." };
+          else if (kX < 2)
+            fNote = { fit: "No LOESS curve: every point in this cell has the same X." };
+          else
+            fNote = { band: "No confidence band: this app draws the LOESS curve only. In jamovi the band is computed in R." };
+        } else if (kX < nCoef) {
+          fNote = { fit: "No " + fitName + " fit: " + (fitType === "poly3" ? "a cubic curve" : fitType === "poly2" ? "a quadratic curve" : "a straight line") + " has " + nCoef +
+                    " coefficients, so it needs at least " + nCoef + " different X values, and this cell has " + kX + "." };
+        } else if (fe.n - nCoef < 1) {
+          fNote = { band: "No confidence band: the " + fitName + " fit uses all " + fe.n +
+                    " points for its " + nCoef + " coefficients, leaving no residual degrees of freedom; a band needs at least " +
+                    (nCoef + 1) + " points." };
+        }
+        if (fNote) fitNotes[fitNoteKey(fe.facet, fe.group)] = fNote;
+        if (fe.n < minN) continue;
         if (!(fe.xHi > fe.xLo)) continue;
         var xseq = [];
         for (var sP = 0; sP < 100; sP++)
@@ -686,7 +759,12 @@ window.PSData = (function () {
           var deg = fitType === "poly3" ? 3 : fitType === "poly2" ? 2 : 1;
           pts = S.olsFit(fe.x, fe.y, deg, ciLevel, xseq);
         }
-        if (!pts || pts.xs.length < 2) continue;
+        if (!pts || pts.xs.length < 2) {
+          var fk0 = fitNoteKey(fe.facet, fe.group);
+          if (!fitNotes[fk0] || !fitNotes[fk0].fit)
+            fitNotes[fk0] = { fit: "No " + fitName + " fit: the model could not be fitted to this cell's points (the X values are too close together for a stable fit)." };
+          continue;
+        }
         // LOESS ships the CURVE ONLY (Torry, Aug 10 2026). This local quadratic
         // smoother targets R's direct surface; Jamovi uses R's default
         // interpolated surface. The two conventions can produce different
@@ -720,9 +798,24 @@ window.PSData = (function () {
         }
         if (cx.length < 3) continue;
         var ct = S.corrTest(cx, cy, corrType);
-        if (!ct) continue;
-        var entry = { n: cx.length, r: S.sigR(ct.r), p: S.sigR(ct.p),
-                      method: corrType };
+        // A constant variable leaves the correlation undefined, but the
+        // cell keeps its row (CR-05, the correlation audit, Dec 2026):
+        // 12 complete pairs with a flat Y used to drop the row, and the
+        // table then asked for "at least 3 paired points", and a flat
+        // group vanished from the table beside its drawn line. The row
+        // says which variable is constant; a varying X still gets its
+        // (flat) fitted line.
+        var flatX = S.isConstant(cx), flatY = S.isConstant(cy);
+        if (!ct && !(flatX || flatY)) continue;
+        var entry = ct
+            ? { n: cx.length, r: S.sigR(ct.r), p: S.sigR(ct.p), method: corrType }
+            : { n: cx.length, r: null, p: null, method: corrType,
+                flat: flatX && flatY ? "both" : (flatX ? "x" : "y") };
+        // the exact p given the ties (CR-03): flagged, so the table says so
+        if (ct && ct.exactTies) entry.pExactTies = true;
+        var fNote2 = fitNotes[fitNoteKey(hasFacet ? statFacets[sf] : null, hasGroup ? statGroups[sg] : null)];
+        if (fNote2 && fNote2.fit) entry.fitNote = fNote2.fit;
+        if (fNote2 && fNote2.band) entry.bandNote = fNote2.band;
         var lr = S.linReg(cx, cy);
         if (lr) {
           entry.r2 = S.sigR(lr.r2);
@@ -734,7 +827,8 @@ window.PSData = (function () {
         var pe2 = S.pearsonTest(cx, cy);
         if (pe2) { entry.pearsonR = S.sigR(pe2.r); entry.pearsonP = S.sigR(pe2.p); }
         var sp2 = S.spearmanTest(cx, cy);
-        if (sp2) { entry.rho = S.sigR(sp2.r); entry.rhoP = S.sigR(sp2.p); }
+        if (sp2) { entry.rho = S.sigR(sp2.r); entry.rhoP = S.sigR(sp2.p);
+                   if (sp2.exactTies) entry.rhoPExactTies = true; }
         if (hasGroup) entry.group = statGroups[sg];
         if (hasFacet) entry.facet = statFacets[sf];
         xyStats.push(entry);
@@ -897,8 +991,20 @@ window.PSData = (function () {
           return isFiniteNum(v) ? v : NaN;
         });
       });
-      var norm = mat;
+      var norm = mat, nComplete = 0;
       if (useWithin) {
+        // Complete people only (inference audit DS-03, Dec 2026; Torry's
+        // decision, "Complete people only"): the within-subject bars use the
+        // people measured at every occasion in this cell, as the
+        // repeated-measures ANOVA does. A person seen once used to count
+        // as zero change, so with no complete pairs the bars came out
+        // zero-width ([2, 2] and [4, 4]). The bar heights stay everyone's
+        // means; fewer than two complete people leaves no within bar.
+        var completeRow = mat.map(function (row) {
+          for (var q0 = 0; q0 < k; q0++) if (!isFinite(row[q0])) return false;
+          return true;
+        });
+        for (i = 0; i < mat.length; i++) if (completeRow[i]) nComplete++;
         // Cousineau-Morey normalises within the between-subjects CELL, and
         // with panels in play the cell is panel x group - which is what R's
         // rmplotbuilder.b.R does (its cell_mask is facet_mask & group_mask).
@@ -908,14 +1014,14 @@ window.PSData = (function () {
         // measured over another panel's subjects as well as this one's.
         var gSum = 0, gN = 0;
         for (i = 0; i < mat.length; i++)
-          for (j = 0; j < k; j++)
-            if (isFinite(mat[i][j])) { gSum += mat[i][j]; gN++; }
+          if (completeRow[i])
+            for (j = 0; j < k; j++) { gSum += mat[i][j]; gN++; }
         var grand = gN > 0 ? gSum / gN : 0;
-        norm = mat.map(function (row) {
-          var s = 0, c = 0;
-          for (var q = 0; q < k; q++)
-            if (isFinite(row[q])) { s += row[q]; c++; }
-          var sm = c > 0 ? s / c : NaN;
+        norm = mat.map(function (row, ri0) {
+          if (!completeRow[ri0]) return row.map(function () { return NaN; });
+          var s = 0;
+          for (var q = 0; q < k; q++) s += row[q];
+          var sm = s / k;
           return row.map(function (v) { return v - sm + grand; });
         });
       }
@@ -947,14 +1053,17 @@ window.PSData = (function () {
                 : se;
           }
         }
-        bars.push({ x: mkx(fl, measures[j]), group: hasGroup ? gl : null,
+        var barRM = { x: mkx(fl, measures[j]), group: hasGroup ? gl : null,
                     facet: hasFacet ? fl : null,
                     mean: S.sigR(center), se: S.sigR(err), n: n,
                     values: raw.map(S.sigR), rowIds: rowIds,
                     caseIds: caseIds,
                     sourceColumns: caseIds.map(function () {
                       return measures[j];
-                    }) });
+                    }) };
+        // how many people the within-subject bar rests on (DS-03)
+        if (useWithin) barRM.withinN = nComplete;
+        bars.push(barRM);
       }
     }
     }
@@ -1026,9 +1135,16 @@ window.PSData = (function () {
     for (i = 0; i < vars.length; i++) {
       for (j = i; j < vars.length; j++) {
         if (i === j) {
-          var nDiag = 0;
-          for (r = 0; r < nTotal; r++) if (isFinite(cols[i][r])) nDiag++;
-          cells.push({ a: vars[i], b: vars[j], r: 1, p: 0, n: nDiag });
+          var nDiag = 0, dFirst = null, dVaries = false;
+          for (r = 0; r < nTotal; r++) if (isFinite(cols[i][r])) {
+            nDiag++;
+            if (dFirst === null) dFirst = cols[i][r];
+            else if (cols[i][r] !== dFirst) dVaries = true;
+          }
+          // CR-04 (the correlation audit, Dec 2026): a variable with no
+          // variation has no self-correlation, so its diagonal is not 1
+          cells.push(dVaries ? { a: vars[i], b: vars[j], r: 1, p: 0, n: nDiag }
+                             : { a: vars[i], b: vars[j], r: null, p: null, n: nDiag, constant: true });
           continue;
         }
         var xs = [], ys = [];
@@ -1042,6 +1158,7 @@ window.PSData = (function () {
           if (ct && isFinite(ct.r)) {
             entry.r = S.sigR(ct.r);
             if (isFinite(ct.p)) entry.p = S.sigR(ct.p);
+            if (ct.exactTies) entry.pExactTies = true;   // CR-03
           }
         }
         cells.push(entry);
@@ -1185,9 +1302,18 @@ window.PSData = (function () {
       // reflected code of a scale coded in 1e-11 steps into an existing
       // level, so reversed answers stayed put in the bars (Dec 2026
       // statistical audit, STAT-15).
-      var codeTol = 1e-9 * Math.max(Math.abs(lvCodes[0]), Math.abs(lvCodes[lvCodes.length - 1]));
+      // SV-02 (inference audit, Dec 2026): 1e-9 of the largest code merged
+      // 1000000003 into 1000000002 on a scale offset by a billion. Match
+      // within a millionth of the smallest gap between codes, or the
+      // rounding the codes' magnitude carries.
+      var codeGap = Infinity, codeBig = 0;
       for (i = 0; i < lvCodes.length; i++) {
-        var rc = +(reflAll - lvCodes[i]).toPrecision(12);
+        if (Math.abs(lvCodes[i]) > codeBig) codeBig = Math.abs(lvCodes[i]);
+        if (i > 0 && lvCodes[i] - lvCodes[i - 1] < codeGap) codeGap = lvCodes[i] - lvCodes[i - 1];
+      }
+      var codeTol = Math.max(8 * 2.220446049250313e-16 * codeBig, isFinite(codeGap) ? 1e-6 * codeGap : 0);
+      for (i = 0; i < lvCodes.length; i++) {
+        var rc = +(reflAll - lvCodes[i]).toPrecision(15);
         var have = false;
         for (var hc = 0; hc < lvCodes.length && !have; hc++)
           if (Math.abs(lvCodes[hc] - rc) <= codeTol) have = true;
@@ -1340,9 +1466,16 @@ window.PSData = (function () {
       var revNow = spec.likertReverseItems == null ? []
         : (Array.isArray(spec.likertReverseItems) ? spec.likertReverseItems
                                                   : [spec.likertReverseItems]).map(String);
-      alpha.scoredReversed = items.map(String).filter(function (x) {
+      // A continuous battery (more than 25 distinct values) is scored as
+      // entered: reverse scoring is not applied, so this alpha reflected
+      // nothing, and it must not say otherwise (inference audit SV-01,
+      // Dec 2026: B was listed here while its raw values fed alpha). The
+      // marked items it left as entered ride separately for the notes.
+      var revMarked = items.map(String).filter(function (x) {
         return revNow.indexOf(x) !== -1;
       });
+      alpha.scoredReversed = continuous ? [] : revMarked;
+      if (continuous && revMarked.length) alpha.reverseNotApplied = revMarked;
     }
     var ch = {
       likertItems: items.slice(),

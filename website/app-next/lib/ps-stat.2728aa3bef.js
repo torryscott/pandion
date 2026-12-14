@@ -13,30 +13,62 @@ window.PSStat = (function () {
     // Formatting belongs in labels, never in observations or intermediates.
     return x;
   }
-  function mean(v) {
-    var s = 0, same = true;
+  // Neumaier compensated sum: the same total in any order for data whose
+  // large terms cancel (inference audit DS-04, Dec 2026).
+  function _compSum(v, scale) {
+    var s = 0, c = 0, t, x;
     for (var i = 0; i < v.length; i++) {
-      if (v[i] !== v[0]) same = false;
-      s += v[i];
+      x = scale ? v[i] / scale : v[i];
+      t = s + x;
+      c += (Math.abs(s) >= Math.abs(x)) ? (s - t) + x : (x - t) + s;
+      s = t;
     }
+    return isFinite(s) ? s + c : s;
+  }
+  function mean(v) {
+    var same = true;
+    for (var i = 0; i < v.length; i++) if (v[i] !== v[0]) { same = false; break; }
     // Identical observations have this exact mean, independent of sample n.
     if (v.length && same) return v[0];
+    // DS-04: 1e16, 1, 1, 1, -1e16 summed left to right lost the three ones
+    // (mean 0; .6 in the other row order). Compensated sum, then one
+    // refinement on the exact deviations (TwoSum), as R's mean() does in
+    // long double.
+    var s = _compSum(v);
     // A sum past the largest double from finite scores (V-02): average the
     // scaled scores instead. Ordinary data never take this branch.
     if (!isFinite(s) && v.length) {
       var pre = _preScale(v);
       if (pre !== 1) {
-        var s2 = 0;
-        for (var j = 0; j < v.length; j++) s2 += v[j] / pre;
+        var s2 = _compSum(v, pre);
         if (isFinite(s2)) return (s2 / v.length) * pre;
       }
+      return s / v.length;
     }
-    return s / v.length;
+    var m = s / v.length, rs = 0, rc = 0;
+    var add = function (y) {
+      var t = rs + y;
+      rc += (Math.abs(rs) >= Math.abs(y)) ? (rs - t) + y : (y - t) + rs;
+      rs = t;
+    };
+    for (var j = 0; j < v.length; j++) {
+      var x = v[j], d = x - m, bv = d - x;
+      add(d); add((x - (d - bv)) + (-m - bv));
+    }
+    var r = m + (rs + rc) / v.length;
+    return isFinite(r) ? r : m;
+  }
+  // DS-05: the midpoint of the two middle values without overflow (four
+  // copies of 1e308 have median 1e308; (a + b) / 2 was Infinity).
+  function _mid(a, b) {
+    if (a === b) return a;
+    var s = (a + b) / 2;
+    return isFinite(s) ? s : a / 2 + b / 2;
   }
   function median(v) {
     var s = v.slice().sort(function (a, b) { return a - b; });
     var n = s.length;
-    return (n % 2) ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
+    return (n % 2) ? s[(n - 1) / 2] : _mid(s[n / 2 - 1], s[n / 2]);
   }
   // The most frequent value, jamovi's Descriptives convention: when several
   // values share the highest count the smallest is reported, and the caller
@@ -557,7 +589,12 @@ window.PSStat = (function () {
       return lower ? tCdf(-t, n - 2) : tCdf(t, n - 2);
     }
     var p1 = (q > (n * n * n - n) / 6) ? pspearman(q, false) : pspearman(q, true);
-    return { r: rho, p: Math.max(0, Math.min(1, Math.min(2 * p1, 1))) };
+    var outS = { r: rho, p: Math.max(0, Math.min(1, Math.min(2 * p1, 1))) };
+    if (!exact) {           // ties: the exact p given the ties (CR-03)
+      var etS = exactTiedRankP(xs, ys, "spearman");
+      if (etS) { outS.p = etS.p; outS.exactTies = true; }
+    }
+    return outS;
   }
 
   // Kendall tau-b + p, the graphbuilder2 _xyCorrClient port (full R
@@ -632,8 +669,133 @@ window.PSStat = (function () {
       var z = (vS > 0) ? S / Math.sqrt(vS) : 0;
       pk = 2 * pnorm(-Math.abs(z));
     }
-    return { r: tau, p: Math.max(0, Math.min(1, pk)) };
+    var outK = { r: tau, p: Math.max(0, Math.min(1, pk)) };
+    if (xt.length || yt.length) {   // ties: the exact p given the ties (CR-03)
+      var etK = exactTiedRankP(xs, ys, "kendall");
+      if (etK) { outK.p = etK.p; outK.exactTies = true; }
+    }
+    return outK;
   }
+  // Exact two-sided permutation p for Spearman's rho and Kendall's tau-b
+  // when either variable has ties (CR-03, the correlation audit, Dec 2026;
+  // Torry: "Exact p given the ties"). R's cor.test, like the old code
+  // here, falls back on large-sample approximations as soon as a value
+  // repeats, and in small tied samples those run far too small: six
+  // points split 3/3 on two binary variables gave Spearman p < .001 and
+  // Kendall p = .025, where only 2 of the 20 possible arrangements are as
+  // extreme (p = .10). Every distinct arrangement of Y against X (both
+  // margins, ties included, held fixed) is equally likely under
+  // independence; p is the share whose statistic lies at least as far
+  // from its null mean as the observed one. A dynamic program over X's
+  // tie groups (state = how many of each Y value are still unplaced)
+  // keeps the work bounded by the state count rather than n!. Returns
+  // null when it is not feasible (n > 50, more than 2500 states, or the
+  // work budget runs out), and the caller keeps the approximation. The
+  // widget carries an identical copy (_gb2ExactTiedRankP).
+  function exactTiedRankP(xs, ys, method) {
+    var n = xs.length, i, j;
+    if (n < 3 || n > 50 || ys.length !== n) return null;
+    var maxStates = 2500, budget = 400000, work = 0;
+    function levels(a) {
+      var m = {}, keys = [];
+      for (var k = 0; k < a.length; k++) {
+        var v = a[k];
+        if (!Object.prototype.hasOwnProperty.call(m, v)) { m[v] = 0; keys.push(v); }
+        m[v]++;
+      }
+      keys.sort(function (p, q) { return p - q; });
+      return { vals: keys, cnt: keys.map(function (v) { return m[v]; }) };
+    }
+    var LX = levels(xs), LY = levels(ys);
+    if (LX.vals.length < 2 || LY.vals.length < 2) return null;
+    function stateCount(L) { var s = 1; for (var k = 0; k < L.cnt.length; k++) { s *= (L.cnt[k] + 1); if (s > 1e12) return Infinity; } return s; }
+    // place the variable with the smaller state space; both statistics are
+    // symmetric in X and Y
+    var A = LX, B = LY, ax = xs, by = ys;
+    if (stateCount(LX) < stateCount(LY)) { A = LY; B = LX; ax = ys; by = xs; }
+    var nStates = stateCount(B);
+    if (!(nStates <= maxStates)) return null;
+    var kA = A.vals.length, kB = B.vals.length;
+    // midranks doubled (integers): value index -> 2*rank
+    function mid2(L) { var out = [], c = 0; for (var k = 0; k < L.cnt.length; k++) { out.push(2 * c + L.cnt[k] + 1); c += L.cnt[k]; } return out; }
+    var rA = mid2(A), rB = mid2(B);
+    var idxA = {}, idxB = {};
+    for (i = 0; i < kA; i++) idxA[A.vals[i]] = i;
+    for (i = 0; i < kB; i++) idxB[B.vals[i]] = i;
+    // observed statistic
+    var tObs = 0;
+    if (method === "kendall") {
+      for (i = 0; i < n; i++) for (j = i + 1; j < n; j++) {
+        var dx = ax[i] - ax[j], dy = by[i] - by[j];
+        if (dx === 0 || dy === 0) continue;
+        tObs += ((dx > 0) === (dy > 0)) ? 1 : -1;
+      }
+    } else {
+      for (i = 0; i < n; i++) tObs += rA[idxA[ax[i]]] * rB[idxB[by[i]]];
+    }
+    // null mean
+    var sumA = 0, sumB = 0;
+    for (i = 0; i < kA; i++) sumA += rA[i] * A.cnt[i];
+    for (i = 0; i < kB; i++) sumB += rB[i] * B.cnt[i];
+    var E = method === "kendall" ? 0 : sumA * sumB / n;
+    // log-factorials for the composition weights
+    var lf = [0]; for (i = 1; i <= n; i++) lf.push(lf[i - 1] + Math.log(i));
+    // state key: remaining counts of B's values, mixed radix
+    var radix = [], r0 = 1;
+    for (i = 0; i < kB; i++) { radix.push(r0); r0 *= (B.cnt[i] + 1); }
+    var full = 0; for (i = 0; i < kB; i++) full += B.cnt[i] * radix[i];
+    // dist: Map state -> Map stat -> weight (relative to the start, scaled)
+    var OVER = {};
+    var cur = new Map(); cur.set(full, new Map([[0, 1]]));
+    try {
+    for (var g = 0; g < kA; g++) {
+      var size = A.cnt[g], next = new Map();
+      cur.forEach(function (dist, key) {
+        var rem = [], k2, kk = key;
+        for (k2 = 0; k2 < kB; k2++) { rem.push(Math.floor(kk / radix[k2]) % (B.cnt[k2] + 1)); }
+        // consumed so far (by earlier, strictly smaller A groups)
+        var used = []; for (k2 = 0; k2 < kB; k2++) used.push(B.cnt[k2] - rem[k2]);
+        var lessUsed = [], acc = 0;
+        for (k2 = 0; k2 < kB; k2++) { lessUsed.push(acc); acc += used[k2]; }
+        var totUsed = acc;
+        (function rec(v, left, lw, dstat, dkey) {
+          if (v === kB) {
+            if (left) return;
+            var w = Math.exp(lf[size] - lw);
+            var nk = key - dkey;
+            var nd = next.get(nk); if (!nd) { nd = new Map(); next.set(nk, nd); }
+            work += dist.size;
+            if (work > budget) throw OVER;
+            dist.forEach(function (pw, s) {
+              var s2 = s + dstat;
+              nd.set(s2, (nd.get(s2) || 0) + pw * w);
+            });
+            return;
+          }
+          var maxc = Math.min(rem[v], left);
+          for (var c = 0; c <= maxc; c++) {
+            var ds;
+            if (method === "kendall") {
+              // each of these c values (all in this A group, larger A than
+              // every earlier one) against earlier B values: earlier smaller
+              // B -> concordant, earlier larger B -> discordant
+              var below = lessUsed[v], above = totUsed - lessUsed[v] - used[v];
+              ds = c * (below - above);
+            } else ds = c * rA[g] * rB[v];
+            rec(v + 1, left - c, lw + lf[c], dstat + ds, dkey + c * radix[v]);
+          }
+        })(0, size, 0, 0, 0);
+      });
+      cur = next;
+    }
+    } catch (e) { if (e === OVER) return null; throw e; }
+    var dist = cur.get(0); if (!dist) return null;
+    var tot = 0, ext = 0, dObs = Math.abs(tObs - E), tol = 1e-9 * Math.max(1, Math.abs(E), Math.abs(tObs));
+    dist.forEach(function (w, s) { tot += w; if (Math.abs(s - E) >= dObs - tol) ext += w; });
+    if (!(tot > 0)) return null;
+    return { p: Math.min(1, ext / tot), stat: tObs, states: nStates };
+  }
+
   function corrTest(xs, ys, method) {
     if (method === "spearman") return spearmanTest(xs, ys);
     if (method === "kendall") return kendallTest(xs, ys);
@@ -894,6 +1056,7 @@ window.PSStat = (function () {
     ranks: ranks, pearsonR: pearsonR, isConstant: isConstant,
     pearsonTest: pearsonTest, spearmanTest: spearmanTest,
     kendallTest: kendallTest, corrTest: corrTest,
+    exactTiedRankP: exactTiedRankP,
     matInv: matInv, olsFit: olsFit, linReg: linReg, loessFit: loessFit,
     cov2: cov2, eigen2: eigen2
   };

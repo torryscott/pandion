@@ -552,6 +552,34 @@
   // Files from before the id list fall back to the version compare.
   // The check is a pure function so the gate can probe it directly.
   var NUMERICAL_CHANGES = [
+    { id: "rank-tests-ties-exact-p", since: "3.3.1",
+      label: "Mann-Whitney and Wilcoxon signed-rank p values with tied values or zero differences are the exact permutation p given the ties (fewer than 50 per group or 50 nonzero differences) instead of the normal approximation (1,1,1 vs 2,2,2: p = .100, was .047)" },
+    { id: "chisq-panel-status", since: "3.3.1",
+      label: "a chart panel with only one group or one category shows no chi-square test of independence (was an equal-shares test printed as independence), keeps its row, and gets its own small-count warning" },
+    { id: "gof-sampling-zeros", since: "3.3.1",
+      label: "the equal-shares chi-square counts a category drawn on the axis with no responses (16, 4, 0: chi-square 20.80, df 2, was 7.20, df 1)" },
+    { id: "pareto-counts-order", since: "3.3.1",
+      label: "Pareto cumulative percentages in the Counts tab follow the drawn bar order" },
+    { id: "density-curve-per-group", since: "3.3.1",
+      label: "each group's density curve is computed from its own values (two groups with the same count, sum and extremes shared one curve)" },
+    { id: "within-complete-subjects", since: "3.3.1",
+      label: "within-subject error bars use only the people measured at every occasion (a person seen once counted as zero change; no complete people now shows no interval)" },
+    { id: "mean-compensated", since: "3.3.1",
+      label: "means use a compensated sum, so large values of opposite sign give the same mean in any row order" },
+    { id: "median-midpoint", since: "3.3.1",
+      label: "an even-sized median of values near the largest double is finite (four values of 1e308: 1e308, was a dash)" },
+    { id: "likert-code-tolerance", since: "3.3.1",
+      label: "reflected survey responses with very large codes are counted at the right level" },
+    { id: "rank-ties-exact-p", since: "3.3.1",
+      label: "Spearman and Kendall p values with tied values are the exact permutation p given the ties (up to 50 pairs, when feasible) instead of R's large-sample approximation, which ran far too small in small samples (3/3 binary split of six: p = .100, was < .001)" },
+    { id: "corr-constant-diagonal", since: "3.3.1",
+      label: "a variable with no variation gets a gray undefined diagonal cell in a correlation matrix instead of a blue 1.00" },
+    { id: "scatter-equation-decimals", since: "3.3.1",
+      label: "a printed regression equation keeps enough decimals to reproduce the drawn line (a slope of 0.000199 no longer prints as 0.00)" },
+    { id: "p-digits-near-alpha", since: "3.3.1",
+      label: "scatter overlays and correlation matrix labels print a p near the chosen alpha with the digits that decide it (.0498 / .0502, both were .050)" },
+    { id: "pearson-ci-perfect-line", since: "3.3.1",
+      label: "a perfect straight line shows no Pearson confidence interval in any row order (was [1.00, 1.00] or a dash depending on the order)" },
     { id: "factorial-main-effect-bracket", since: "3.3.1",
       label: "a main-effect bracket on a chart with a group or panels reports that factor's term from the same two- or three-way ANOVA as the Omnibus table, instead of a one-way ANOVA that pooled or split the other factors" },
     { id: "rm-grouped-complete-subjects", since: "3.3.1",
@@ -7786,10 +7814,26 @@
     }
     return out;
   }
+  // CR-01 (the correlation audit, Dec 2026): an edit the engine is still
+  // holding (it commits after 1.5 s of quiet) and the shell's 120 ms echo
+  // are both pending right after a click, so choosing Kendall and exporting
+  // at once saved the chart still drawn with Spearman (rho .89, p .033)
+  // while the Statistics table already said tau-b .73. Every export, copy
+  // and pin goes through collectExportSource, which now commits what is on
+  // screen and redraws the chart synchronously before it reads the SVG.
+  function settleChartForOutput() {
+    settlePendingEdits();
+    if (echoTimer && !isLayoutTab(activeChart())) {
+      window.clearTimeout(echoTimer);
+      echoTimer = null;
+      try { render(); } catch (eSr) {}
+    }
+  }
   function collectExportSource(mode) {
     return new Promise(function (resolve, reject) {
       try {
         if (!isLayoutTab(activeChart())) {
+          settleChartForOutput();
           resolve(chartExportSource(mode));
           return;
         }

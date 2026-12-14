@@ -399,7 +399,10 @@ window.PSFormula = (function () {
     if (fn === "VMEDIAN") {
       var sorted = v.slice().sort(function (a, b) { return a - b; });
       var mid = Math.floor(n / 2);
-      return n % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+      if (n % 2) return sorted[mid];
+      // DS-05: no overflow at the extremes (1e308 twice is 1e308)
+      var lo = sorted[mid - 1], hi = sorted[mid], half = (lo + hi) / 2;
+      return lo === hi ? lo : (isFinite(half) ? half : lo / 2 + hi / 2);
     }
     if (fn === "VSD") {
       if (n < 2) return null;

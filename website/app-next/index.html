@@ -20,7 +20,7 @@ if (window.navigator.standalone === true) {
      and website/build.sh from scripts/build-stamp.sh (commit date + sha of
      the last commit that touched the shipped sources). ps-shell reads it
      into APP_BUILD for exports, saved projects, and the About dialog. -->
-<meta name="pandion-build" content="2026-12-14T05:24Z a077725">
+<meta name="pandion-build" content="2026-12-14T15:17Z 9b11424">
 <title>Pandion Plots (next build)</title>
 <!-- PREVIEW COPY. The work queued for the next release, shown here before
      it ships (Dec 14 2026): the Sphericity choice on the Repeated Measures Omnibus
@@ -39,7 +39,14 @@ if (window.navigator.standalone === true) {
      the factorial audit's fixes (a main-effect bracket reports the Omnibus
      table's factorial term, grouped repeated-measures rows use each group's
      complete subjects under a correction, an occasion with no data is named,
-     and the Omnibus guidance reads each term against its interactions).
+     and the Omnibus guidance reads each term against its interactions);
+     the correlation audit's fixes (Spearman and Kendall p with ties is the
+     exact p given the ties, equations that redraw their line, constant and
+     perfect cases); and the inference audit's fixes (one-sided exact
+     binomial tails, a chi-square row and reason for every panel, exact
+     Mann-Whitney and signed-rank p given the ties, survey reversal notes,
+     one density curve per group, within-subject bars from the people
+     measured at every occasion, order-stable means, finite medians).
      Projects saved here are format 4,
      which the released app cannot open until this ships.
      Not linked from the site, not indexed, refreshed or removed as the
@@ -8981,16 +8988,16 @@ if (window.navigator.standalone === true) {
 <div id="ps-toast" role="status" aria-live="polite"></div>
 <p class="ps-print-note">Printed from Pandion Plots. For a publication-quality figure use Export (Cmd/Ctrl+P), which writes vector PDF and SVG.</p>
 
-<script src="lib/templates.0b659a4dae.js"></script>
-<script src="lib/ps-stat.b20a746b14.js"></script>
+<script src="lib/templates.a07bf71678.js"></script>
+<script src="lib/ps-stat.2728aa3bef.js"></script>
 <script src="lib/ps-omv.256436d110.js"></script>
 <script src="lib/ps-xlsx.05e7b3e7be.js"></script>
-<script src="lib/ps-formula.0bac3907ee.js"></script>
-<script src="lib/ps-data.c02947cdff.js"></script>
+<script src="lib/ps-formula.34c9c73600.js"></script>
+<script src="lib/ps-data.f85963d450.js"></script>
 <script src="lib/jspdf.umd.min.979a2ef514.js"></script>
 <script src="lib/svg2pdf.umd.min.4ada250f50.js"></script>
-<script src="lib/graphbuilder2.min.45eb7788e1.js"></script>
+<script src="lib/graphbuilder2.min.74ce4a8e03.js"></script>
 <script src="lib/ps-tours.9fc7ad2e97.js"></script>
-<script src="lib/ps-shell.c8e49bd5a3.js"></script>
+<script src="lib/ps-shell.bb5562d2c0.js"></script>
 </body>
 </html>
