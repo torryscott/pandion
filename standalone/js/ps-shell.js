@@ -3046,15 +3046,26 @@
     }
     return { id: id, occ: occ, val: val };
   }
-  function openReshapeDialog() {
+  function openReshapeDialog(preset) {
     var t = PROJECT.table;
+    // A plain open is not the wizard's paired reshape (MS-06).
+    if (!preset || typeof preset !== "object" || !preset.id) {
+      preset = null;
+      HMC_RESHAPE_NEXT = null;
+    }
     if (!t || t.order.length < 3) {
+      HMC_RESHAPE_NEXT = null;
       showToast("Reshaping needs at least an ID, an occasions column, " +
         "and a measurement column.");
       return;
     }
     RESHAPE_OPTS = { aggregateMean: false, carryFirst: false };
     var defaults = reshapePickerDefaults(t);
+    if (preset) {
+      ["id", "occ", "val"].forEach(function (k) {
+        if (preset[k] && t.order.indexOf(preset[k]) !== -1) defaults[k] = preset[k];
+      });
+    }
     var fill = function (selId, chosen) {
       var sel = el(selId);
       sel.innerHTML = "";
@@ -3129,33 +3140,16 @@
       el("ps-reshape-occ").value, el("ps-reshape-value").value,
       RESHAPE_OPTS);
     if (res.problem) return;
+    var idCol = el("ps-reshape-id").value, occCol = el("ps-reshape-occ").value,
+        valCol = el("ps-reshape-value").value;
     dataMark("the reshape");
-    var name = t.name;
-    PROJECT.table = buildTable(name, res.header, res.rows, res.types,
-                               res.declaredLevels, res.excluded,
-                               res.missingTokens);
-    var nt = PROJECT.table, needRetype = false;
-    if (res.missingTokensByCol && Object.keys(res.missingTokensByCol).length) {
-      nt.missingTokensByCol = dataMap();
-      for (var mk in res.missingTokensByCol)
-        nt.missingTokensByCol[mk] = res.missingTokensByCol[mk];
-      needRetype = true;
-    }
-    if (res.filters && res.filters.length) { nt.filters = res.filters; needRetype = true; }
-    if (needRetype) retype(nt);
-    PROJECT.table.edited = true;
-    GRID_NATURAL_WIDTHS = dataMap();
-    gridResetColumnView();
-    gridClearSelection(false);
-    validateRoles();
-    CHART_SNAPS = {};
-    persist();
-    syncAll();
-    render();
+    installDerivedTable(res);
     closeShellDialog("ps-reshape-dialog");
+    var started = hmcAfterReshape(res, idCol, occCol, valCol);
     showToast("Reshaped to wide: " + res.people + " people \u00d7 " +
       res.occasions + " occasions" +
       (res.notes.length ? " \u00b7 " + res.notes.join(" \u00b7 ") : "") +
+      (started ? " \u00b7 " + started : "") +
       " \u00b7 one undo restores the long table");
   }
   // ---- the formula dialog. ONE guided surface (Torry, Aug 11 2026:
@@ -23261,24 +23255,127 @@
     }).slice(0, 1).forEach(function (prefix) {
       summary.repeatedNames = prefixes[prefix].slice();
     });
+    // A battery whose names run Time1, Time2, Time3 may be one rating
+    // asked at three times rather than three questions (MS-07, Dec 2026
+    // method audit): declared ordinal, the same columns lost the
+    // repeated-measures reading that numeric ones kept, because only
+    // continuous names were matched. The wizard now asks.
+    summary.timeBatteryNames = [];
+    if (summary.likertLikely) {
+      var timeFamilies = {};
+      summary.likertNames.forEach(function (name) {
+        var m = /^(.*?)([0-9]+)$/.exec(name);
+        if (!m || !/[A-Za-z]/.test(m[1])) return;
+        if (!timeWords[m[1].toLowerCase().replace(/[._ \-]+$/, "")]) return;
+        (timeFamilies[m[1]] = timeFamilies[m[1]] || []).push(name);
+      });
+      Object.keys(timeFamilies).forEach(function (prefix) {
+        if (timeFamilies[prefix].length >= 2 &&
+            timeFamilies[prefix].length > summary.timeBatteryNames.length)
+          summary.timeBatteryNames = timeFamilies[prefix].slice();
+      });
+    }
+    summary.idDesign = hmcIdDesign(t, summary);
     return summary;
   }
-  function hmcDataRecommendation(summary) {
+  // MS-06 (Dec 2026 method audit): an ID column was set aside as "ignored",
+  // so six people measured Before and After were compared as twelve
+  // independent people (Welch p = .083 where the paired p is .005), and
+  // four people with ten readings each became forty cases. When a selected
+  // ID repeats, the wizard now asks what one row represents. "occasion" is
+  // a selected category the same IDs cross (Before and After); without
+  // one, each ID sits in one group and contributes several rows.
+  function hmcIdDesign(t, summary) {
+    var ids = summary.vars.filter(function (r) { return r.type === "id"; });
+    var cats = summary.vars.filter(function (r) {
+      return r.type === "nominal" || r.type === "ordinal";
+    });
+    for (var k = 0; k < ids.length; k++) {
+      var name = ids[k].name, raw = t.raw[name] || [];
+      var tokens = tableMissingTokens(t, name);
+      var rowsOf = dataMap(), order = [], rows = 0;
+      for (var i = 0; i < raw.length; i++) {
+        var key = raw[i] == null ? "" : String(raw[i]).trim();
+        if (key === "" || tokens[key]) continue;
+        rows++;
+        if (!rowsOf[key]) { rowsOf[key] = []; order.push(key); }
+        rowsOf[key].push(i);
+      }
+      if (order.length < 2 || order.length === rows) continue;
+      var best = null, constant = [];
+      cats.forEach(function (c) {
+        var col = t.columns[c.name] || [], crossed = 0, varies = false;
+        order.forEach(function (unit) {
+          var seen = {}, levels = 0;
+          rowsOf[unit].forEach(function (r) {
+            var v = col[r];
+            if (v == null || v === "") return;
+            if (!seen[String(v)]) { seen[String(v)] = 1; levels++; }
+          });
+          if (levels >= 2) { crossed++; varies = true; }
+        });
+        if (!varies) constant.push(c.name);
+        else if (crossed >= 2 && c.levels >= 2 && c.levels <= 12 &&
+                 (!best || crossed > best.crossed))
+          best = { name: c.name, crossed: crossed, levels: c.levels };
+      });
+      var nums = summary.vars.filter(function (r) {
+        return r.type === "continuous";
+      }).map(function (r) { return r.name; });
+      return { id: name, rows: rows, units: order.length,
+               occasion: best ? best.name : null,
+               occasionLevels: best ? best.levels : 0,
+               crossed: best ? best.crossed : 0,
+               between: constant, values: nums };
+    }
+    return null;
+  }
+  function hmcDataRecommendation(summary, design) {
     var cat = summary.counts.nominal + summary.counts.ordinal;
     var num = summary.counts.continuous;
     var warning = summary.counts.manyLevel || summary.counts.id
       ? "ID variables and categorical variables with more than 20 levels are ignored when matching chart roles."
       : "";
+    design = design || {};
     function choice(id, note) { return { id: id, note: note }; }
     if (!summary.vars.length)
       return { primary: null, alternative: null, warning: warning };
+    // MS-06: the user said each row is one case at one occasion, so the
+    // comparison is paired and the long table needs one row per case.
+    var idd = summary.idDesign;
+    if (idd && idd.occasion && design.row === "occasion")
+      return { primary: choice("rm",
+        "each " + idd.id + " was measured at more than one " + idd.occasion +
+        ", so each case is compared with itself rather than with other cases."),
+        alternative: null,
+        warning: summary.counts.manyLevel
+          ? "Categorical variables with more than 20 levels are ignored when matching chart roles." : "",
+        reshape: { id: idd.id, occasion: idd.occasion,
+                   value: idd.values[0] || null,
+                   between: idd.between.slice(), values: idd.values.slice() } };
+    // MS-06: several readings per case. The case is the unit, so its
+    // readings are averaged before any between-case comparison.
+    if (idd && !idd.occasion && design.row === "repeat")
+      return { primary: null, alternative: null, warning: "",
+               unitMeans: { id: idd.id, units: idd.units, rows: idd.rows } };
     if (summary.likertLikely) {
       var battery = summary.likertNames.join(", ");
+      // MS-07: one rating asked at several times is a repeated measure,
+      // whether its columns are declared ordinal or numeric.
+      if (design.timing === "time" && summary.timeBatteryNames.length >= 2)
+        return { primary: choice("rm",
+          hmcNameList(summary.timeBatteryNames) + " are one rating recorded at " +
+          hmcCountWord(summary.timeBatteryNames.length) + " times, so each case's ratings are " +
+          "compared with its own."),
+          alternative: choice("likert",
+            "you want the spread of answers at each time rather than a test of change."),
+          warning: warning, batteryNames: summary.timeBatteryNames.slice(),
+          occasionNames: summary.timeBatteryNames.slice() };
       var primaryLikert = choice("likert",
         battery + " share the same " + summary.likertK +
         "-point response scale, which is the pattern expected for a survey battery.");
       var altLikert = null;
-      if (summary.repeatedTimeNames)
+      if (summary.repeatedTimeNames && design.timing !== "items")
         altLikert = choice("rm",
           "those columns are the same rating recorded at different times or sessions.");
       else if (num === 2)
@@ -23309,7 +23406,8 @@
     if (num === 2) {
       if (summary.repeatedLikely)
         return { primary: choice("rm",
-          "The two numeric columns have sequential names, suggesting the same measure at two occasions."),
+          "The two numeric columns have sequential names, suggesting the same measure at two occasions. " +
+          "Use it when they record the same quantity, on the same scale, for the same cases."),
           alternative: choice("scatter",
             "they are different measurements and the relationship between them is the question."),
           warning: warning };
@@ -23320,12 +23418,26 @@
         warning: warning };
     }
     if (num >= 3) {
-      if (summary.repeatedLikely || cat >= 1)
+      // MS-07: only a sequence of names suggests occasions. A grouping
+      // variable says nothing about whether Height, Weight and Age measure
+      // the same quantity, and it used to tip them into Repeated Measures.
+      if (summary.repeatedLikely) {
+        var occ = summary.repeatedNames.length >= 2 ? summary.repeatedNames : [];
         return { primary: choice("rm",
-          "Several numeric columns appear to be repeated occasions" +
-          (cat ? ", with a categorical variable available for between-group comparison." : ".")),
+          (occ.length ? hmcNameList(occ) + " have sequential names, suggesting one measure at " +
+            hmcCountWord(occ.length) + " occasions" : "Several numeric columns appear to be repeated occasions") +
+          (cat ? ", with a categorical variable available for between-group comparison. " : ". ") +
+          "Use it when they record the same quantity, on the same scale, for the same cases."),
           alternative: choice("corr",
             "the numeric columns are different measurements whose pairwise relationships matter."),
+          warning: warning };
+      }
+      if (cat >= 1)
+        return { primary: choice("corr",
+          "These numeric variables have unrelated names, so they read as different measurements, " +
+          "and their pairwise relationships are the natural summary."),
+          alternative: choice("rm",
+            "the columns are one measure recorded at different times or conditions, on the same scale."),
           warning: warning };
       return { primary: choice("corr",
         "Several numeric variables with no grouping variable are naturally summarized in a correlation matrix."),
@@ -23419,10 +23531,12 @@
     if (cap.num === 0 && nums.length)
       omitted = omitted.concat(nums.map(function (r) { return r.name; }));
     if (result.module === "rmplotbuilder") {
-      var occ = hmcOccasionNames(summary, nums.map(function (r) { return r.name; }));
-      omitted = omitted.concat(nums.filter(function (r) {
-        return occ.indexOf(r.name) === -1;
-      }).map(function (r) { return r.name; }));
+      var occ = hmcRmOccasions(summary, recommendation);
+      var restCats = cats.filter(function (r) { return occ.indexOf(r.name) === -1; });
+      omitted = restCats.slice(1).map(function (r) { return r.name; })
+        .concat(nums.filter(function (r) {
+          return occ.indexOf(r.name) === -1;
+        }).map(function (r) { return r.name; }));
     }
     if (result.module === "likertplotbuilder" &&
         recommendation && recommendation.batteryNames) {
@@ -23463,6 +23577,24 @@
       ? summary.repeatedNames.filter(function (n) { return nums.indexOf(n) !== -1; }) : [];
     return rep.length >= 2 ? rep : nums.slice();
   }
+  // The occasions an RM recommendation uses: the ones it named (a timing
+  // battery may be ordinal), else the matched numeric family.
+  function hmcRmOccasions(summary, recommendation) {
+    if (recommendation && Array.isArray(recommendation.occasionNames) &&
+        recommendation.occasionNames.length >= 2)
+      return recommendation.occasionNames.slice();
+    return hmcOccasionNames(summary, hmcRecordsByKind(summary, "num").map(function (r) {
+      return r.name;
+    }));
+  }
+  function hmcCountWord(k) {
+    return ["zero", "one", "two", "three", "four", "five", "six", "seven",
+            "eight", "nine", "ten"][k] || String(k);
+  }
+  function hmcNameList(names) {
+    if (names.length <= 1) return names.join("");
+    return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+  }
   function hmcRolesForRecommendation(moduleKey, summary, recommendation) {
     var cats = hmcRecordsByKind(summary, "cat").map(function (r) {
       return r.name;
@@ -23483,8 +23615,12 @@
       return { xvar: nums[0] || "", yvar: nums[1] || "",
         groupVar: cats[0] || "", facetVar: cats[1] || "" };
     if (moduleKey === "corrplotbuilder") return { vars: nums.slice() };
-    if (moduleKey === "rmplotbuilder")
-      return { measures: hmcOccasionNames(summary, nums), betweenVar: cats[0] || "" };
+    if (moduleKey === "rmplotbuilder") {
+      var occNames = hmcRmOccasions(summary, recommendation);
+      return { measures: occNames, betweenVar: cats.filter(function (c) {
+        return occNames.indexOf(c) === -1;
+      })[0] || "" };
+    }
     if (moduleKey === "likertplotbuilder") {
       var items = recommendation && recommendation.batteryNames &&
         recommendation.batteryNames.length
@@ -23677,6 +23813,358 @@
     wrapper.appendChild(card);
     root.appendChild(wrapper);
   }
+  // ---- MS-06/07 design questions (Dec 2026 method audit; Torry, Dec 13
+  // 2026: "Ask about repeated IDs"). Column types cannot say what a row
+  // is, or whether Time1..Time3 are one question asked three times, and
+  // the wrong guess changes the test (Welch p = .083 for six people
+  // measured twice, where the paired p is .005). So the wizard asks, and
+  // the recommendation waits for the answer. Answers are keyed by the
+  // design they describe and cleared each time the guide opens.
+  var HMC_ANSWERS = {};
+  function hmcDesignQuestions(summary) {
+    var out = [], d = summary.idDesign;
+    if (d && d.occasion) {
+      out.push({ kind: "row",
+        key: ["row", d.id, d.occasion, d.rows, d.units].join("\u001f"),
+        prompt: "What does one row represent?",
+        detail: d.id + " repeats: " + d.rows + " rows hold " + d.units +
+          " different " + d.id + " values, and the same " + d.id +
+          " appears under more than one " + d.occasion + ".",
+        options: [
+          { value: "occasion", title: "One " + d.id + " at one " + d.occasion,
+            detail: "The same cases were measured at each " + d.occasion +
+              ", so the comparison is paired: each case is compared with itself." },
+          { value: "independent", title: "A different case in each row",
+            detail: d.id + " does not mark one case measured more than once, " +
+              "so the " + d.occasion + " groups are independent samples." }
+        ] });
+    } else if (d) {
+      out.push({ kind: "row",
+        key: ["row", d.id, d.rows, d.units].join("\u001f"),
+        prompt: "What does one row represent?",
+        detail: d.id + " repeats: " + d.rows + " rows hold " + d.units +
+          " different " + d.id + " values" + (d.between.length
+            ? ", and each " + d.id + " stays in one " + d.between[0] + " group" : "") + ".",
+        options: [
+          { value: "repeat", title: "One of several readings from the same " + d.id,
+            detail: "Each " + d.id + " is the unit: " + d.units + " cases, not " +
+              d.rows + ". Its readings are averaged so it counts once." },
+          { value: "independent", title: "A different case in each row",
+            detail: "Each row is its own independent case, and the rows are analyzed as they are." }
+        ] });
+    }
+    if (summary.likertLikely && summary.timeBatteryNames &&
+        summary.timeBatteryNames.length >= 2) {
+      var names = summary.timeBatteryNames;
+      out.push({ kind: "timing", key: ["timing"].concat(names).join("\u001f"),
+        prompt: "Are " + hmcNameList(names) + " one question asked at different times?",
+        detail: "They share one response scale, and their names run in a time sequence.",
+        options: [
+          { value: "time", title: "The same rating at different times",
+            detail: "Each case answered once per occasion, so its ratings are compared over time." },
+          { value: "items", title: "Different questions",
+            detail: "They are separate survey items on one scale, summarized as a battery." }
+        ] });
+    }
+    return out;
+  }
+  function hmcRenderDesignQuestion(root, q) {
+    var box = mkEl("section", "ps-hmc-design");
+    box.setAttribute("data-hmc-question", q.kind);
+    box.appendChild(mkEl("h4", "ps-hmc-design-q", q.prompt));
+    box.appendChild(mkEl("p", "ps-hmc-design-copy", q.detail));
+    var options = mkEl("div", "ps-hmc-options");
+    q.options.forEach(function (opt) {
+      var b = mkEl("button", "ps-hmc-option");
+      b.type = "button";
+      b.setAttribute("data-hmc-answer", opt.value);
+      b.setAttribute("aria-pressed", String(HMC_ANSWERS[q.key] === opt.value));
+      var copy = mkEl("span", "");
+      copy.appendChild(mkEl("strong", "", opt.title));
+      copy.appendChild(mkEl("span", "", opt.detail));
+      b.appendChild(copy);
+      b.appendChild(mkEl("b", "", HMC_ANSWERS[q.key] === opt.value ? "✓" : "›"));
+      b.addEventListener("click", function () {
+        HMC_ANSWERS[q.key] = opt.value;
+        renderHelpMeChoose();
+        var again = document.querySelector('[data-hmc-question="' + q.kind +
+          '"] [data-hmc-answer="' + opt.value + '"]');
+        if (again) try { again.focus({ preventScroll: true }); } catch (e) {}
+      });
+      options.appendChild(b);
+    });
+    box.appendChild(options);
+    root.appendChild(box);
+  }
+  // The paired reading of a long table: Repeated Measures needs one row per
+  // case with a column per occasion, which is what Reshape builds. The
+  // dialog shows the result before anything changes, and one undo restores
+  // the long table; the chart is started from the new columns.
+  var HMC_RESHAPE_NEXT = null;
+  function hmcRenderReshapeCard(root, recommendation) {
+    var r = recommendation.reshape, result = HMC_RESULTS.rm;
+    var wrapper = mkEl("div", "ps-hmc-data-result");
+    var card = mkEl("section", "ps-hmc-result");
+    var head = mkEl("div", "ps-hmc-result-head");
+    var rIcon = mkEl("span", "ps-hmc-result-icon");
+    rIcon.innerHTML = moduleThumb(result.module) ||
+      escHtml(MODULE_GUIDE[result.module].icon);
+    head.appendChild(rIcon);
+    var title = mkEl("div", "");
+    title.appendChild(mkEl("div", "ps-hmc-result-label", "Recommended analysis"));
+    title.appendChild(mkEl("h3", "", result.label));
+    head.appendChild(title);
+    card.appendChild(head);
+    var content = mkEl("div", "ps-hmc-result-body");
+    var why = mkEl("p", "ps-hmc-why");
+    why.appendChild(mkEl("strong", "", "Why this fits: "));
+    why.appendChild(document.createTextNode(recommendation.primary.note));
+    content.appendChild(why);
+    content.appendChild(mkEl("p", "ps-hmc-requirement",
+      "This table has one row per measurement. Repeated Measures needs one row per " +
+      r.id + ", with a column for each " + r.occasion + (r.value
+        ? " holding " + r.value : "") + ". Reshaping replaces the project table " +
+      "in one step that undo reverses, and shows the result before anything changes."));
+    if (!r.value)
+      content.appendChild(mkEl("div", "ps-hmc-warning",
+        "Add the numeric measurement to your selection, or pick it in the next step."));
+    else if (r.values.length > 1)
+      content.appendChild(mkEl("div", "ps-hmc-warning",
+        "A reshape takes one measurement at a time: " + r.value + " first. " +
+        hmcNameList(r.values.slice(1)) + " can be reshaped afterwards."));
+    var go = mkEl("button", "ps-btn ps-primary",
+      "Reshape to one row per " + r.id + "…");
+    go.type = "button";
+    go.setAttribute("data-hmc-reshape", r.id);
+    go.addEventListener("click", function () {
+      if (PS_FLUSH_PENDING_OPTS) PS_FLUSH_PENDING_OPTS();
+      var target = HMC_TARGET_ID;
+      HMC_RESHAPE_NEXT = { id: r.id, occasion: r.occasion, value: r.value,
+                           between: r.between.slice(), target: target };
+      hideHelpMeChoose();
+      openReshapeDialog({ id: r.id, occ: r.occasion, val: r.value });
+    });
+    content.appendChild(go);
+    card.appendChild(content);
+    wrapper.appendChild(card);
+    root.appendChild(wrapper);
+  }
+  // After the reshape the wizard's answer is carried out: a Repeated
+  // Measures chart on the new occasion columns, the between-groups
+  // variable kept when it was constant within each case.
+  function hmcAfterReshape(res, idCol, occCol, valCol) {
+    var next = HMC_RESHAPE_NEXT;
+    HMC_RESHAPE_NEXT = null;
+    if (!next || next.id !== idCol || next.occasion !== occCol ||
+        (next.value && next.value !== valCol)) return "";
+    var t = PROJECT.table;
+    var wide = res.header.slice(res.header.length - res.occasions).filter(function (n) {
+      return t.order.indexOf(n) !== -1;
+    });
+    if (wide.length < 2) return "";
+    var between = next.between.filter(function (n) {
+      return t.order.indexOf(n) !== -1 &&
+        (t.types[n] === "nominal" || t.types[n] === "ordinal");
+    })[0] || "";
+    var target = next.target ? chartById(next.target) : null;
+    if (target && hmcPristineChart(target) && PROJECT.activeChart === target.id &&
+        appWorkspace() === "chart") {
+      target.module = "rmplotbuilder";
+      bumpSnapEpoch();
+    } else addChart("rmplotbuilder");
+    var chart = target && target.module === "rmplotbuilder" &&
+      PROJECT.activeChart === target.id ? target : activeChart();
+    chart.roles.rmplotbuilder = { measures: wide, betweenVar: between };
+    validateRoles();
+    persist();
+    syncAll();
+    render();
+    return "Repeated Measures started on " + hmcNameList(wide);
+  }
+  // Several readings per case: one row per case, averaging each numeric
+  // column within it. Columns that are constant within every case are
+  // kept; any other column cannot be summarized by one value per case and
+  // is left out, by name. Excluded values stay excluded, and missing
+  // labels, declared levels and filters on kept columns carry over, as in
+  // Reshape (DI-10/11).
+  function computeUnitMeans(t, idCol) {
+    var n = nRows(t), i;
+    var idRaw = t.raw[idCol] || [], idTokens = tableMissingTokens(t, idCol);
+    var units = [], rowsOf = dataMap(), skipped = 0;
+    for (i = 0; i < n; i++) {
+      var key = idRaw[i] == null ? "" : String(idRaw[i]).trim();
+      if (key === "" || idTokens[key]) { skipped++; continue; }
+      if (!rowsOf[key]) { rowsOf[key] = []; units.push(key); }
+      rowsOf[key].push(i);
+    }
+    if (units.length < 2)
+      return { problem: { text: idCol + " needs at least two different values." } };
+    var header = [idCol], kinds = {}, averaged = [], dropped = [];
+    t.order.forEach(function (c) {
+      if (c === idCol) return;
+      var tok = tableMissingTokens(t, c), varies = false;
+      var numeric = t.types[c] === "continuous" && colStoresNumbers(t, c);
+      for (var u = 0; u < units.length && !varies; u++) {
+        var first = null, rs = rowsOf[units[u]];
+        for (var k = 0; k < rs.length; k++) {
+          var cr = t.raw[c][rs[k]] == null ? "" : String(t.raw[c][rs[k]]).trim();
+          if (cr === "" || tok[cr]) continue;
+          var ck = numeric && isFinite(Number(cr)) ? String(Number(cr)) : cr;
+          if (first == null) first = ck;
+          else if (ck !== first) { varies = true; break; }
+        }
+      }
+      if (!varies) { kinds[c] = "carry"; header.push(c); }
+      else if (numeric) { kinds[c] = "mean"; header.push(c); averaged.push(c); }
+      else { kinds[c] = "drop"; dropped.push(c); }
+    });
+    var rows = [], excludedOut = {};
+    function markExcl(col, r) { (excludedOut[col] = excludedOut[col] || {})[r] = true; }
+    for (var ui = 0; ui < units.length; ui++) {
+      var rs2 = rowsOf[units[ui]], row = [units[ui]];
+      for (var h = 1; h < header.length; h++) {
+        var col = header[h], tok2 = tableMissingTokens(t, col), out = "", outExcl = false;
+        if (kinds[col] === "carry") {
+          var exclRaw = null;
+          for (var q = 0; q < rs2.length; q++) {
+            var raw = t.raw[col][rs2[q]] == null ? "" : String(t.raw[col][rs2[q]]);
+            if (raw.trim() === "" || tok2[raw.trim()]) continue;
+            if (!isExcluded(t, col, rs2[q])) { out = raw; exclRaw = null; break; }
+            if (exclRaw == null) exclRaw = raw;
+          }
+          if (out === "" && exclRaw != null) { out = exclRaw; outExcl = true; }
+        } else {
+          var inc = [], exc = [];
+          for (var q2 = 0; q2 < rs2.length; q2++) {
+            var r2 = rs2[q2], typed = t.columns[col][r2];
+            var raw2 = t.raw[col][r2] == null ? "" : String(t.raw[col][r2]).trim();
+            if (isExcluded(t, col, r2)) {
+              var xv = typed != null ? typed
+                : (raw2 !== "" && !tok2[raw2] && isFinite(Number(raw2)) ? Number(raw2) : null);
+              if (xv != null) exc.push(xv);
+            } else if (typed != null && isFinite(typed)) inc.push(typed);
+          }
+          var use = inc.length ? inc : exc;
+          if (use.length) {
+            var sum = 0;
+            for (var m = 0; m < use.length; m++) sum += use[m];
+            // 15 significant digits: the mean of 1.00..1.09 is 1.045, not
+            // the 1.0450000000000002 a running sum leaves.
+            out = String(Number((sum / use.length).toPrecision(15)));
+            outExcl = !inc.length;
+          }
+        }
+        row.push(out);
+        if (outExcl) markExcl(col, ui);
+      }
+      rows.push(row);
+    }
+    var types = {}, declared = {}, byCol = {}, anyDeclared = false;
+    header.forEach(function (c) {
+      types[c] = t.types[c];
+      if (t.declaredLevels && t.declaredLevels[c]) {
+        declared[c] = t.declaredLevels[c].slice(); anyDeclared = true;
+      }
+      if (hasColumnTokens(t, c)) byCol[c] = columnTokenList(t, c).slice();
+    });
+    var keptFilters = [], droppedFilters = [];
+    (Array.isArray(t.filters) ? t.filters : []).forEach(function (f) {
+      if (!f) return;
+      if (kinds[f.col] === "carry" || f.col === idCol) keptFilters.push(Object.assign({}, f));
+      else droppedFilters.push(f.col);
+    });
+    var notes = [];
+    if (averaged.length) notes.push(hmcNameList(averaged) + " averaged within each " + idCol);
+    if (dropped.length)
+      notes.push(hmcNameList(dropped) + (dropped.length === 1 ? " varies" : " vary") +
+        " within a " + idCol + " and " + (dropped.length === 1 ? "is" : "are") + " left out");
+    if (skipped)
+      notes.push(skipped + " row" + (skipped === 1 ? "" : "s") + " without an " + idCol + " left out");
+    if (keptFilters.length)
+      notes.push("the filter on " + keptFilters.map(function (f) { return f.col; })
+        .filter(function (v, k, a) { return a.indexOf(v) === k; }).join(", ") + " still applies");
+    if (droppedFilters.length)
+      notes.push("the filter on " + droppedFilters.filter(function (v, k, a) {
+        return a.indexOf(v) === k; }).join(", ") + " cannot apply to the averaged " +
+        "table and is removed");
+    return { header: header, rows: rows, notes: notes, units: units.length,
+             rowsIn: n - skipped, averaged: averaged, dropped: dropped,
+             types: types, declaredLevels: anyDeclared ? declared : null,
+             excluded: excludedOut,
+             missingTokens: Array.isArray(t.missingTokens) ? t.missingTokens.slice() : null,
+             missingTokensByCol: byCol, filters: keptFilters };
+  }
+  function installDerivedTable(res) {
+    var t = PROJECT.table;
+    PROJECT.table = buildTable(t.name, res.header, res.rows, res.types,
+                               res.declaredLevels, res.excluded,
+                               res.missingTokens);
+    var nt = PROJECT.table, needRetype = false;
+    if (res.missingTokensByCol && Object.keys(res.missingTokensByCol).length) {
+      nt.missingTokensByCol = dataMap();
+      for (var mk in res.missingTokensByCol)
+        nt.missingTokensByCol[mk] = res.missingTokensByCol[mk];
+      needRetype = true;
+    }
+    if (res.filters && res.filters.length) { nt.filters = res.filters; needRetype = true; }
+    if (needRetype) retype(nt);
+    PROJECT.table.edited = true;
+    GRID_NATURAL_WIDTHS = dataMap();
+    gridResetColumnView();
+    gridClearSelection(false);
+    validateRoles();
+    CHART_SNAPS = {};
+    persist();
+    syncAll();
+    render();
+  }
+  function applyUnitMeans(idCol) {
+    var res = computeUnitMeans(PROJECT.table, idCol);
+    if (res.problem) { showToast(res.problem.text, true); return null; }
+    dataMark("averaging to one row per " + idCol);
+    installDerivedTable(res);
+    showToast("Averaged to one row per " + idCol + ": " + res.units + " rows from " +
+      res.rowsIn + (res.notes.length ? " · " + res.notes.join(" · ") : "") +
+      " · one undo restores every reading");
+    return res;
+  }
+  function hmcRenderUnitMeansCard(root, info) {
+    var wrapper = mkEl("div", "ps-hmc-data-result");
+    var card = mkEl("section", "ps-hmc-result");
+    var head = mkEl("div", "ps-hmc-result-head");
+    var title = mkEl("div", "");
+    title.appendChild(mkEl("div", "ps-hmc-result-label", "Before charting"));
+    title.appendChild(mkEl("h3", "", "One row per " + info.id));
+    head.appendChild(title);
+    card.appendChild(head);
+    var content = mkEl("div", "ps-hmc-result-body");
+    var why = mkEl("p", "ps-hmc-why");
+    why.appendChild(mkEl("strong", "", "Why: "));
+    why.appendChild(document.createTextNode(info.units + " " + info.id +
+      " values contribute " + info.rows + " rows. Counted as separate cases, " +
+      "readings from one " + info.id + " would be treated as independent evidence " +
+      "and overstate the sample. Averaging gives each " + info.id + " one row: " +
+      "the mean of each numeric column that varies within it, and the columns that do not."));
+    content.appendChild(why);
+    content.appendChild(mkEl("p", "ps-hmc-requirement",
+      "The guide then recommends a chart for the averaged table. Undo restores every " +
+      "reading. When the variation between readings is itself of interest, a model that " +
+      "accounts for clustering, such as a mixed model, is the fuller analysis."));
+    var go = mkEl("button", "ps-btn ps-primary", "Average to one row per " + info.id);
+    go.type = "button";
+    go.setAttribute("data-hmc-unit-means", info.id);
+    go.addEventListener("click", function () {
+      if (PS_FLUSH_PENDING_OPTS) PS_FLUSH_PENDING_OPTS();
+      if (!applyUnitMeans(info.id)) return;
+      var t = PROJECT.table;
+      HMC_SELECTED = HMC_SELECTED.filter(function (n) { return t.order.indexOf(n) !== -1; });
+      renderHelpMeChoose();
+    });
+    content.appendChild(go);
+    card.appendChild(content);
+    wrapper.appendChild(card);
+    root.appendChild(wrapper);
+  }
   function renderHmcVariables(body) {
     var t = PROJECT.table;
     var layout = mkEl("div", "ps-hmc-variable-layout");
@@ -23760,10 +24248,28 @@
           (record.levels ? ", " + record.levels + " levels" : "")));
       });
       recommendationPanel.appendChild(detected);
+      // Design questions first (MS-06/07); the recommendation waits.
+      var questions = hmcDesignQuestions(summary), design = {}, waiting = false;
+      for (var qi = 0; qi < questions.length && !waiting; qi++) {
+        hmcRenderDesignQuestion(recommendationPanel, questions[qi]);
+        if (HMC_ANSWERS[questions[qi].key])
+          design[questions[qi].kind] = HMC_ANSWERS[questions[qi].key];
+        else waiting = true;
+      }
+      if (waiting) {
+        layout.appendChild(recommendationPanel);
+        body.appendChild(layout);
+        return;
+      }
+      recommendation = hmcDataRecommendation(summary, design);
       if (recommendation.warning)
         recommendationPanel.appendChild(mkEl("div", "ps-hmc-warning",
           recommendation.warning));
-      if (recommendation.primary) {
+      if (recommendation.unitMeans)
+        hmcRenderUnitMeansCard(recommendationPanel, recommendation.unitMeans);
+      else if (recommendation.reshape)
+        hmcRenderReshapeCard(recommendationPanel, recommendation);
+      else if (recommendation.primary) {
         hmcRenderDataResult(recommendationPanel,
           recommendation.primary.id, recommendation.primary.note, false,
           summary, recommendation);
@@ -23926,6 +24432,7 @@
       PROJECT.activeChart === targetChartId && hmcPristineChart(target) ? targetChartId : null;
     HMC_PATH = ["root"];
     HMC_FILTER = "";
+    HMC_ANSWERS = {};
     if (seedCols && seedCols.length) {
       // t4-32 handoff: an ARMED New chart's Help-me-choose card carries the
       // selection into the wizard's own variables box, so the wizard

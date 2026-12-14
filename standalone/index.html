@@ -4542,6 +4542,21 @@ if (window.navigator.standalone === true) {
     align-self: center; color: var(--ps-accent-ink);
     font-size: var(--ps-fs-md); font-weight: 600;
   }
+  /* MS-06/07: the design question the recommendation waits for. */
+  .ps-hmc-design {
+    margin: 0 0 10px; padding: 10px 11px; background: var(--ps-s1);
+    border: 1px solid var(--ps-l2b); border-radius: var(--ps-r-md);
+  }
+  .ps-hmc-design-q {
+    margin: 0 0 3px; color: var(--ps-ink); font-size: 12px; line-height: 1.35;
+  }
+  .ps-hmc-design-copy {
+    margin: 0 0 9px; color: var(--ps-muted); font-size: 10px; line-height: 1.4;
+  }
+  .ps-hmc-design .ps-hmc-option { min-height: 0; padding: 8px 11px; }
+  .ps-hmc-option[aria-pressed="true"] {
+    color: var(--ps-accent-ink); background: var(--ps-s2); border-color: var(--ps-accent);
+  }
   .ps-hmc-tip {
     margin-top: 12px; padding: 11px 13px; color: var(--ps-muted);
     background: var(--ps-s1); border: 1px dashed var(--ps-tint-line-1); border-radius: var(--ps-r-md);
