@@ -480,22 +480,66 @@ window.PSStat = (function () {
   // old route gave p = 0 where the stored data give about 1.7e-45. Exact
   // zero stays for a fit with no residual at all. Used only when r^2 is
   // above .999999, so every other r keeps the bits it had.
+  // The residuals here are near the rounding error of the data, so the
+  // means, deviations, sums and slope are carried in double-double
+  // arithmetic (about 32 digits; regression audit V-03, Dec 2026): seven
+  // points one rounding step off a line gave p = 3.2e-79 where the stored
+  // values give 2.0e-81. The t now matches exact rational arithmetic to
+  // the last bit on the audit's cases. Inputs are rescaled by powers of
+  // two, which is exact, and t does not depend on the units.
+  function _ddTwoSum(a, b) { var s = a + b, bb = s - a; return [s, (a - (s - bb)) + (b - bb)]; }
+  function _ddSplit(a) { var c = 134217729 * a, h = c - (c - a); return [h, a - h]; }
+  function _ddTwoProd(a, b) {
+    var p = a * b, A = _ddSplit(a), B = _ddSplit(b);
+    return [p, ((A[0] * B[0] - p) + A[0] * B[1] + A[1] * B[0]) + A[1] * B[1]];
+  }
+  function _ddAdd(x, y) {
+    var s = _ddTwoSum(x[0], y[0]), t = _ddTwoSum(x[1], y[1]);
+    var h = _ddTwoSum(s[0], s[1] + t[0]);
+    return _ddTwoSum(h[0], h[1] + t[1]);
+  }
+  function _ddMul(x, y) {
+    var p = _ddTwoProd(x[0], y[0]);
+    return _ddTwoSum(p[0], p[1] + (x[0] * y[1] + x[1] * y[0]));
+  }
+  function _ddDiv(x, y) {
+    var q1 = x[0] / y[0], r = _ddAdd(x, _ddMul([-q1, 0], y));
+    var q2 = r[0] / y[0]; r = _ddAdd(r, _ddMul([-q2, 0], y));
+    return _ddAdd(_ddTwoSum(q1, q2), [r[0] / y[0], 0]);
+  }
+  // values times 2^-e, e = the exponent of the largest magnitude (in two
+  // steps so 2^-e itself cannot overflow): exact, and keeps squares finite
+  function _pow2Scaled(v) {
+    var m = 0, i;
+    for (i = 0; i < v.length; i++) if (Math.abs(v[i]) > m) m = Math.abs(v[i]);
+    if (!(m > 0) || !isFinite(m)) return null;
+    var e = Math.floor(Math.log(m) / Math.LN2), e1 = (e / 2) | 0;
+    var k1 = Math.pow(2, -e1), k2 = Math.pow(2, e1 - e), out = new Array(v.length);
+    for (i = 0; i < v.length; i++) out[i] = (v[i] * k1) * k2;
+    return out;
+  }
   function _pearsonNearOneT(xs, ys, df) {
-    var cx = _centered(xs), cy = _centered(ys), n = xs.length, i;
-    if (!(cx.scale > 0) || !(cy.scale > 0)) return null;
-    var sxx = 0, sxy = 0, rss = 0;
+    var n = xs.length, i;
+    var x = _pow2Scaled(xs), y = _pow2Scaled(ys);
+    if (!x || !y) return null;
+    var sx = [0, 0], sy = [0, 0];
+    for (i = 0; i < n; i++) { sx = _ddAdd(sx, [x[i], 0]); sy = _ddAdd(sy, [y[i], 0]); }
+    var mx = _ddDiv(sx, [n, 0]), my = _ddDiv(sy, [n, 0]);
+    var dx = new Array(n), dy = new Array(n), sxx = [0, 0], sxy = [0, 0];
     for (i = 0; i < n; i++) {
-      var dx = cx.d[i] / cx.scale, dy = cy.d[i] / cy.scale;
-      sxx += dx * dx; sxy += dx * dy;
+      dx[i] = _ddAdd([x[i], 0], [-mx[0], -mx[1]]);
+      dy[i] = _ddAdd([y[i], 0], [-my[0], -my[1]]);
+      sxx = _ddAdd(sxx, _ddMul(dx[i], dx[i]));
+      sxy = _ddAdd(sxy, _ddMul(dx[i], dy[i]));
     }
-    if (!(sxx > 0)) return null;
-    var b = sxy / sxx;
+    if (!(sxx[0] > 0)) return null;
+    var b = _ddDiv(sxy, sxx), rss = 0;
     for (i = 0; i < n; i++) {
-      var e = cy.d[i] / cy.scale - b * (cx.d[i] / cx.scale);
-      rss += e * e;
+      var bd = _ddMul(b, dx[i]), e = _ddAdd(dy[i], [-bd[0], -bd[1]]), ee = e[0] + e[1];
+      rss += ee * ee;
     }
     if (!(rss > 0)) return { exact: true };
-    return { t: b * Math.sqrt(sxx) * Math.sqrt(df / rss) };
+    return { t: b[0] * Math.sqrt(sxx[0]) * Math.sqrt(df / rss) };
   }
   function pearsonTest(xs, ys) {
     var n = xs.length;
@@ -692,10 +736,26 @@ window.PSStat = (function () {
   // null when it is not feasible (n > 50, more than 2500 states, or the
   // work budget runs out), and the caller keeps the approximation. The
   // widget carries an identical copy (_gb2ExactTiedRankP).
+  // Budget raised 400000 -> 1500000 (repair review CR-03, Dec 2026): twelve
+  // points with three tied pairs in Y needed about 1e6 steps, so the exact
+  // p (.0516) fell back to R's approximation (.0481) with nothing said.
+  // The worst case at the new budget is about 0.2 s, and the last results
+  // are remembered so a redraw does not count them again. A p that is
+  // count / arrangements is put back on that fraction (RK-01's rounding).
+  var _etCache = [];
   function exactTiedRankP(xs, ys, method) {
+    var key = method + "|" + xs.join(",") + "|" + ys.join(",");
+    for (var ci = 0; ci < _etCache.length; ci++)
+      if (_etCache[ci].key === key) return _etCache[ci].res;
+    var res = _exactTiedRankP(xs, ys, method);
+    _etCache.unshift({ key: key, res: res });
+    if (_etCache.length > 256) _etCache.length = 256;
+    return res;
+  }
+  function _exactTiedRankP(xs, ys, method) {
     var n = xs.length, i, j;
     if (n < 3 || n > 50 || ys.length !== n) return null;
-    var maxStates = 2500, budget = 400000, work = 0;
+    var maxStates = 2500, budget = 1500000, work = 0;
     function levels(a) {
       var m = {}, keys = [];
       for (var k = 0; k < a.length; k++) {
@@ -793,7 +853,19 @@ window.PSStat = (function () {
     var tot = 0, ext = 0, dObs = Math.abs(tObs - E), tol = 1e-9 * Math.max(1, Math.abs(E), Math.abs(tObs));
     dist.forEach(function (w, s) { tot += w; if (Math.abs(s - E) >= dObs - tol) ext += w; });
     if (!(tot > 0)) return null;
-    return { p: Math.min(1, ext / tot), stat: tObs, states: nStates };
+    // p is (arrangements as extreme) / (all arrangements of the placed
+    // variable, n! over its tie counts' factorials): put it back on that
+    // fraction when the total is exact in a double (RK-01 rounding)
+    var pE = Math.min(1, ext / tot), dE = 1, leftE = n;
+    for (var qe = 0; qe < B.cnt.length && dE <= 9007199254740992; qe++) {
+      for (var ie = 1, ce = B.cnt[qe]; ie <= ce && dE <= 9007199254740992; ie++) dE = dE * (leftE - ce + ie) > 9007199254740992 ? Infinity : dE * (leftE - ce + ie) / ie;
+      leftE -= B.cnt[qe];
+    }
+    if (pE > 0 && pE < 1 && dE <= 9007199254740992) {
+      var cE = pE * dE, rE = Math.round(cE);
+      if (Math.abs(cE - rE) <= Math.min(0.25, 1e-9 * Math.max(1, rE))) pE = rE / dE;
+    }
+    return { p: pE, stat: tObs, states: nStates };
   }
 
   function corrTest(xs, ys, method) {

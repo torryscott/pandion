@@ -741,7 +741,7 @@ window.PSData = (function () {
             fNote = { band: "No confidence band: this app draws the LOESS curve only. In jamovi the band is computed in R." };
         } else if (kX < nCoef) {
           fNote = { fit: "No " + fitName + " fit: " + (fitType === "poly3" ? "a cubic curve" : fitType === "poly2" ? "a quadratic curve" : "a straight line") + " has " + nCoef +
-                    " coefficients, so it needs at least " + nCoef + " different X values, and this cell has " + kX + "." };
+                    " coefficients, so it needs at least " + nCoef + " distinct X values, and this cell has " + kX + "." };
         } else if (fe.n - nCoef < 1) {
           fNote = { band: "No confidence band: the " + fitName + " fit uses all " + fe.n +
                     " points for its " + nCoef + " coefficients, leaving no residual degrees of freedom; a band needs at least " +
@@ -1330,6 +1330,20 @@ window.PSData = (function () {
       }
     }
 
+    // A continuous battery reverses a marked item around the lowest and
+    // highest values observed anywhere in the battery (regression audit
+    // SV-01, Dec 2026; Torry's decision): x becomes lowest + highest - x,
+    // as a shared scale reflects around its two ends. Alpha uses the
+    // reversed values; means ship raw with each item's own min and max,
+    // and the widget reflects them at draw time, as it does for codes.
+    var contLo = Infinity, contHi = -Infinity;
+    if (continuous)
+      for (var qr = 0; qr < items.length; qr++)
+        for (i = 0; i < nTotal; i++) {
+          var vrr = raws[items[qr]] ? raws[items[qr]][i] : NaN;
+          if (isFinite(vrr)) { if (vrr < contLo) contLo = vrr; if (vrr > contHi) contHi = vrr; }
+        }
+    var contRefl = isFinite(contLo) && isFinite(contHi) ? contLo + contHi : NaN;
     var cells = [], means = [];
     for (var q3 = 0; q3 < items.length; q3++) {
       it = items[q3];
@@ -1341,6 +1355,12 @@ window.PSData = (function () {
         if (vr.length >= 1) {
           var mv = S.mean(vr);
           me.mean = S.sigR(mv);
+          var vMin = vr[0], vMax = vr[0];
+          for (var vq = 1; vq < vr.length; vq++) {
+            if (vr[vq] < vMin) vMin = vr[vq];
+            if (vr[vq] > vMax) vMax = vr[vq];
+          }
+          me.min = vMin; me.max = vMax;
           if (vr.length >= 2) {
             var seC = S.sdSample(vr) / Math.sqrt(vr.length);
             if (isFinite(seC)) me.se = S.sigR(seC);
@@ -1402,8 +1422,10 @@ window.PSData = (function () {
         for (var q4 = 0; q4 < items.length; q4++) {
           it = items[q4];
           var val;
-          if (continuous) val = raws[it] ? raws[it][i] : NaN;
-          else {
+          if (continuous) {
+            val = raws[it] ? raws[it][i] : NaN;
+            if (revSet.indexOf(it) !== -1 && isFinite(val)) val = contRefl - val;
+          } else {
             var o2 = cols[it][i];
             val = o2 == null ? NaN : lvAll.indexOf(o2) + 1;
             if (numericCodes && isFinite(val)) val = lvCodes[val - 1];
@@ -1466,16 +1488,17 @@ window.PSData = (function () {
       var revNow = spec.likertReverseItems == null ? []
         : (Array.isArray(spec.likertReverseItems) ? spec.likertReverseItems
                                                   : [spec.likertReverseItems]).map(String);
-      // A continuous battery (more than 25 distinct values) is scored as
-      // entered: reverse scoring is not applied, so this alpha reflected
-      // nothing, and it must not say otherwise (inference audit SV-01,
-      // Dec 2026: B was listed here while its raw values fed alpha). The
-      // marked items it left as entered ride separately for the notes.
+      // A continuous battery (more than 25 distinct values) reverses its
+      // marked items around the battery's observed range (SV-01: the
+      // inference audit found B listed here while its raw values fed
+      // alpha; the regression audit asked for the reversal itself), and
+      // says which range it used.
       var revMarked = items.map(String).filter(function (x) {
         return revNow.indexOf(x) !== -1;
       });
-      alpha.scoredReversed = continuous ? [] : revMarked;
-      if (continuous && revMarked.length) alpha.reverseNotApplied = revMarked;
+      alpha.scoredReversed = revMarked;
+      if (continuous && revMarked.length && isFinite(contRefl))
+        alpha.reflectRange = [contLo, contHi];
     }
     var ch = {
       likertItems: items.slice(),

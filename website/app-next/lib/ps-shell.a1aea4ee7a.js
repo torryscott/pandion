@@ -552,6 +552,18 @@
   // Files from before the id list fall back to the version compare.
   // The check is a pure function so the gate can probe it directly.
   var NUMERICAL_CHANGES = [
+    { id: "rm-corrected-pairs-follow-omnibus", since: "3.3.1",
+      label: "with a correction on, repeated-measures comparisons stop with the Omnibus's reason when its model cannot be fitted (an occasion with no data, a group with nobody measured at every occasion), as jamovi's post hoc tests do, instead of running on the occasions that had data" },
+    { id: "mixed-anova-group-of-one", since: "3.3.1",
+      label: "a mixed ANOVA fits a group with a single complete subject, as jamovi does (G0 7, G1 1: Arm F(1, 6) = 0.84, p = .395), instead of refusing any group under two" },
+    { id: "pearson-near-line-interval", since: "3.3.1",
+      label: "a Pearson r within rounding of 1 whose points are not exactly on a line shows its 95% interval (which can read [1.00, 1.00]) instead of a dash; an exact line, checked exactly, keeps the dash" },
+    { id: "rank-ties-exact-wider", since: "3.3.1",
+      label: "the exact Spearman and Kendall p given the ties covers larger tied samples (twelve points with three tied pairs: p = .0516, was the approximation .0481), and a tied p that is still the approximation is named in the notes" },
+    { id: "exact-p-on-count", since: "3.3.1",
+      label: "an exact Mann-Whitney or tied rank-correlation p that equals a count of arrangements over the total is exactly that fraction (1 in 20: p = .05, no star under p < .05; was a hair under .05 with a star)" },
+    { id: "continuous-survey-reversal", since: "3.3.1",
+      label: "a reverse-scored item in a continuous survey battery (more than 25 distinct values) is reversed around the battery's lowest and highest values instead of being scored as entered, so alpha and the item's mean change" },
     { id: "rank-tests-ties-exact-p", since: "3.3.1",
       label: "Mann-Whitney and Wilcoxon signed-rank p values with tied values or zero differences are the exact permutation p given the ties (fewer than 50 per group or 50 nonzero differences) instead of the normal approximation (1,1,1 vs 2,2,2: p = .100, was .047)" },
     { id: "chisq-panel-status", since: "3.3.1",
