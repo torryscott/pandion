@@ -551,132 +551,137 @@
   // app saved between a fix going live and its version being tagged.
   // Files from before the id list fall back to the version compare.
   // The check is a pure function so the gate can probe it directly.
+  // `charts` names the kinds of chart whose numbers an entry can change,
+  // so the reopen summary lists only the charts it touches (PA-04): cg
+  // Compare Groups, rm Repeated Measures, xy Scatter, cr Correlation
+  // matrix, ds Distribution, fq Frequencies, lk Survey, "*" every chart,
+  // fx any chart of a project with computed columns.
   var NUMERICAL_CHANGES = [
-    { id: "rm-corrected-pairs-follow-omnibus", since: "3.3.1",
+    { id: "rm-corrected-pairs-follow-omnibus", since: "3.3.1", charts: ["rm"],
       label: "with a correction on, repeated-measures comparisons stop with the Omnibus's reason when its model cannot be fitted (an occasion with no data, a group with nobody measured at every occasion), as jamovi's post hoc tests do, instead of running on the occasions that had data" },
-    { id: "mixed-anova-group-of-one", since: "3.3.1",
+    { id: "mixed-anova-group-of-one", since: "3.3.1", charts: ["rm"],
       label: "a mixed ANOVA fits a group with a single complete subject, as jamovi does (G0 7, G1 1: Arm F(1, 6) = 0.84, p = .395), instead of refusing any group under two" },
-    { id: "pearson-near-line-interval", since: "3.3.1",
+    { id: "pearson-near-line-interval", since: "3.3.1", charts: ["xy", "cr"],
       label: "a Pearson r within rounding of 1 whose points are not exactly on a line shows its 95% interval (which can read [1.00, 1.00]) instead of a dash; an exact line, checked exactly, keeps the dash" },
-    { id: "rank-ties-exact-wider", since: "3.3.1",
+    { id: "rank-ties-exact-wider", since: "3.3.1", charts: ["xy", "cr"],
       label: "the exact Spearman and Kendall p given the ties covers larger tied samples (twelve points with three tied pairs: p = .0516, was the approximation .0481), and a tied p that is still the approximation is named in the notes" },
-    { id: "exact-p-on-count", since: "3.3.1",
+    { id: "exact-p-on-count", since: "3.3.1", charts: ["cg", "xy", "cr"],
       label: "an exact Mann-Whitney or tied rank-correlation p that equals a count of arrangements over the total is exactly that fraction (1 in 20: p = .05, no star under p < .05; was a hair under .05 with a star)" },
-    { id: "continuous-survey-reversal", since: "3.3.1",
+    { id: "continuous-survey-reversal", since: "3.3.1", charts: ["lk"],
       label: "a reverse-scored item in a continuous survey battery (more than 25 distinct values) is reversed around the battery's lowest and highest values instead of being scored as entered, so alpha and the item's mean change" },
-    { id: "rank-tests-ties-exact-p", since: "3.3.1",
+    { id: "rank-tests-ties-exact-p", since: "3.3.1", charts: ["cg", "rm"],
       label: "Mann-Whitney and Wilcoxon signed-rank p values with tied values or zero differences are the exact permutation p given the ties (fewer than 50 per group or 50 nonzero differences) instead of the normal approximation (1,1,1 vs 2,2,2: p = .100, was .047)" },
-    { id: "chisq-panel-status", since: "3.3.1",
+    { id: "chisq-panel-status", since: "3.3.1", charts: ["fq"],
       label: "a chart panel with only one group or one category shows no chi-square test of independence (was an equal-shares test printed as independence), keeps its row, and gets its own small-count warning" },
-    { id: "gof-sampling-zeros", since: "3.3.1",
+    { id: "gof-sampling-zeros", since: "3.3.1", charts: ["fq"],
       label: "the equal-shares chi-square counts a category drawn on the axis with no responses (16, 4, 0: chi-square 20.80, df 2, was 7.20, df 1)" },
-    { id: "pareto-counts-order", since: "3.3.1",
+    { id: "pareto-counts-order", since: "3.3.1", charts: ["fq"],
       label: "Pareto cumulative percentages in the Counts tab follow the drawn bar order" },
-    { id: "density-curve-per-group", since: "3.3.1",
+    { id: "density-curve-per-group", since: "3.3.1", charts: ["ds"],
       label: "each group's density curve is computed from its own values (two groups with the same count, sum and extremes shared one curve)" },
-    { id: "within-complete-subjects", since: "3.3.1",
+    { id: "within-complete-subjects", since: "3.3.1", charts: ["rm"],
       label: "within-subject error bars use only the people measured at every occasion (a person seen once counted as zero change; no complete people now shows no interval)" },
-    { id: "mean-compensated", since: "3.3.1",
+    { id: "mean-compensated", since: "3.3.1", charts: ["*"],
       label: "means use a compensated sum, so large values of opposite sign give the same mean in any row order" },
-    { id: "median-midpoint", since: "3.3.1",
+    { id: "median-midpoint", since: "3.3.1", charts: ["*"],
       label: "an even-sized median of values near the largest double is finite (four values of 1e308: 1e308, was a dash)" },
-    { id: "likert-code-tolerance", since: "3.3.1",
+    { id: "likert-code-tolerance", since: "3.3.1", charts: ["lk"],
       label: "reflected survey responses with very large codes are counted at the right level" },
-    { id: "rank-ties-exact-p", since: "3.3.1",
+    { id: "rank-ties-exact-p", since: "3.3.1", charts: ["xy", "cr"],
       label: "Spearman and Kendall p values with tied values are the exact permutation p given the ties (up to 50 pairs, when feasible) instead of R's large-sample approximation, which ran far too small in small samples (3/3 binary split of six: p = .100, was < .001)" },
-    { id: "corr-constant-diagonal", since: "3.3.1",
+    { id: "corr-constant-diagonal", since: "3.3.1", charts: ["cr"],
       label: "a variable with no variation gets a gray undefined diagonal cell in a correlation matrix instead of a blue 1.00" },
-    { id: "scatter-equation-decimals", since: "3.3.1",
+    { id: "scatter-equation-decimals", since: "3.3.1", charts: ["xy"],
       label: "a printed regression equation keeps enough decimals to reproduce the drawn line (a slope of 0.000199 no longer prints as 0.00)" },
-    { id: "p-digits-near-alpha", since: "3.3.1",
+    { id: "p-digits-near-alpha", since: "3.3.1", charts: ["xy", "cr"],
       label: "scatter overlays and correlation matrix labels print a p near the chosen alpha with the digits that decide it (.0498 / .0502, both were .050)" },
-    { id: "pearson-ci-perfect-line", since: "3.3.1",
+    { id: "pearson-ci-perfect-line", since: "3.3.1", charts: ["xy", "cr"],
       label: "a perfect straight line shows no Pearson confidence interval in any row order (was [1.00, 1.00] or a dash depending on the order)" },
-    { id: "factorial-main-effect-bracket", since: "3.3.1",
+    { id: "factorial-main-effect-bracket", since: "3.3.1", charts: ["cg"],
       label: "a main-effect bracket on a chart with a group or panels reports that factor's term from the same two- or three-way ANOVA as the Omnibus table, instead of a one-way ANOVA that pooled or split the other factors" },
-    { id: "rm-grouped-complete-subjects", since: "3.3.1",
+    { id: "rm-grouped-complete-subjects", since: "3.3.1", charts: ["rm"],
       label: "with a correction on, comparisons on a grouped repeated-measures chart use each group's subjects complete across every occasion, as the mixed ANOVA does, so the same contrast no longer changes with the layout" },
-    { id: "rm-empty-occasion-refused", since: "3.3.1",
+    { id: "rm-empty-occasion-refused", since: "3.3.1", charts: ["rm"],
       label: "an assigned repeated-measures occasion with no data stops the RM or mixed ANOVA and is named, instead of the model being fitted on the other occasions without saying so" },
-    { id: "freq-same-sample-exact-binomial", since: "3.3.1",
+    { id: "freq-same-sample-exact-binomial", since: "3.3.1", charts: ["fq"],
       label: "two categories of one sample on a Frequencies chart are compared with the exact binomial test on their two counts instead of a z test, so small uneven splits are no longer called significant (3 vs 9: p = .146, was .046)" },
-    { id: "corrections-keep-welch-auto", since: "3.3.1",
+    { id: "corrections-keep-welch-auto", since: "3.3.1", charts: ["cg"],
       label: "Bonferroni, Holm and FDR leave Test on Auto at Welch's t for every pair instead of switching it to a pooled t on the one-way ANOVA's error term" },
-    { id: "welch-effect-ci-equal-n", since: "3.3.1",
+    { id: "welch-effect-ci-equal-n", since: "3.3.1", charts: ["cg"],
       label: "the interval for d and g beside Welch's t uses the Welch t and df for equal group sizes too, not the pooled df" },
-    { id: "extreme-magnitude-prescale", since: "3.3.1",
+    { id: "extreme-magnitude-prescale", since: "3.3.1", charts: ["*"],
       label: "t tests, the one-way ANOVA, means and SDs rescale values above about 2^960 before subtracting, so they no longer overflow" },
-    { id: "pearson-near-one-residual-p", since: "3.3.1",
+    { id: "pearson-near-one-residual-p", since: "3.3.1", charts: ["xy", "cr"],
       label: "a Pearson p for r very near 1 comes from the regression residuals, so a tiny p is no longer printed as 0" },
-    { id: "scatter-missing-group-both-hosts", since: "3.3.1",
+    { id: "scatter-missing-group-both-hosts", since: "3.3.1", charts: ["xy"],
       label: "jamovi scatterplots leave out and count rows with a missing group, as the standalone app does" },
-    { id: "cross-panel-pooled-both-panels", since: "3.3.1",
+    { id: "cross-panel-pooled-both-panels", since: "3.3.1", charts: ["cg"],
       label: "a Compare pairs comparison across two panels pools the cells of both panels under Tukey or Dunnett, so its result no longer depends on which panel comes first" },
-    { id: "effect-size-ci-noncentral-t", since: "3.3.1",
+    { id: "effect-size-ci-noncentral-t", since: "3.3.1", charts: ["cg", "rm"],
       label: "the 95% interval beside d, g and dz inverts the noncentral t distribution instead of a large-sample normal approximation, so small-sample intervals are wider" },
-    { id: "directional-under-studentized-range", since: "3.3.1",
+    { id: "directional-under-studentized-range", since: "3.3.1", charts: ["cg"],
       label: "a bracket set to one-tailed is tested two-tailed under Tukey, Games-Howell and Dunnett, whose adjusted p is two-sided; it no longer prints that two-sided p as one-tailed" },
-    { id: "placed-brackets-table-family", since: "3.3.1",
+    { id: "placed-brackets-table-family", since: "3.3.1", charts: ["cg", "rm"],
       label: "brackets placed from Compare pairs are corrected over the table's whole family, so placing only some rows no longer shrinks the correction" },
-    { id: "rm-sphericity-automatic", since: "3.3.1",
+    { id: "rm-sphericity-automatic", since: "3.3.1", charts: ["rm"],
       label: "the repeated-measures Omnibus picks its sphericity correction by epsilon (Huynh-Feldt above .75, Greenhouse-Geisser at .75 and below), which changes df and p where epsilon is above .75" },
-    { id: "histogram-auto-bins-top-edge", since: "3.3.0",
+    { id: "histogram-auto-bins-top-edge", since: "3.3.0", charts: ["ds"],
       label: "automatic histogram bins on non-integer data no longer add a last bin holding only the largest value" },
-    { id: "cg-single-value-group-pooled-pairs", since: "3.3.0",
+    { id: "cg-single-value-group-pooled-pairs", since: "3.3.0", charts: ["cg"],
       label: "Compare Groups comparisons under a pooled correction include a group that holds a single value, which changes the adjusted p of the other pairs" },
-    { id: "anova-effect-size-table-total", since: "3.3.0",
+    { id: "anova-effect-size-table-total", since: "3.3.0", charts: ["cg"],
       label: "eta squared and omega squared on two-way and three-way Compare Groups designs with unequal cell sizes match jamovi's ANOVA table" },
-    { id: "freq-pairwise-two-category-once", since: "3.3.0",
+    { id: "freq-pairwise-two-category-once", since: "3.3.0", charts: ["fq"],
       label: "the Frequencies Pairwise tab lists a two-category outcome once per pair of groups, so its Holm-adjusted p is no longer doubled" },
-    { id: "likert-means-own-codes", since: "3.3.0",
+    { id: "likert-means-own-codes", since: "3.3.0", charts: ["lk"],
       label: "survey item means, their intervals and Cronbach's alpha use the responses' own numbers (items coded from 0, or with an unused level, read differently)" },
-    { id: "corrections-follow-test-menu", since: "3.3.0",
+    { id: "corrections-follow-test-menu", since: "3.3.0", charts: ["cg"],
       label: "Compare Groups comparisons under Bonferroni, Holm or FDR keep a Welch's or Student's t picked by hand as each pair's own test" },
-    { id: "ptukey-df-scaled-grid", since: "3.3.0",
+    { id: "ptukey-df-scaled-grid", since: "3.3.0", charts: ["cg"],
       label: "Tukey and Games-Howell adjusted p values are accurate for large samples (error df above about 150) and for groups of two" },
-    { id: "cg-posthoc-pooled-error-term", since: "3.2.0",
+    { id: "cg-posthoc-pooled-error-term", since: "3.2.0", charts: ["cg"],
       label: "Compare Groups comparisons under a correction run on the ANOVA's pooled error term, with Cohen's d on the model SD" },
-    { id: "rm-posthoc-complete-subjects", since: "3.2.0",
+    { id: "rm-posthoc-complete-subjects", since: "3.2.0", charts: ["rm"],
       label: "corrected repeated-measures comparisons use the subjects complete across every occasion" },
-    { id: "ptukey-extreme-tail", since: "3.2.0",
+    { id: "ptukey-extreme-tail", since: "3.2.0", charts: ["cg"],
       label: "Tukey and Games-Howell adjusted p values are accurate at extreme statistics with tiny degrees of freedom" },
-    { id: "facet-histogram-shared-bins", since: "3.2.0",
+    { id: "facet-histogram-shared-bins", since: "3.2.0", charts: ["ds"],
       label: "faceted histograms draw every panel on one set of bin edges" },
-    { id: "anova-residual-stability", since: "3.1.2",
+    { id: "anova-residual-stability", since: "3.1.2", charts: ["cg", "rm"],
       label: "factorial, repeated-measures and mixed ANOVA keep small residual variance instead of erasing it" },
-    { id: "rm-crossed-numeric-precision", since: "3.1.2",
+    { id: "rm-crossed-numeric-precision", since: "3.1.2", charts: ["rm"],
       label: "crossed repeated-measures data reach the chart at full numeric precision" },
-    { id: "facet-fit-populations", since: "3.1.2",
+    { id: "facet-fit-populations", since: "3.1.2", charts: ["xy"],
       label: "scatter fits, bands and ellipses use each panel's own observations" },
-    { id: "scatter-stats-unavailable", since: "3.1.2",
+    { id: "scatter-stats-unavailable", since: "3.1.2", charts: ["xy"],
       label: "undefined scatter correlations show as unavailable instead of p < .001" },
-    { id: "fit-extension-evaluates-model", since: "3.1.2",
+    { id: "fit-extension-evaluates-model", since: "3.1.2", charts: ["xy"],
       label: "extended regression curves and bands evaluate the fitted model" },
-    { id: "literal-group-names", since: "3.1.2",
+    { id: "literal-group-names", since: "3.1.2", charts: ["*"],
       label: "group names such as constructor or toString no longer hide points or fits" },
-    { id: "axis-tick-loop-guard", since: "3.1.2",
+    { id: "axis-tick-loop-guard", since: "3.1.2", charts: ["*"],
       label: "very narrow axes no longer hang when a tick step rounds away" },
-    { id: "loess-direct-surface", since: "3.1.2",
+    { id: "loess-direct-surface", since: "3.1.2", charts: ["xy"],
       label: "LOESS curves follow R's direct-surface calculation" },
-    { id: "direct-tail-probabilities", since: "3.1.2",
+    { id: "direct-tail-probabilities", since: "3.1.2", charts: ["cg", "rm"],
       label: "very small t-test and ANOVA p values are no longer rounded to zero" },
-    { id: "loess-band-residual-df", since: "3.1.2",
+    { id: "loess-band-residual-df", since: "3.1.2", charts: ["xy"],
       label: "jamovi LOESS confidence bands use residual degrees of freedom" },
-    { id: "polynomial-scaled-qr", since: "3.1.2",
+    { id: "polynomial-scaled-qr", since: "3.1.2", charts: ["xy"],
       label: "quadratic and cubic fits survive a change of measurement units" },
-    { id: "constant-sample-zero-variance", since: "3.1.2",
+    { id: "constant-sample-zero-variance", since: "3.1.2", charts: ["*"],
       label: "constant samples keep an exact mean and zero variance" },
-    { id: "full-precision", since: "3.1.2",
+    { id: "full-precision", since: "3.1.2", charts: ["*"],
       label: "charts and statistics retain the full precision of source data, including small differences between large values" },
-    { id: "computed-columns-full-precision", since: "3.1.2",
+    { id: "computed-columns-full-precision", since: "3.1.2", charts: ["fx"],
       label: "computed columns keep full numeric precision" },
-    { id: "round-extreme-decimals", since: "3.1.2",
+    { id: "round-extreme-decimals", since: "3.1.2", charts: ["fx"],
       label: "ROUND handles extreme decimal places" },
-    { id: "round-half-even", since: "3.1.2",
+    { id: "round-half-even", since: "3.1.2", charts: ["fx"],
       label: "ROUND now matches R at exact halves (2.5 rounds to 2, ties go to the even neighbor)" },
-    { id: "mwu-exact-large-n", since: "3.1.2",
+    { id: "mwu-exact-large-n", since: "3.1.2", charts: ["cg"],
       label: "Mann-Whitney exact p values are correct at larger samples" },
-    { id: "spearman-as89", since: "3.1.2",
+    { id: "spearman-as89", since: "3.1.2", charts: ["xy", "cr"],
       label: "Spearman p values use R's exact algorithm" }
   ];
   function _verParts(v) {
@@ -700,9 +705,53 @@
       ids.push(NUMERICAL_CHANGES[i].id);
     return ids;
   }
+  // The other direction (platform audit PA-01, Dec 2026). A file that lists
+  // a calculation change this build does not have was computed by a NEWER
+  // build, and opening it here would recompute it under the older method:
+  // the audit's tied Spearman went from p = .052 to .048 and an exact .050
+  // gained a star, with no notice, and saving it again dropped the newer
+  // ids. Torry's ruling (Dec 14 2026): such a file is refused, the way a
+  // newer file format is (and the way jamovi treats a file from a newer
+  // jamovi), so this build never shows a number the file's own build would
+  // not. Returns the ids this build does not know ([] for a pre-id file).
+  // The .pand format this build writes (see projectFileText for 5).
+  var PROJECT_FORMAT_VERSION = 5;
+  function _unknownNumericalIds(fileIds) {
+    if (!Array.isArray(fileIds)) return [];
+    var known = {}, out = [], i;
+    for (i = 0; i < NUMERICAL_CHANGES.length; i++) known[NUMERICAL_CHANGES[i].id] = 1;
+    for (i = 0; i < fileIds.length; i++) {
+      var id = String(fileIds[i]);
+      if (!known.hasOwnProperty(id) && out.indexOf(id) === -1) out.push(id);
+    }
+    return out;
+  }
+  function _newerBuildRefusal(what, appVersion, appBuild, unknown) {
+    var n = unknown.length;
+    var build = typeof appBuild === "string" && /^[\w :.*+-]{1,48}$/.test(appBuild)
+      ? " (build " + appBuild + ")" : "";
+    var ver = typeof appVersion === "string" && /^[\w.+-]{1,24}$/.test(appVersion)
+      ? " " + appVersion : "";
+    return "This " + what + " was saved by a newer Pandion Plots" + ver + build +
+      " that calculates some results differently from this one (" + n +
+      " calculation change" + (n === 1 ? "" : "s") + " this copy does not " +
+      "have). Opening it here could show different numbers, so it was not " +
+      "opened. Open it in an up-to-date Pandion Plots: reload this page, or " +
+      "update the app. The file itself has not been changed.";
+  }
   // skipIds: entries that cannot change this file's numbers however old it
   // is, because opening it kept the earlier method (keepSavedSphericity).
   function _numericalNoticeFor(fileVer, appVer, fileIds, skipIds) {
+    var hits = _numericalChangesFor(fileVer, appVer, fileIds, skipIds)
+      .map(function (c) { return c.label; });
+    if (!hits.length) return null;
+    return "This project was saved by an older Pandion Plots and has " +
+      "been recomputed under version " + appVer + ". What changed: " +
+      hits.join("; ") + ". The full record is the numerical-changes " +
+      "ledger published with each release.";
+  }
+  // The entries themselves, for the reopen summary (PA-04).
+  function _numericalChangesFor(fileVer, appVer, fileIds, skipIds) {
     var byId = Array.isArray(fileIds), known = {}, i;
     if (byId) for (i = 0; i < fileIds.length; i++) known[String(fileIds[i])] = 1;
     var hits = [];
@@ -722,13 +771,9 @@
       } else if (fileVer && _cmpVer(fileVer, c.since) >= 0) {
         continue;                                        // pre-id file: version says it knew
       }
-      hits.push(c.label);
+      hits.push(c);
     }
-    if (!hits.length) return null;
-    return "This project was saved by an older Pandion Plots and has " +
-      "been recomputed under version " + appVer + ". What changed: " +
-      hits.join("; ") + ". The full record is the numerical-changes " +
-      "ledger published with each release.";
+    return hits;
   }
   // Torry's ruling on PP-01 / MS-09 (Dec 13 2026): a project saved before
   // the Automatic sphericity choice existed keeps the Greenhouse-Geisser
@@ -2574,8 +2619,28 @@
     return f.col + " " + FILTER_OPS[f.op].label + " " +
       (num ? String(f.value) : '"' + String(f.value) + '"');
   }
-  function filterSummaryText(t) {
+  function filterRanFor(t, f) {
+    if (filterIsFormula(f)) {
+      var x = String(f.formula).trim();
+      return !(t.filterFormulaProblems || []).some(function (p) { return p.formula === x; });
+    }
+    var lab = FILTER_OPS[f.op] ? f.col + " " + FILTER_OPS[f.op].label : null;
+    return !(lab && (t.filterInapplicable || []).indexOf(lab) !== -1);
+  }
+  // The conditions that did not run, each with its reason, for captions.
+  function filterInactiveText(t) {
+    var parts = [];
+    (t.filterFormulaProblems || []).forEach(function (p) {
+      parts.push(p.formula + " (" + p.reason + ")");
+    });
+    (t.filterInapplicable || []).forEach(function (c) {
+      parts.push(c + " (that comparison needs numbers)");
+    });
+    return parts.join("; ");
+  }
+  function filterSummaryText(t, activeOnly) {
     var fs = validFilters(t);
+    if (activeOnly) fs = fs.filter(function (f) { return filterRanFor(t, f); });
     return fs.map(function (f) {
       var text = filterCondText(t, f);
       return filterIsFormula(f) && fs.length > 1 ? "(" + text + ")" : text;
@@ -2605,6 +2670,13 @@
   function filterReasonText(t, fs, why, i) {
     if (!why || !fs[why.f]) return "";
     var f = fs[why.f];
+    // WF-05: a value excluded by hand is not missing data.
+    if (why.kind === "excludedRow") return "the row is excluded by hand";
+    if (why.kind === "excludedCell") {
+      var xc = filterIsFormula(f) ? filterMissingCols(t, f, i) : [f.col];
+      return (xc.length ? xc.join(" and ") : "a value it needs") +
+        (xc.length > 1 ? " are" : " is") + " excluded by hand";
+    }
     if (filterIsFormula(f)) {
       var expr = String(f.formula).trim();
       if (why.kind === "formulaMissing") {
@@ -2626,10 +2698,11 @@
   // many are out because a value they needed was missing, naming the
   // columns. Shared by the popover's live count and the Filter tooltip.
   function filterOutBreakdown(t, fs, why, mask) {
-    var fails = 0, missing = 0, cols = {}, n = mask ? mask.length : 0;
+    var fails = 0, missing = 0, hand = 0, cols = {}, n = mask ? mask.length : 0;
     for (var i = 0; i < n; i++) {
       if (!mask[i] || !why || !why[i]) continue;
       var w = why[i], f = fs[w.f];
+      if (w.kind === "excludedRow" || w.kind === "excludedCell") { hand++; continue; }
       if (w.kind === "missing" || w.kind === "formulaMissing") {
         missing++;
         if (w.kind === "missing" && f) cols[f.col] = 1;
@@ -2644,6 +2717,7 @@
         ? names.join(" and ") + (names.length > 1 ? " are" : " is") + " missing"
         : "a value is missing"));
     }
+    if (hand) parts.push(hand + " excluded by hand");
     return parts.length ? " (" + parts.join(", ") + ")" : "";
   }
   // A formula condition evaluated over the whole table: the column values
@@ -2685,12 +2759,12 @@
     var fs = validFilters(t);
     if (!fs.length) {
       t.filterMask = null; t.filteredView = null; t.filterWhy = null;
-      t.filterMissingDrops = 0; t.filterInapplicable = [];
+      t.filterMissingDrops = 0; t.filterHandDrops = 0; t.filterInapplicable = [];
       t.filterFormulaProblems = [];
       return;
     }
     var n = nRows(t), mask = new Array(n), i;
-    var missingDrops = 0, inapplicable = {}, formulaProblems = [];
+    var missingDrops = 0, handDrops = 0, inapplicable = {}, formulaProblems = [];
     // Why each left-out row is out (Oct 2026): the FIRST condition that
     // fails it, in the order the conditions are listed, and whether it
     // failed on a missing value. Indexed by row; kept rows stay undefined.
@@ -2707,7 +2781,23 @@
                                reason: ev.error });
       } else fvals[fe] = ev.values;
     }
-    for (i = 0; i < n; i++) {
+    // WF-05 (workflow audit, Dec 2026): a row excluded by hand has no
+    // values left for a condition to read, so it was counted as "left out
+    // because its value is missing": P21, whose Keep was a plain "Yes",
+    // read as a missing-data drop, and the caption repeated it. The rule is
+    // unchanged (such a row stays out), but WHY it is out is now read from
+    // what was entered: a row whose entered values fail a condition fails
+    // it, one whose entered value is genuinely blank is missing, and any
+    // other is out because it was excluded by hand. A filter input
+    // excluded by hand as a single cell is likewise "excluded", not missing.
+    // Each row is counted once, under the first reason, so a row that is
+    // both excluded and failing is never counted twice.
+    function entered(col, r) {
+      var tv = t.columns[col] ? t.columns[col][r] : null;
+      if (tv != null || !t.raw[col]) return tv;
+      return rawTypedValue(t, col, r);
+    }
+    function runRow(i, underlying) {
       var out = false, droppedForMissing = false;
       rowWhy = null;
       for (var f = 0; f < fs.length && !out; f++) {
@@ -2716,6 +2806,7 @@
           var fv = fvals[f];
           if (fv === null) continue;             // inapplicable: pass-through
           var r = fv[i];
+          if (r == null && underlying) continue; // unknown on entered values
           if (r == null) {
             out = true; droppedForMissing = true;
             rowWhy = { f: f, kind: "formulaMissing" };
@@ -2726,7 +2817,8 @@
           }
           continue;
         }
-        var v = t.columns[flt.col] ? t.columns[flt.col][i] : null;
+        var v = underlying ? entered(flt.col, i)
+          : (t.columns[flt.col] ? t.columns[flt.col][i] : null);
         // Asked BEFORE the rule below, because these two operators exist to
         // talk about exactly the case it discards. A row kept by "is missing"
         // was not dropped for missingness and must not be counted as such.
@@ -2785,13 +2877,36 @@
         }
         if (!pass) { out = true; rowWhy = { f: f, kind: "fail" }; }
       }
-      mask[i] = out;
-      if (out) why[i] = rowWhy;
-      if (out && droppedForMissing) missingDrops++;
+      return { out: out, missing: droppedForMissing, why: rowWhy };
     }
+    for (i = 0; i < n; i++) {
+      var res = runRow(i, false);
+      if (res.out && res.missing && res.why) {
+        var wf = fs[res.why.f];
+        if (isRowExcluded(t, i)) {
+          var res1 = runRow(i, true);
+          res = res1.out ? res1
+            : { out: true, missing: false, why: { f: res.why.f, kind: "excludedRow" } };
+        } else {
+          var needCols = res.why.kind === "missing" ? [wf.col] : filterMissingCols(t, wf, i);
+          var allHand = needCols.length > 0 && needCols.every(function (c) {
+            return !!(t.excluded && t.excluded[c] && t.excluded[c][i]);
+          });
+          if (allHand)
+            res = { out: true, missing: false, why: { f: res.why.f, kind: "excludedCell" } };
+        }
+      }
+      mask[i] = res.out;
+      if (res.out) why[i] = res.why;
+      if (res.out && res.missing) missingDrops++;
+      if (res.out && res.why && (res.why.kind === "excludedRow" ||
+                                 res.why.kind === "excludedCell")) handDrops++;
+    }
+    rowWhy = null;
     t.filterMask = mask;
     t.filterWhy = why;
     t.filterMissingDrops = missingDrops;
+    t.filterHandDrops = handDrops;
     t.filterInapplicable = Object.keys(inapplicable);
     t.filterFormulaProblems = formulaProblems;
     var keep = [];
@@ -2814,6 +2929,9 @@
       view.raw[col] = outv;
     }
     view.caseIds = keep.map(function (r) { return t.caseIds[r]; });
+    // WF-04: each view row's row in the full grid, for anything that names
+    // a row to the user (the scatter's outlier labels).
+    view.sourceRows = keep.slice();
     view.excluded = dataMap();
     if (t.excluded) {
       var pos = {};
@@ -2886,6 +3004,58 @@
   // user must choose: duplicates -> average per cell (disclosed);
   // inconsistent carried columns -> carry each person's first value.
   // Applying replaces the table in ONE undoable data-history step.
+  // WF-06 (workflow audit, Dec 2026): which of the table's filters still
+  // mean something on a derived table (reshaped to wide, or averaged to one
+  // row per unit). A column condition survives when its column does. A
+  // FORMULA condition has no single column, so the old test compared
+  // srcOf[undefined] with undefined, kept every formula, and the preview
+  // promised "the filter on  still applies" while Score < 25 sat on a wide
+  // table with no Score: it could not run, every person passed, and the
+  // export caption still listed it. A formula now survives only when every
+  // column it reads survives as itself; otherwise the preview names it as
+  // removed, with the column it lost, before anything is applied.
+  function derivedTableFilters(t, survives) {
+    var kept = [], dropped = [];
+    var fl = Array.isArray(t.filters) ? t.filters : [];
+    for (var fi = 0; fi < fl.length; fi++) {
+      var f = fl[fi];
+      if (!f) continue;
+      if (filterIsFormula(f)) {
+        var expr = String(f.formula).trim();
+        var comp = window.PSFormula ? window.PSFormula.compile(expr, t.order.slice()) : null;
+        var refs = comp && comp.ok && Array.isArray(comp.refs) ? comp.refs : null;
+        var lost = refs ? refs.filter(function (r) { return !survives(r); }) : [];
+        if (refs && !lost.length) kept.push(Object.assign({}, f));
+        else dropped.push({ formula: expr, lost: lost });
+      } else if (survives(f.col)) kept.push(Object.assign({}, f));
+      else dropped.push({ col: f.col });
+    }
+    return { kept: kept, dropped: dropped };
+  }
+  function derivedFilterNotes(plan, tableWord, everyone) {
+    var notes = [], uniq = function (v, k, a) { return a.indexOf(v) === k; };
+    var keptCols = plan.kept.filter(function (f) { return !filterIsFormula(f); })
+      .map(function (f) { return f.col; }).filter(uniq);
+    var keptForms = plan.kept.filter(filterIsFormula)
+      .map(function (f) { return String(f.formula).trim(); }).filter(uniq);
+    if (keptCols.length)
+      notes.push("the filter on " + keptCols.join(", ") + " still applies");
+    keptForms.forEach(function (x) { notes.push("the filter " + x + " still applies"); });
+    var tail = plan.kept.length ? "" : everyone;
+    var dropCols = plan.dropped.filter(function (d) { return d.col != null; })
+      .map(function (d) { return d.col; }).filter(uniq);
+    if (dropCols.length)
+      notes.push("the filter on " + dropCols.join(", ") + " cannot apply to the " +
+        tableWord + " and is removed" + tail);
+    plan.dropped.forEach(function (d) {
+      if (d.col != null) return;
+      notes.push("the filter " + d.formula + (d.lost.length
+        ? " reads " + hmcNameList(d.lost) + ", which the " + tableWord +
+          (d.lost.length > 1 ? " does not have," : " does not have,") + " and is removed"
+        : " cannot run on the " + tableWord + " and is removed") + tail);
+    });
+    return notes;
+  }
   function computeReshape(t, idCol, occCol, valCol, opts) {
     var n = nRows(t), i;
     if (!idCol || !occCol || !valCol)
@@ -2916,8 +3086,26 @@
         valRaw = t.raw[valCol], valTyped = t.columns[valCol];
     var idTokens = tableMissingTokens(t, idCol);
     var valNumeric = colStoresNumbers(t, valCol);
+    // WF-02 (workflow audit, Dec 2026): the ID is read from the RAW cell so
+    // leading zeros and long identifiers stay exact, and that read skipped
+    // the exclusion flag: an ID cell the user had excluded (right-click,
+    // Exclude value) still attached its visit to that person, so P02's Post
+    // score stayed in the analysis. An excluded ID cannot say whose
+    // measurement this is; the row is left out of both passes, as a blank
+    // ID is, and the preview names it. A whole row excluded by hand was
+    // already left out (its occasion reads as missing) but was reported as
+    // a row "without an ID or occasion"; it is now named as excluded.
+    var idExcl = (t.excluded && t.excluded[idCol]) || null;
+    var idOff = function (r) { return !!(idExcl && idExcl[r]); };
+    var skippedIdExcl = 0, idExclExample = null, skippedRowExcl = 0;
     for (i = 0; i < n; i++) {
       var idStr = idRaw[i] == null ? "" : String(idRaw[i]).trim(), occv = occOf[i];
+      if (isRowExcluded(t, i)) { skippedRowExcl++; continue; }
+      if (idOff(i) && !idTokens[idStr] && idStr !== "") {
+        skippedIdExcl++;
+        if (!idExclExample) idExclExample = idStr + (occv != null ? ", " + String(occv) : "");
+        continue;
+      }
       if (idTokens[idStr] || occv == null) { skipped++; continue; }
       var idKey = idStr, occKey = String(occv);
       if (idIndex[idKey] == null) {
@@ -2979,7 +3167,7 @@
       var cNum = colStoresNumbers(t, col);
       for (i = 0; i < n; i++) {
         var idS = idRaw[i] == null ? "" : String(idRaw[i]).trim();
-        if (idTokens[idS]) continue;
+        if (idTokens[idS] || idOff(i)) continue;
         var cr = t.raw[col][i] == null ? "" : String(t.raw[col][i]);
         if (cTok[cr.trim()]) continue;
         var cx = isExcluded(t, col, i);
@@ -3008,6 +3196,23 @@
       return valCol + "_" + lvl;
     });
     for (var w = 0; w < wideNames.length; w++) header.push(wideNames[w]);
+    // WF-01 (workflow audit, Dec 2026): the final names are settled HERE,
+    // before any record is keyed by name. A carried column already called
+    // Score_Post met the generated Score_Post; buildTable renamed the second
+    // to Score_Post_2 only after the exclusions, missing labels and types
+    // had been filed under "Score_Post", so P06's excluded 12.06 and P16's
+    // missing code 999 entered the analysis as real scores and the carried
+    // column lost P06's 1006 and gained the 999 rule. The same resolver
+    // buildTable uses names the table now: the ID and carried columns keep
+    // their names, a generated name that collides takes the next free
+    // suffix, the preview shows the final names, and the note says why.
+    var finalHeader = resolveHeader(header).names, renamedWide = [];
+    for (w = 0; w < wideNames.length; w++) {
+      var fin = finalHeader[1 + carried.length + w];
+      if (fin !== wideNames[w]) renamedWide.push({ from: wideNames[w], to: fin, lvl: occLevels[w] });
+      wideNames[w] = fin;
+    }
+    header = finalHeader;
     var rows = [], excludedOut = {}, averaged = 0, exclCarried = 0, exclVals = 0;
     function markExcl(colName, rowIdx) {
       (excludedOut[colName] = excludedOut[colName] || {})[rowIdx] = true;
@@ -3059,13 +3264,15 @@
     // Filters on a column that survives (the ID, a carried column) keep
     // working on the wide rows; a filter on the occasions or the measurement
     // has no wide meaning, so it is named rather than silently dropped.
-    var keptFilters = [], droppedFilters = [];
-    var fl = Array.isArray(t.filters) ? t.filters : [];
-    for (var fi = 0; fi < fl.length; fi++) {
-      if (fl[fi] && srcOf[fl[fi].col] === fl[fi].col) keptFilters.push(Object.assign({}, fl[fi]));
-      else if (fl[fi]) droppedFilters.push(fl[fi].col);
-    }
+    var filterPlan = derivedTableFilters(t, function (c) {
+      return Object.prototype.hasOwnProperty.call(srcOf, c) && srcOf[c] === c;
+    });
+    var keptFilters = filterPlan.kept;
     var notes = [];
+    renamedWide.forEach(function (r) {
+      notes.push(r.from + " is already a column, so the " + r.lvl + " " + valCol +
+        " values go in " + r.to);
+    });
     if (opts.aggregateMean && averaged)
       notes.push(averaged + " cell" + (averaged === 1 ? "" : "s") +
         " averaged across repeated measurements (mean)");
@@ -3074,22 +3281,26 @@
     if (skipped)
       notes.push(skipped + " row" + (skipped === 1 ? "" : "s") +
         " without an ID or occasion left out");
+    if (skippedRowExcl)
+      notes.push(skippedRowExcl + " row" + (skippedRowExcl === 1 ? "" : "s") +
+        " excluded by hand left out");
+    if (skippedIdExcl)
+      notes.push(skippedIdExcl + " row" + (skippedIdExcl === 1 ? " whose " : "s whose ") +
+        idCol + " is excluded left out (" + idExclExample +
+        (skippedIdExcl > 1 ? ", and " + (skippedIdExcl - 1) + " more" : "") + ")");
     if (exclVals + exclCarried)
       notes.push((exclVals + exclCarried) + " excluded value" +
         (exclVals + exclCarried === 1 ? " stays" : "s stay") + " excluded");
-    if (keptFilters.length)
-      notes.push("the filter on " + keptFilters.map(function (f) { return f.col; })
-        .filter(function (v, k, a) { return a.indexOf(v) === k; }).join(", ") + " still applies");
-    if (droppedFilters.length)
-      notes.push("the filter on " + droppedFilters.filter(function (v, k, a) {
-        return a.indexOf(v) === k; }).join(", ") + " cannot apply to the wide " +
-        "table and is removed, so every person is shown");
+    notes = notes.concat(derivedFilterNotes(filterPlan, "wide table",
+      ", so every person is shown"));
     return { header: header, rows: rows, notes: notes,
              people: ids.length, occasions: occLevels.length,
              types: types, declaredLevels: anyDeclared ? declared : null,
              excluded: excludedOut,
              missingTokens: Array.isArray(t.missingTokens) ? t.missingTokens.slice() : null,
-             missingTokensByCol: byCol, filters: keptFilters };
+             missingTokensByCol: byCol, filters: keptFilters,
+             droppedFilters: filterPlan.dropped, renamed: renamedWide,
+             skippedExcludedIds: skippedIdExcl };
   }
   var RESHAPE_OPTS = { aggregateMean: false, carryFirst: false };
   function reshapePickerDefaults(t) {
@@ -6098,7 +6309,15 @@
       // image crops and adjustments, magnified views, drawn paths, the
       // Layers list's flags): an older page refuses such a file instead of
       // drawing it with those parts silently missing.
-      formatVersion: 4,
+      // 5 since Dec 2026 (platform audit PA-01): the same contents as 4,
+      // plus a promise from the reader. A reader of 5 refuses a file that
+      // lists a calculation change it does not have (see
+      // _unknownNumericalIds); a reader of 4 cannot make that check and
+      // recomputed newer files under its older methods without a word, so
+      // 5 makes every such reader refuse ("saved by a newer version")
+      // instead. Later calculation changes need no further bump: the id
+      // list carries them to every reader of 5.
+      formatVersion: PROJECT_FORMAT_VERSION,
       savedAt: new Date().toISOString(),
       app: "pandion-plots-standalone",
       appVersion: APP_VERSION,
@@ -6118,11 +6337,13 @@
     }, null, 1);
   }
   function projectFileName() {
+    if (RECALC_NAME_HINT) return RECALC_NAME_HINT + ".pand";
     var base = PROJECT.name || (PROJECT.table && PROJECT.table.name) || "project";
     return base.replace(/\.pand$/i, "").replace(/[^\w.-]+/g, "_") + ".pand";
   }
   var FILE_HANDLE = null;   // File System Access handle (session-scoped)
   function updateDocumentState() {
+    syncRecalcUi();
     var saveState = document.getElementById("ps-save-state");
     var statusDoc = document.getElementById("ps-status-document");
     var detail = document.getElementById("ps-doc-detail");
@@ -8094,6 +8315,18 @@
       [0x25cb, "o"], [0x25a1, "[]"], [0x25b3, "/\\"], [0x25c7, "<>"], [0x2218, "o"],
       [0x25b6, ">"], [0x25c0, "<"]];
     for (i = 0; i < plain.length; i++) PDF_PLAIN[String.fromCharCode(plain[i][0])] = plain[i][1];
+    // Typographic spaces read as a space, the hyphen and the non-breaking
+    // hyphen as a hyphen, and characters that draw nothing (zero-width
+    // spaces and joiners, the word joiner, the byte-order mark, variation
+    // selectors) are left out. They used to print as "?" (PA-03 below).
+    for (i = 0x2000; i <= 0x200a; i++) PDF_PLAIN[String.fromCharCode(i)] = " ";
+    PDF_PLAIN[String.fromCharCode(0x202f)] = " ";
+    PDF_PLAIN[String.fromCharCode(0x205f)] = " ";
+    PDF_PLAIN[String.fromCharCode(0x2010)] = "-";
+    PDF_PLAIN[String.fromCharCode(0x2011)] = "-";
+    var silent = [0x200b, 0x200c, 0x200d, 0x2060, 0xfeff];
+    for (i = 0xfe00; i <= 0xfe0f; i++) silent.push(i);
+    for (i = 0; i < silent.length; i++) PDF_PLAIN[String.fromCharCode(silent[i])] = "";
     var extra = [0x20ac, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030,
       0x160, 0x2039, 0x152, 0x17d, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013,
       0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0x17e, 0x178];
@@ -8106,8 +8339,10 @@
   }
   // A text node's characters in pieces, each drawable in one PDF font,
   // raised or lowered. Surrogate pairs (one character outside the BMP)
-  // stay together and, having no font, become "?".
-  function pdfPieces(text) {
+  // stay together. A character no PDF font here can draw becomes "?" in
+  // the pieces and is listed in `missing` when the caller passes an array:
+  // the PDF routes then stop instead of printing it (PA-03).
+  function pdfPieces(text, missing) {
     var out = [], s = String(text), i = 0;
     while (i < s.length) {
       var c = s.charAt(i), code = s.charCodeAt(i);
@@ -8117,9 +8352,15 @@
       if (PDF_SUP.hasOwnProperty(c)) { kind = "sup"; put = PDF_SUP[c]; }
       else if (PDF_SUB.hasOwnProperty(c)) { kind = "sub"; put = PDF_SUB[c]; }
       else if (c.length === 1 && pdfWinAnsi(c)) { kind = "text"; put = c; }
+      else if (c === "\t" || c === "\n" || c === "\r") { kind = "text"; put = c; }
       else if (PDF_SYMBOL_CODES.hasOwnProperty(c)) { kind = "symbol"; put = PDF_SYMBOL_CODES[c]; }
       else if (PDF_DINGBAT_CODES.hasOwnProperty(c)) { kind = "zapfdingbats"; put = PDF_DINGBAT_CODES[c]; }
-      else { kind = "text"; put = PDF_PLAIN.hasOwnProperty(c) ? PDF_PLAIN[c] : "?"; }
+      else if (PDF_PLAIN.hasOwnProperty(c)) { kind = "text"; put = PDF_PLAIN[c]; }
+      else {
+        kind = "text"; put = "?";
+        if (missing && missing.indexOf(c) === -1) missing.push(c);
+      }
+      if (put === "") continue;
       var last = out[out.length - 1];
       if (last && last.kind === kind) last.text += put;
       else out.push({ kind: kind, text: put });
@@ -8149,7 +8390,39 @@
   // Every text node of the document, split where its font must change.
   // Runs after normalizePdfFonts, which maps families to the core fonts
   // and would fold "symbol" into helvetica if it ran after this.
-  function pdfSplitSymbolRuns(root) {
+  // PA-03 (platform audit, Dec 2026): three different group names in
+  // Chinese (對照, 低劑, 高劑) all printed as "??", so the PDF showed three
+  // identical labels while the export said it had succeeded. The PDF's
+  // standard fonts have no letters for such text (Chinese, Japanese,
+  // Korean, Cyrillic, Hebrew, Arabic, emoji...), and embedding fonts that
+  // do would add megabytes to every copy of the app. Until then every PDF
+  // route (a chart, a layout, all layouts, Notebook pages) stops before
+  // writing anything, names what it cannot draw, and points to SVG and PNG,
+  // which keep every label. Called before any PDF is created.
+  function pdfUnsupportedCheck(root, where) {
+    var doc = root.ownerDocument, texts = root.querySelectorAll("text");
+    var missing = [], samples = [];
+    for (var t = 0; t < texts.length; t++) {
+      var walker = doc.createTreeWalker(texts[t], 4);
+      while (walker.nextNode()) {
+        var before = missing.length, data = walker.currentNode.data;
+        pdfPieces(data, missing);
+        if (missing.length > before && samples.length < 3) {
+          var label = String(data).replace(/\s+/g, " ").trim();
+          if (label.length > 40) label = label.slice(0, 39) + "\u2026";
+          if (label && samples.indexOf(label) === -1) samples.push(label);
+        }
+      }
+    }
+    if (!missing.length) return;
+    var shown = missing.slice(0, 8).join(" ") + (missing.length > 8 ? " \u2026" : "");
+    throw new Error("PDF export stopped: " + (where ? where + " has" : "this figure has") +
+      " text the PDF cannot show (" + shown + ", in \u201c" + samples.join("\u201d, \u201c") +
+      "\u201d). The PDF uses the standard PDF fonts, which have no letters for it, so it would " +
+      "print as question marks. Export as SVG or PNG instead: both keep every label exactly.");
+  }
+  function pdfSplitSymbolRuns(root, where) {
+    pdfUnsupportedCheck(root, where);
     var doc = root.ownerDocument, texts = root.querySelectorAll("text"), t, n;
     for (t = 0; t < texts.length; t++) {
       var walker = doc.createTreeWalker(texts[t], 4), nodes = [];
@@ -8157,7 +8430,8 @@
       for (n = 0; n < nodes.length; n++) {
         var node = nodes[n], pieces = pdfPieces(node.data);
         if (pieces.length <= 1 && (!pieces.length || pieces[0].kind === "text")) {
-          if (pieces.length && pieces[0].text !== node.data) node.data = pieces[0].text;
+          var flat = pieces.length ? pieces[0].text : "";
+          if (flat !== node.data) node.data = flat;
           continue;
         }
         var owner = node.parentNode;
@@ -8192,9 +8466,67 @@
       }
     }
   }
+  // PA-05 (platform audit, Dec 2026): a reader that copies or searches the
+  // PDF maps Symbol's glyphs through Adobe's glyph list, where "Delta" is
+  // the increment sign U+2206 and "Omega" the ohm sign U+2126, so a
+  // copied DeltaF/F was no longer the text that was typed. Each special
+  // font now carries a ToUnicode map built from the tables above (code ->
+  // the character that asked for it; the Greek letter wins over the
+  // look-alike sign), which copy, search and screen readers use instead.
+  function pdfToUnicodeCMap(codes) {
+    var map = {}, c, lines = [];
+    for (c in codes) if (codes.hasOwnProperty(c) && c.length === 1) {
+      var code = codes[c].charCodeAt(0);
+      if (!map.hasOwnProperty(code)) map[code] = c.charCodeAt(0);
+    }
+    if (!map.hasOwnProperty(32)) map[32] = 32;   // the space a run can end with
+    var hex = function (n, w) { return ("0000" + n.toString(16).toUpperCase()).slice(-w); };
+    var keys = Object.keys(map).map(Number).sort(function (a, b) { return a - b; });
+    for (var i = 0; i < keys.length; i += 100) {
+      var chunk = keys.slice(i, i + 100);
+      lines.push(chunk.length + " beginbfchar");
+      for (var j = 0; j < chunk.length; j++)
+        lines.push("<" + hex(chunk[j], 2) + "> <" + hex(map[chunk[j]], 4) + ">");
+      lines.push("endbfchar");
+    }
+    return "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n" +
+      "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n" +
+      "/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n" +
+      "1 begincodespacerange\n<00> <FF>\nendcodespacerange\n" + lines.join("\n") +
+      "\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend";
+  }
+  var PDF_TO_UNICODE = null;
+  function pdfAddToUnicode(pdf) {
+    if (!PDF_TO_UNICODE) PDF_TO_UNICODE = {
+      Symbol: pdfToUnicodeCMap(PDF_SYMBOL_CODES),
+      ZapfDingbats: pdfToUnicodeCMap(PDF_DINGBAT_CODES)
+    };
+    pdf.internal.events.subscribe("putFont", function (args) {
+      var font = args && args.font;
+      var cmap = font && PDF_TO_UNICODE[font.postScriptName];
+      if (!cmap || font.isAlreadyPutted === true) return;
+      // jsPDF's own entry for a standard font, plus /ToUnicode.
+      var cmapId = args.newObject();
+      args.putStream({ data: cmap, objectId: cmapId });
+      args.out("endobj");
+      font.objectNumber = args.newObject();
+      args.out("<<");
+      args.out("/Type /Font");
+      args.out("/BaseFont /" + font.postScriptName);
+      args.out("/Subtype /Type1");
+      args.out("/FirstChar 32");
+      args.out("/LastChar 255");
+      args.out("/ToUnicode " + cmapId + " 0 R");
+      args.out(">>");
+      args.out("endobj");
+      font.isAlreadyPutted = true;
+    });
+  }
   // jsPDF knows only a few of Symbol's and ZapfDingbats' widths; svg2pdf
-  // lays text out with them, so the rest are filled in.
+  // lays text out with them, so the rest are filled in. Every PDF route
+  // calls this once per document, so it also adds the ToUnicode maps.
   function pdfAddSymbolWidths(pdf) {
+    pdfAddToUnicode(pdf);
     for (var name in PDF_FONT_WIDTHS) {
       if (!PDF_FONT_WIDTHS.hasOwnProperty(name)) continue;
       var font = null;
@@ -8526,7 +8858,8 @@
             try {
               svgDoc = parseExportSvg(page.source.svg);
               normalizePdfFonts(svgDoc.documentElement);
-              pdfSplitSymbolRuns(svgDoc.documentElement);
+              pdfSplitSymbolRuns(svgDoc.documentElement,
+                "\u201c" + (doc.name || "Layout") + "\u201d");
             } catch (e) { reject(e); return; }
             var pageW = Math.max(1, page.source.w * 72 / 96);
             var pageH = Math.max(1, page.source.h * 72 / 96);
@@ -9256,6 +9589,84 @@
       h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
     return h.toString(16);
   }
+  // WF-03 (workflow audit, Dec 2026): what a kept page's statistics were
+  // computed FROM. The verdict compared a hash of the drawing alone, and a
+  // drawing can stay byte-identical while the analysis behind it reverses:
+  // reverse only the Post scores of a paired design and every mean and
+  // between-subject error bar is unchanged, while the paired t moves from
+  // p < .001 to p = .534 - and the kept page said "unchanged". This
+  // signature covers the analysis inputs: the module, its role
+  // assignments, the values of every role column row by row (so which
+  // values sit together - the pairing - is part of it; row order is not,
+  // so sorting the grid changes nothing), exclusions, filters (through the
+  // rows the analysis reads), and the chart's analysis settings. Settings
+  // that only style the drawing are left out, and the drawing's own hash
+  // still catches every visible change.
+  var ANALYSIS_SIG_SKIP = /(colou?r|opacity|width|height|size|font|style|offset|position|gap|corner|radius|shape|spacing|dash|label|title|legend|theme|palette|override|rotat|angle|margin|padding|show|visible|hidden|decimals|jitter|outline|halo|marker|stroke|fill|align|anchor|zoom|caption|note|relabel|^annotations$|order)/i;
+  var ANALYSIS_SIG_MEMO = Object.create(null);
+  function stableJson(v) {
+    if (v == null || typeof v !== "object") return JSON.stringify(v === undefined ? null : v);
+    if (Array.isArray(v)) return "[" + v.map(stableJson).join(",") + "]";
+    return "{" + Object.keys(v).sort().map(function (k) {
+      return JSON.stringify(k) + ":" + stableJson(v[k]);
+    }).join(",") + "}";
+  }
+  function chartAnalysisSig(c) {
+    try {
+      if (!c || isLayoutTab(c)) return null;
+      var t = activeDataTable();
+      if (!t) return null;
+      var memo = ANALYSIS_SIG_MEMO[c.id];
+      if (memo && memo.rev === snapRev() && memo.chart === c && memo.table === t) return memo.sig;
+      var rr = (c.roles && c.roles[c.module]) || {};
+      var cols = [];
+      (function walk(v) {
+        if (typeof v === "string") {
+          if (t.columns[v] && cols.indexOf(v) === -1) cols.push(v);
+        } else if (Array.isArray(v)) v.forEach(walk);
+        else if (v && typeof v === "object") Object.keys(v).sort().forEach(function (k) { walk(v[k]); });
+      })(rr);
+      var n = nRows(t), tuples = new Array(n);
+      for (var i = 0; i < n; i++) {
+        var parts = new Array(cols.length);
+        for (var j = 0; j < cols.length; j++) {
+          var v = t.columns[cols[j]][i];
+          parts[j] = isExcluded(t, cols[j], i) ? "\u2717"
+            : v == null ? "\u2205"
+            : (typeof v === "number" ? "n" : "s") + String(v);
+        }
+        tuples[i] = parts.join("\u001f");
+      }
+      tuples.sort();
+      // A setting at its default counts as unset, so picking Holm and then
+      // None again in the Statistics panel is no change.
+      // The engine files most settings inside one chartSpec JSON string;
+      // read it as the settings it holds, or any echo of a plot size would
+      // count as an analysis change.
+      var store = (c.options && c.options[c.module]) || {}, opts = {};
+      Object.keys(store).forEach(function (k) {
+        if (k !== "chartSpec") { opts[k] = store[k]; return; }
+        var spec = store[k];
+        if (typeof spec === "string") { try { spec = JSON.parse(spec); } catch (eSp) { spec = null; } }
+        if (spec && typeof spec === "object" && !Array.isArray(spec))
+          Object.keys(spec).forEach(function (sk) { if (!(sk in store)) opts[sk] = spec[sk]; });
+      });
+      var tplp = ((window.PS_TEMPLATES || {})[c.module] || {}).payload || {};
+      var optStr = Object.keys(opts).filter(function (k) {
+        return !ANALYSIS_SIG_SKIP.test(k) && opts[k] !== undefined &&
+          stableJson(opts[k]) !== stableJson(tplp[k]);
+      }).sort().map(function (k) { return k + "=" + stableJson(opts[k]); }).join("\u001e");
+      var sig = "a1:" + pinSig(c.module + "\u001d" + stableJson(rr) + "\u001d" +
+        cols.join("\u001f") + "\u001d" + optStr + "\u001d" + tuples.join("\u001e"));
+      ANALYSIS_SIG_MEMO[c.id] = { rev: snapRev(), chart: c, table: t, sig: sig };
+      return sig;
+    } catch (e) { return null; }
+  }
+  // A page that carries statistics of its own: a kept comparison, Omnibus
+  // or ticked-rows card.
+  function pinCarriesStats(pin) {
+    return !!(pin && (pin.momTitle || pin.momText));
+  }
   // forId describes a chart OTHER than the one on screen, which is what
   // keeping an updated copy of a drifted page needs. Without it this reads
   // the active chart, as every existing caller wants.
@@ -9326,7 +9737,8 @@
       }
       return { srcChart: id, srcName: c.name, srcSig: pinSig(html), srcAlt: alt,
                srcDesc: desc, srcType: kind || undefined,
-               srcVars: vars || undefined };
+               srcVars: vars || undefined,
+               srcStat: chartAnalysisSig(c) || undefined };
     } catch (e) { return null; }
   }
   // The verdict never CLAIMS what it has not verified: the snapshot epoch
@@ -9341,15 +9753,32 @@
     var name = (c && c.name) || pin.srcName || "The source chart";
     if (!c || isLayoutTab(c))
       return { text: name + " is no longer in the project.", state: "gone" };
+    // WF-03: the analysis needs no fresh render, so a changed pairing,
+    // filter, exclusion or test setting is named even while the drawing
+    // waits to be re-checked; a changed drawing keeps its own wording.
+    var statNow = pin.srcStat ? chartAnalysisSig(c) : null;
+    var statMoved = !!(pin.srcStat && statNow && statNow !== pin.srcStat);
+    var analysisChanged = { text: name + " - its data or analysis settings have changed " +
+      "since this page was kept, so the results on this page may no " +
+      "longer match it.", state: "changed", analysis: true };
     var s = validSnap(pin.srcChart);
     if (!s)
-      return { text: name + " - not checked since the last edit. Open " +
-               "the chart once to refresh.", state: "stale" };
-    if (!pin.srcSig) return { text: name, state: "na" };
-    return pinSig(s.svg) === pin.srcSig
-      ? { text: name + " - unchanged since it was kept.", state: "same" }
-      : { text: name + " - has changed since it was kept.",
-          state: "changed" };
+      return statMoved ? analysisChanged
+        : { text: name + " - not checked since the last edit. Open " +
+            "the chart once to refresh.", state: "stale" };
+    if (!pin.srcSig) return statMoved ? analysisChanged : { text: name, state: "na" };
+    if (pinSig(s.svg) !== pin.srcSig)
+      return { text: name + " - has changed since it was kept.",
+               state: "changed" };
+    if (statMoved) return analysisChanged;
+    // A page kept before the analysis was recorded can vouch for its
+    // picture only. Its statistics are not claimed to be unchanged.
+    if (!pin.srcStat && pinCarriesStats(pin))
+      return { text: name + " - the drawing is unchanged, but this page was " +
+               "kept before Pandion recorded the analysis behind it, so its " +
+               "statistics are not verified against the current data.",
+               state: "unverified" };
+    return { text: name + " - unchanged since it was kept.", state: "same" };
   }
   // The engine's graphType values in the app's own words. Only the ones a
   // page can be kept from; anything unlisted falls back to the raw value
@@ -10230,11 +10659,18 @@
     if (!o || !o.project ||
         o.kind !== "pandion-plots-project")
       return null;
-    if (o.formatVersion > 4)
+    if (o.formatVersion > PROJECT_FORMAT_VERSION)
       return { error: "This project was saved by a newer version - " +
                       "update this page to open it." };
-    if ([1, 2, 3, 4].indexOf(o.formatVersion) === -1)
+    if ([1, 2, 3, 4, 5].indexOf(o.formatVersion) === -1)
       return { error: "The project file format is not recognized. Your open project has not been changed." };
+    // PA-01: before anything is adopted, recomputed, autosaved or offered
+    // for overwrite. Your open project stays as it is.
+    var newer = _unknownNumericalIds(o.numericalChanges);
+    if (newer.length)
+      return { error: _newerBuildRefusal("project", o.appVersion, o.appBuild, newer) +
+                      " Your open project has not been changed.",
+               newerBuild: newer };
     var invalid = projectValidationError(o.project);
     if (invalid) return { error: invalid + " Your open project has not been changed." };
     return { snapshot: o.project, libraries: o.libraries,
@@ -10265,10 +10701,11 @@
     PROJECT.sourceUrl = takeLinkSource() || parsed.snapshot.sourceUrl || "";
     dataHistoryClear();
     importLibraries(parsed.libraries);
-    var numNote = _numericalNoticeFor(parsed.fileAppVersion, APP_VERSION,
-                                      parsed.fileNumericalChanges,
-                                      { "rm-sphericity-automatic": 1 });
+    var numChanges = _numericalChangesFor(parsed.fileAppVersion, APP_VERSION,
+                                          parsed.fileNumericalChanges,
+                                          { "rm-sphericity-automatic": 1 });
     PROJECT_REV = 0; PROJECT_GEN++;
+    RECALC_NOTICE = recalcNoticeBuild(numChanges, fileName, parsed.fileAppVersion);
     // A project fetched from a link is not a file on this machine: it is
     // autosaved like any new project, and Save writes a fresh copy.
     FILE_SAVED_REV = (fileName && !fromLink) ? 0 : null;
@@ -10281,7 +10718,9 @@
     updateDocumentState();
     hideWelcome();
     closeLoader();
-    offerReplacedProjectBack(replaced, fileName || "that project", numNote || "");
+    offerReplacedProjectBack(replaced, fileName || "that project", "");
+    if (RECALC_NOTICE) showRecalcPanel(true);
+    else hideRecalcPanel(false);
     return { ok: true };
   }
   // Punch list 20. Offered ONLY while the user is still on one of our own
@@ -10873,7 +11312,7 @@
     // path writes nothing, keeping the common case byte-identical.
     if (PROJECT.table) {
       var ft = PROJECT.table;
-      var FILTER_NOTE_RE = /\s*Filter: .*? \u00b7 showing \d+ of \d+ rows(?: \(\d+ rows? left out because (?:its value is|their values are) missing\))?(?: \u00b7 not applied: .*? \((?:that comparison needs|those comparisons need) numbers\))?/g;
+      var FILTER_NOTE_RE = /\s*Filter: .*? \u00b7 showing \d+ of \d+ rows(?: \((?:\d+ rows? left out because (?:its value is|their values are) missing|\d+ rows? excluded by hand)(?:, \d+ rows? excluded by hand)?\))?(?: \u00b7 not applied: .*? \((?:that comparison needs|those comparisons need) numbers\))?/g;
       var noteSpec = parseSpec(payload.chartSpec);
       var rawNote = String(noteSpec.chartNote || "");
       FILTER_NOTE_RE.lastIndex = 0;
@@ -10887,11 +11326,17 @@
           fNote = "Filter: " + filterSummaryText(ft) +
             " \u00b7 showing " + nRows(ft.filteredView) + " of " +
             nRows(ft) + " rows";
+          var fParts = [];
           if (ft.filterMissingDrops)
-            fNote += " (" + ft.filterMissingDrops +
+            fParts.push(ft.filterMissingDrops +
               (ft.filterMissingDrops === 1
                 ? " row left out because its value is missing"
-                : " rows left out because their values are missing") + ")";
+                : " rows left out because their values are missing"));
+          // WF-05: rows out because they were excluded by hand say so.
+          if (ft.filterHandDrops)
+            fParts.push(ft.filterHandDrops +
+              (ft.filterHandDrops === 1 ? " row" : " rows") + " excluded by hand");
+          if (fParts.length) fNote += " (" + fParts.join(", ") + ")";
           if (ft.filterInapplicable && ft.filterInapplicable.length)
             fNote += " \u00b7 not applied: " + ft.filterInapplicable.join(", ") +
               (ft.filterInapplicable.length === 1
@@ -11308,10 +11753,13 @@
       // so scrolling a notebook showed nothing and a page whose source had
       // moved on looked exactly like one that had not.
       var pst = pinSourceStatus(pin);
-      if (pst.state === "changed" || pst.state === "gone") {
+      if (pst.state === "changed" || pst.state === "gone" ||
+          pst.state === "unverified") {
         var dw = mkEl("span", "ps-pinpage-drift",
           pst.state === "gone" ? "source chart is gone"
-                               : "source chart has changed");
+          : pst.state === "unverified" ? "statistics not verified"
+          : pst.analysis ? "source analysis has changed"
+                         : "source chart has changed");
         dw.setAttribute("data-state", pst.state);
         setTip(dw, pst.text);
         bar.appendChild(dw);
@@ -11745,6 +12193,7 @@
                  srcPin: pin.id,
                  srcName: pin.srcName || undefined,
                  srcSig: pin.srcSig || undefined,
+                 srcStat: pin.srcStat || undefined,
                  keptAt: pin.at || undefined,
                  x: spot.x, y: spot.y, w: w, h: h });
     var grew = spot.needH > doc.page.h;
@@ -11921,7 +12370,8 @@
     var out = out0.concat(
       [{ size: 11, fill: "#5b6470", text: head.join(" \u00b7 ") }]);
     var st = pinSourceStatus(pin);
-    var src = [], drift = st.state === "changed" || st.state === "gone";
+    var src = [], drift = st.state === "changed" || st.state === "gone" ||
+      st.state === "unverified";
     // The TYPE leads the source line. Four variants kept from one chart tab
     // differ only by it, and without this every one of them exported the
     // identical sentence - the page list could tell them apart and the
@@ -11930,9 +12380,13 @@
       src.push(pin.srcType ? pin.srcType + " \u00b7 " + pin.srcDesc
                            : pin.srcDesc);
     if (st.state === "changed")
-      src.push("the source chart has changed since this page was kept");
+      src.push(st.analysis
+        ? "the data or analysis settings of the source chart have changed since this page was kept; these results may no longer match it"
+        : "the source chart has changed since this page was kept");
     else if (st.state === "gone")
       src.push("the source chart is no longer in the project");
+    else if (st.state === "unverified")
+      src.push("kept before the analysis behind a page was recorded, so these statistics are not verified against the current source");
     if (src.length)
       out.push({ size: 11, fill: drift ? "#8a5512" : "#5b6470",
                  text: src.join(" \u00b7 ") });
@@ -12117,7 +12571,8 @@
         return drawFigure(description, function () {
           if (sdoc) {
             normalizePdfFonts(sdoc.documentElement);
-            pdfSplitSymbolRuns(sdoc.documentElement);
+            pdfSplitSymbolRuns(sdoc.documentElement, "Notebook page " + (i + 1) +
+              (pin.srcName ? " (\u201c" + pin.srcName + "\u201d)" : ""));
             return pdf.svg(sdoc.documentElement,
               { x: 0, y: 0, width: d.w, height: d.h,
                 loadExternalStyleSheets: false });
@@ -17172,12 +17627,59 @@
         }
       }
     }
+    renameInChartItemSettings(oldName, next);
     INSPECTOR_VAR = next;
     t.edited = true;
     retype(t);
     validateRoles();
     persist(); syncAll(); render();
     return true;
+  }
+  // Likert settings saved by item NAME (reverse scoring, the list it was
+  // marked against, item order, relabels and styles) follow the renamed
+  // column. Reverse scoring is not cosmetic: a renamed item lost it and a
+  // column later given the old name took it over (native jamovi audit
+  // NJ-02, Dec 2026: alpha .918756 became .248802, then -107.28).
+  function renameInChartItemSettings(oldName, next) {
+    function swapList(a) {
+      return Array.isArray(a) ? a.map(function (v) { return v === oldName ? next : v; }) : a;
+    }
+    function swapOriginal(a) {
+      return Array.isArray(a) ? a.map(function (e) {
+        if (e && typeof e === "object" && e.original === oldName) {
+          var c = {}; for (var k in e) if (Object.prototype.hasOwnProperty.call(e, k)) c[k] = e[k];
+          c.original = next; return c;
+        }
+        return e;
+      }) : a;
+    }
+    function sweep(o) {
+      if (!o || typeof o !== "object") return false;
+      var hit = false;
+      ["likertReverseItems", "likertReverseOf", "likertItemOrder"].forEach(function (k) {
+        if (Array.isArray(o[k]) && o[k].indexOf(oldName) !== -1) { o[k] = swapList(o[k]); hit = true; }
+      });
+      ["likertItemRelabels", "likertItemStyles"].forEach(function (k) {
+        if (Array.isArray(o[k]) && o[k].some(function (e) { return e && e.original === oldName; })) {
+          o[k] = swapOriginal(o[k]); hit = true;
+        }
+      });
+      return hit;
+    }
+    for (var ci = 0; ci < PROJECT.charts.length; ci++) {
+      var optSets = PROJECT.charts[ci].options || {};
+      for (var mod in optSets) {
+        if (!Object.prototype.hasOwnProperty.call(optSets, mod)) continue;
+        var o = optSets[mod];
+        if (!o || typeof o !== "object") continue;
+        sweep(o);
+        if (typeof o.chartSpec === "string" && o.chartSpec) {
+          var sp = null;
+          try { sp = JSON.parse(o.chartSpec); } catch (eSp) { sp = null; }
+          if (sp && typeof sp === "object" && sweep(sp)) o.chartSpec = JSON.stringify(sp);
+        }
+      }
+    }
   }
   function restoreVariableExclusions(col) {
     var t = PROJECT.table;
@@ -24113,9 +24615,13 @@
     var n = nRows(t), i;
     var idRaw = t.raw[idCol] || [], idTokens = tableMissingTokens(t, idCol);
     var units = [], rowsOf = dataMap(), skipped = 0;
+    // WF-02: an excluded ID cell says nothing about whose row this is,
+    // here as in Reshape.
+    var idExclU = (t.excluded && t.excluded[idCol]) || null;
     for (i = 0; i < n; i++) {
       var key = idRaw[i] == null ? "" : String(idRaw[i]).trim();
-      if (key === "" || idTokens[key]) { skipped++; continue; }
+      if (key === "" || idTokens[key] ||
+          (idExclU && idExclU[i])) { skipped++; continue; }
       if (!rowsOf[key]) { rowsOf[key] = []; units.push(key); }
       rowsOf[key].push(i);
     }
@@ -24189,26 +24695,19 @@
       }
       if (hasColumnTokens(t, c)) byCol[c] = columnTokenList(t, c).slice();
     });
-    var keptFilters = [], droppedFilters = [];
-    (Array.isArray(t.filters) ? t.filters : []).forEach(function (f) {
-      if (!f) return;
-      if (kinds[f.col] === "carry" || f.col === idCol) keptFilters.push(Object.assign({}, f));
-      else droppedFilters.push(f.col);
+    var filterPlanU = derivedTableFilters(t, function (c) {
+      return c === idCol || kinds[c] === "carry";
     });
+    var keptFilters = filterPlanU.kept;
     var notes = [];
     if (averaged.length) notes.push(hmcNameList(averaged) + " averaged within each " + idCol);
     if (dropped.length)
       notes.push(hmcNameList(dropped) + (dropped.length === 1 ? " varies" : " vary") +
         " within a " + idCol + " and " + (dropped.length === 1 ? "is" : "are") + " left out");
     if (skipped)
-      notes.push(skipped + " row" + (skipped === 1 ? "" : "s") + " without an " + idCol + " left out");
-    if (keptFilters.length)
-      notes.push("the filter on " + keptFilters.map(function (f) { return f.col; })
-        .filter(function (v, k, a) { return a.indexOf(v) === k; }).join(", ") + " still applies");
-    if (droppedFilters.length)
-      notes.push("the filter on " + droppedFilters.filter(function (v, k, a) {
-        return a.indexOf(v) === k; }).join(", ") + " cannot apply to the averaged " +
-        "table and is removed");
+      notes.push(skipped + " row" + (skipped === 1 ? "" : "s") + " without an " + idCol +
+        (idExclU ? " (or with an excluded one)" : "") + " left out");
+    notes = notes.concat(derivedFilterNotes(filterPlanU, "averaged table", ""));
     return { header: header, rows: rows, notes: notes, units: units.length,
              rowsIn: n - skipped, averaged: averaged, dropped: dropped,
              types: types, declaredLevels: anyDeclared ? declared : null,
@@ -40992,6 +41491,24 @@
       (loc ? c.toLocaleString() : String(c)) +
       (c === 1 ? " column" : " columns");
   }
+  // WF-05: "1 row and 1 cell", not "2 cells". A value excluded inside a
+  // row that is itself excluded is part of that row and is not counted
+  // again.
+  function handExclusionText(t) {
+    if (!t) return "";
+    var rowsK = rowExclCount(t), cellsK = 0;
+    if (t.excluded)
+      for (var col in t.excluded) {
+        if (!Object.prototype.hasOwnProperty.call(t.excluded, col)) continue;
+        for (var rk in t.excluded[col])
+          if (Object.prototype.hasOwnProperty.call(t.excluded[col], rk) &&
+              !isRowExcluded(t, Number(rk))) cellsK++;
+      }
+    var parts = [];
+    if (rowsK) parts.push(rowsK + (rowsK === 1 ? " row" : " rows"));
+    if (cellsK) parts.push(cellsK + (cellsK === 1 ? " cell" : " cells"));
+    return parts.join(" and ");
+  }
   function dataExclusionCount(t) {
     var n = rowExclCount(t);
     if (t && t.excluded)
@@ -41089,15 +41606,28 @@
       else if (fs2) out.push(["Statistic", fs2.charAt(0).toUpperCase() + fs2.slice(1)]);
       if (drawn && drawn.freqPooledNote) out.push(["Pooled", drawn.freqPooledNote.replace(/^Pooled across /, "across ")]);
     }
+    // WF-05 (workflow audit, Dec 2026): one account a reader can rebuild
+    // from the grid. "Rows" says how many rows the filter step leaves and
+    // why the others are out (failed a condition, a genuinely missing
+    // filter value, excluded by hand), each row counted once; "Excluded by
+    // hand" counts rows and single values separately instead of adding a
+    // whole excluded row to the cells, which made one row and one cell read
+    // "2 cells".
     var rows = t ? nRows(t) : 0;
     var kept = (t && t.filterMask) ? rows - filteredRowCount(t) : rows;
-    out.push(["Rows", t && t.filterMask
-      ? kept + " of " + rows + " (the rest filtered out)" : String(rows)]);
-    var filt = t ? filterSummaryText(t) : "";
+    out.push(["Rows", t && t.filterMask && kept < rows
+      ? kept + " of " + rows + (filterOutBreakdown(t, validFilters(t), t.filterWhy, t.filterMask) ||
+        " (the rest filtered out)")
+      : String(rows)]);
+    // WF-06: only the conditions that ran. A formula that cannot run, or a
+    // comparison with no meaning on its column, passes every row; the
+    // caption listed it as the filter all the same.
+    var filt = t ? filterSummaryText(t, true) : "";
     if (filt) out.push(["Filter", filt]);
-    var excl = t ? dataExclusionCount(t) : 0;
-    if (excl) out.push(["Excluded by hand",
-      excl + " cell" + (excl === 1 ? "" : "s")]);
+    var inactive = t ? filterInactiveText(t) : "";
+    if (inactive) out.push(["Filter not applied", inactive]);
+    var exclTxt = t ? handExclusionText(t) : "";
+    if (exclTxt) out.push(["Excluded by hand", exclTxt]);
     if (drawn && drawn.missingNote) out.push(["Missing data", drawn.missingNote]);
     // PUB-07 (publication audit, Dec 2026): what the figure's p-values,
     // stars and intervals are - tests, raw or adjusted and over which
@@ -42752,6 +43282,167 @@
       window.localStorage.setItem(PS_RECENT_KEY, JSON.stringify(list.slice(0, 3)));
       return snap.name;
     } catch (e) { return ""; }
+  }
+  // ---- The recalculation summary (platform audit PA-04, Dec 2026) ----
+  // Opening a project saved by an earlier build recomputes it under this
+  // build's methods. That used to be said in a toast holding the whole
+  // ledger since the file's build: 5,475 characters for a 3.3.0 file, taller
+  // than the window (its first line, the one that says what happened, sat
+  // 38 px above the top) and gone after eight seconds. Now it is a panel
+  // that stays until dismissed, names only the changes that can touch the
+  // kinds of chart in this project and the charts they touch, keeps the
+  // full wording behind "Show what changed" in a scrolling list, offers to
+  // save a separate copy (the original file is not written until you save),
+  // and can be reopened from the status bar or Help for as long as this
+  // project stays open.
+  // No initializers: updateDocumentState reads these during boot, before
+  // this line would run (both start out undefined, which reads as "none").
+  var RECALC_NOTICE, RECALC_NAME_HINT;
+  function recalcKind(tag) {
+    return { cg: "plotbuilder", rm: "rmplotbuilder", xy: "xyplotbuilder",
+      cr: "corrplotbuilder", ds: "distplotbuilder", fq: "freqplotbuilder",
+      lk: "likertplotbuilder" }[tag] || null;
+  }
+  function recalcNoticeBuild(entries, fileName, fileVer) {
+    if (!entries || !entries.length) return null;
+    var charts = (PROJECT.charts || []).filter(function (c) { return c && !isLayoutTab(c); });
+    var comp = PROJECT.table && PROJECT.table.computed;
+    var hasFormulas = false;
+    if (comp) for (var k in comp) if (Object.prototype.hasOwnProperty.call(comp, k)) { hasFormulas = true; break; }
+    var items = [], touched = {};
+    entries.forEach(function (e) {
+      var tags = Array.isArray(e.charts) && e.charts.length ? e.charts : ["*"];
+      var hit = charts.filter(function (c) {
+        return tags.some(function (t) {
+          return t === "*" || (t === "fx" && hasFormulas) || recalcKind(t) === c.module;
+        });
+      });
+      if (!hit.length) return;
+      items.push({ label: e.label, charts: hit.map(function (c) {
+        touched[c.id] = 1;
+        return c.name || "Untitled chart";
+      }) });
+    });
+    if (!items.length) return null;
+    return { gen: PROJECT_GEN, file: fileName || "", fileVersion: fileVer || "",
+             items: items,
+             charts: charts.filter(function (c) { return touched[c.id]; })
+                           .map(function (c) { return c.name || "Untitled chart"; }) };
+  }
+  function recalcNoticeLive() {
+    return RECALC_NOTICE && RECALC_NOTICE.gen === PROJECT_GEN ? RECALC_NOTICE : null;
+  }
+  function recalcSummaryText(n) {
+    var what = n.file ? "\u201c" + n.file + "\u201d" : "This project";
+    var names = n.charts.slice(0, 6).map(function (x) { return "\u201c" + x + "\u201d"; });
+    var more = n.charts.length - names.length;
+    var list = names.join(", ") + (more > 0 ? ", and " + more + " more" : "");
+    var k = n.items.length;
+    return what + " was saved by an earlier build of Pandion Plots" +
+      (n.fileVersion ? " (" + n.fileVersion + ")" : "") +
+      " and has been recomputed under version " + APP_VERSION +
+      (APP_BUILD ? " (build " + APP_BUILD + ")" : "") + ". " +
+      k + " calculation change" + (k === 1 ? "" : "s") + " made since then can " +
+      "change numbers in " + (n.charts.length === 1 ? "this chart: " :
+      n.charts.length + " of its charts: ") + list + ". The saved file is not " +
+      "changed until you save it.";
+  }
+  function recalcPanel() {
+    var p = document.getElementById("ps-recalc");
+    if (p) return p;
+    p = document.createElement("section");
+    p.id = "ps-recalc";
+    p.setAttribute("role", "region");
+    p.setAttribute("aria-labelledby", "ps-recalc-title");
+    p.tabIndex = -1;
+    p.hidden = true;
+    p.innerHTML =
+      '<h2 id="ps-recalc-title">Recalculated on opening</h2>' +
+      '<p id="ps-recalc-summary"></p>' +
+      '<button type="button" id="ps-recalc-more" aria-expanded="false" ' +
+        'aria-controls="ps-recalc-details">Show what changed</button>' +
+      '<div id="ps-recalc-details" role="region" aria-label="What changed" tabindex="0" hidden>' +
+        '<ul id="ps-recalc-list"></ul></div>' +
+      '<div class="ps-recalc-actions">' +
+        '<button type="button" id="ps-recalc-copy">Save a copy\u2026</button>' +
+        '<button type="button" id="ps-recalc-close">Dismiss</button></div>';
+    document.body.appendChild(p);
+    p.querySelector("#ps-recalc-more").addEventListener("click", function () {
+      var d = document.getElementById("ps-recalc-details");
+      var open = d.hidden;
+      d.hidden = !open;
+      this.setAttribute("aria-expanded", open ? "true" : "false");
+      this.textContent = open ? "Hide what changed" : "Show what changed";
+    });
+    p.querySelector("#ps-recalc-copy").addEventListener("click", recalcSaveCopy);
+    p.querySelector("#ps-recalc-close").addEventListener("click", function () {
+      hideRecalcPanel(true);
+    });
+    p.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); hideRecalcPanel(true); }
+    });
+    return p;
+  }
+  function showRecalcPanel(takeFocus) {
+    var n = recalcNoticeLive();
+    if (!n) {
+      showToast("This project opened with no calculation changes since it was saved.");
+      return false;
+    }
+    var p = recalcPanel();
+    document.getElementById("ps-recalc-summary").textContent = recalcSummaryText(n);
+    var ul = document.getElementById("ps-recalc-list");
+    ul.textContent = "";
+    n.items.forEach(function (it) {
+      var li = document.createElement("li");
+      var label = it.label.charAt(0).toUpperCase() + it.label.slice(1);
+      li.textContent = label + ". In " + it.charts.map(function (x) {
+        return "\u201c" + x + "\u201d";
+      }).join(", ") + ".";
+      ul.appendChild(li);
+    });
+    var more = document.getElementById("ps-recalc-more");
+    document.getElementById("ps-recalc-details").hidden = true;
+    more.setAttribute("aria-expanded", "false");
+    more.textContent = "Show what changed (" + n.items.length + ")";
+    p.hidden = false;
+    syncRecalcUi();
+    // After the loader's own focus return (a zero-delay timer), so the
+    // keyboard lands on the summary rather than on the Open button.
+    if (takeFocus) window.setTimeout(function () {
+      if (p.hidden) return;
+      try { p.focus({ preventScroll: true }); } catch (e) { p.focus(); }
+    }, 30);
+    return true;
+  }
+  function hideRecalcPanel(returnFocus) {
+    var p = document.getElementById("ps-recalc");
+    var had = p && !p.hidden;
+    if (p) p.hidden = true;
+    syncRecalcUi();
+    if (had && returnFocus) {
+      var b = document.getElementById("ps-status-recalc");
+      if (b && !b.hidden && b.getClientRects().length) b.focus();
+    }
+  }
+  function syncRecalcUi() {
+    var live = recalcNoticeLive();
+    var p = document.getElementById("ps-recalc");
+    if (p && !p.hidden && !live) p.hidden = true;
+    var b = document.getElementById("ps-status-recalc");
+    if (b) {
+      b.hidden = !live;
+      if (live) b.setAttribute("aria-expanded", p && !p.hidden ? "true" : "false");
+    }
+  }
+  function recalcSaveCopy() {
+    var n = recalcNoticeLive();
+    var base = projectFileName().replace(/\.pand$/i, "");
+    RECALC_NAME_HINT = base + "_recalculated_" + String(APP_VERSION).replace(/[^\w.-]+/g, "_");
+    FILE_HANDLE = null;
+    try { saveProjectFile(); }
+    finally { RECALC_NAME_HINT = ""; }
+    if (n) hideRecalcPanel(true);
   }
   function offerReplacedProjectBack(prev, whatOpened, note) {
     if (!prev) { if (note) showToast(note, true); return; }
@@ -44439,6 +45130,12 @@
       return { error: "This file is not a Pandion Plots chart setup." };
     if (typeof o.formatVersion === "number" && o.formatVersion > 1)
       return { error: "This chart setup was made by a newer version of Pandion Plots. Update this page to open it." };
+    // PA-01, as for project files. The setup format stays 1: chart setups
+    // travel as gallery links that the released app also opens.
+    var newerSetup = _unknownNumericalIds(o.numericalChanges);
+    if (newerSetup.length)
+      return { error: _newerBuildRefusal("chart setup", o.appVersion, o.appBuild, newerSetup),
+               newerBuild: newerSetup };
     var notes = [];
     var s = { name: typeof o.name === "string" ? o.name : "", data: safeLinkUrl(o.data),
               read: {}, columns: [], filters: [], charts: [],
@@ -46260,6 +46957,7 @@
       "separator",
       { label: "Check for updates\u2026", command: "check-updates" },
       { label: "What's new", command: "whats-new" },
+      { label: "Calculation changes on opening\u2026", command: "recalc-notice" },
       { label: "About Pandion Plots", command: "about" }
     ]
   };
@@ -47270,6 +47968,7 @@
     else if (command === "check-updates") psUpdateCheck(true);
     else if (command === "whats-new") showWhatsNew();
     else if (command === "about") showAbout();
+    else if (command === "recalc-notice") showRecalcPanel(true);
   }
   // t3-45. Every one of these is the SAME call the context menu makes, so
   // the two routes cannot drift into doing different things.
@@ -49689,6 +50388,11 @@
     // The receipt IS the way in: it names what it found and opens the
     // panel that explains it. Same route the Help menu takes, so there is
     // one path to the panel, not two.
+    el("ps-status-recalc").addEventListener("click", function () {
+      var p = document.getElementById("ps-recalc");
+      if (p && !p.hidden) hideRecalcPanel(false);
+      else showRecalcPanel(true);
+    });
     el("ps-status-check").addEventListener("click", function () {
       openEngineHelp("graphLint");
     });
@@ -50215,6 +50919,8 @@
       activeChart().roles[mod] = rr; bumpSnapEpoch();
       validateRoles(); persist(); syncAll(); render();
     },
+    // Native jamovi audit NJ-02 (Dec 2026): a rename, as the column menu does it.
+    renameVariable: renameVariable,
     parseCSV: parseCSV,
     parseTableText: parseTableText,
     tableToCsv: tableToCsv,
@@ -50225,7 +50931,11 @@
       return adoptProject(parsed, "corpus.pand");
     },
     numericalNoticeFor: _numericalNoticeFor,
+    recalcNotice: function () { var n = recalcNoticeLive(); return n ? JSON.parse(JSON.stringify(n)) : null; },
     numericalChangeIds: _numericalChangeIds,
+    unknownNumericalIds: _unknownNumericalIds,
+    pdfMissingChars: function (text) { var m = []; pdfPieces(text, m); return m; },
+    projectFormatVersion: function () { return PROJECT_FORMAT_VERSION; },
     appBuild: function () { return APP_BUILD; },
     tableToXlsxRows: tableToXlsxRows,
     libraries: function () { return PS_LIBS; },
@@ -50406,6 +51116,10 @@
       });
     },
     exportLayoutsPdf: exportAllLayoutsPdf,
+    exportNotebookPdf: function (withRecord) {
+      var pins = allPins().map(function (x) { return x.pin; });
+      return pinboardPdfBlob(pins, withRecord ? pinRecordsFor(pins) : null);
+    },
     copyActiveAsSvg: copyActiveAsSvg,
     copySelectionAsImage: layCopySelectionAsImage,
     layStartDraw: layStartDraw,

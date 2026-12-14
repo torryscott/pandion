@@ -610,14 +610,23 @@ window.PSData = (function () {
       // "factor"/"numeric" names arrive normalized by the shell).
       var ty = table.types ? table.types[colName] : null;
       var numish = !!(table.numericish && table.numericish[colName]);
-      var isFactor = ty === "factor" || ty === "nominal" ||
+      // A nominal column of numbers plots its numbers, as jamovi's analyses
+      // read an integer nominal (native jamovi audit NJ-04, Dec 2026): its
+      // level positions changed r when the levels were put in another order.
+      // Only text categories plot by position.
+      var isFactor = ((ty === "factor" || ty === "nominal") && !numish) ||
                      ((ty === "ordinal" || ty === "id") && !numish);
       if (!isFactor) {
         // ordHint: the user TYPED this numeric column Ordinal, so the
         // engine may jitter it (capped inside a value's own step) even
         // though no levels ship - without the hint the jitter slider was
         // silently dead on numeric rating scales (Aug 2026).
-        return { vals: col.map(function (v) { return isFiniteNum(v) ? v : NaN; }),
+        return { vals: col.map(function (v) {
+                   if (isFiniteNum(v)) return v;
+                   if (typeof v === "string" && v.trim() !== "" && isFinite(Number(v)))
+                     return Number(v);
+                   return NaN;
+                 }),
                  levels: [], ordHint: ty === "ordinal" };
       }
       var lv = (table.levels && table.levels[colName]) || levelsOf(table, colName,
@@ -687,11 +696,21 @@ window.PSData = (function () {
       for (var q = 0; q < pe.idx.length; q++) residualStds[pe.idx[q]] = S.sigR(pe.fit.residuals[q] / sd);
     }
 
+    // WF-04 (workflow audit, Dec 2026): "Label outliers with row number"
+    // printed the point's position among the COMPLETE pairs (k3 + 1), so the
+    // point on grid row 22 read 20 after two earlier missing values and 16
+    // once a filter had hidden rows. The label is the grid's own row number:
+    // the row in this table, mapped through the filter view to the full
+    // table when one is active (sourceRows, set by the shell).
+    var srcRows = Array.isArray(table.sourceRows) ? table.sourceRows : null;
     var xyPoints = {
       parallel: true,
       xs: xs.map(S.sigR),
       ys: ys2.map(S.sigR),
-      rows: rowsIdx.map(function (_, k3) { return k3 + 1; }),
+      rows: rowsIdx.map(function (idx) {
+        var full = srcRows && typeof srcRows[idx] === "number" ? srcRows[idx] : idx;
+        return full + 1;
+      }),
       residual_stds: residualStds
     };
     if (gs) xyPoints.groups = groups;
@@ -709,6 +728,16 @@ window.PSData = (function () {
       if (typeof opts[key] === "boolean") return opts[key];
       return false;
     }
+    // Unordered text categories plot by position; with three or more, a fit
+    // or r would change with the level order, so neither is computed
+    // (NJ-04; xyplotbuilder.b.R does the same). Two are a point-biserial.
+    var xNominal = xv.levels.length > 0 &&
+      ((table.types || {})[roles.xvar] === "nominal" || (table.types || {})[roles.xvar] === "factor");
+    var yNominal = yv.levels.length > 0 &&
+      ((table.types || {})[roles.yvar] === "nominal" || (table.types || {})[roles.yvar] === "factor");
+    var catAxes = [];
+    if (xNominal && xv.levels.length > 2) catAxes.push(roles.xvar + " (" + xv.levels.length + " categories)");
+    if (yNominal && yv.levels.length > 2) catAxes.push(roles.yvar + " (" + yv.levels.length + " categories)");
     var fitType = opts.fitType || "linear";
     var ciLevel = (opts.ciLevel > 0 && opts.ciLevel < 1) ? opts.ciLevel : 0.95;
     var loessSpan = (opts.loessSpan > 0) ? opts.loessSpan : 0.75;
@@ -865,6 +894,7 @@ window.PSData = (function () {
       }
     }
 
+    if (catAxes.length) { xyFits = []; xyStats = []; }
     var spec = opts.spec || {};
     return { channels: {
       xyPoints: xyPoints,
@@ -876,8 +906,8 @@ window.PSData = (function () {
       xyXOrdinalHint: xv.ordHint === true,
       xyYOrdinalHint: yv.ordHint === true,
       // Unordered categoricals, for the fit-line-on-arbitrary-codes rule.
-      xyXNominal: (table.types || {})[roles.xvar] === "nominal",
-      xyYNominal: (table.types || {})[roles.yvar] === "nominal",
+      xyXNominal: xNominal,
+      xyYNominal: yNominal,
       groupCategories: gLevels,
       hasGroups: hasGroup,
       xLabel: titleFrom(spec, "xTitleOverride", "xTitle", roles.xvar),
@@ -906,13 +936,18 @@ window.PSData = (function () {
       // fire from the app's own UI - the reason the disclosure was silently
       // dead. Top level and template are kept as fallbacks for old projects.
       missingNote: [missingNoteFor(nMissing, nTotal),
-        (fitType === "loess" && specFlag("xyShowFit")
+        (!catAxes.length && fitType === "loess" && specFlag("xyShowFit")
          && (!xyFits.length || xyFits.length < pool.length))
           ? "LOESS unavailable for one or more panel/group cells: increase the span or supply more distinct x values"
           : "",
         (fitType === "loess" && xyFits.length
          && specFlag("xyShowFit") && specFlag("xyShowCI"))
           ? "LOESS is drawn without a confidence band"
+          : "",
+        catAxes.length
+          ? "No fit line or correlation: " + catAxes.join(" and ") +
+            (catAxes.length > 1 ? " have" : " has") +
+            " no order, so a fit would depend on the order the categories happen to be in"
           : ""].filter(Boolean).join(" \u00b7 ")
     } };
   }

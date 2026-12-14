@@ -20,7 +20,7 @@ if (window.navigator.standalone === true) {
      and website/build.sh from scripts/build-stamp.sh (commit date + sha of
      the last commit that touched the shipped sources). ps-shell reads it
      into APP_BUILD for exports, saved projects, and the About dialog. -->
-<meta name="pandion-build" content="2026-12-14T18:03Z 4bdca27">
+<meta name="pandion-build" content="2026-12-14T22:20Z b5dc6e1">
 <title>Pandion Plots (next build)</title>
 <!-- PREVIEW COPY. The work queued for the next release, shown here before
      it ships (Dec 14 2026): the Sphericity choice on the Repeated Measures Omnibus
@@ -53,8 +53,18 @@ if (window.navigator.standalone === true) {
      battery's range, an exact rank p of 1 in 20 that is .05, tied
      approximations named, a near-perfect line's interval, and corrected
      repeated-measures comparisons that follow the mixed ANOVA, as in
-     jamovi, which now fits a group of one).
-     Projects saved here are format 4,
+     jamovi, which now fits a group of one); and the platform, workflow and
+     native jamovi audits' fixes (a project from a newer build is refused
+     with a message to update, a PDF that stops rather than print characters
+     its fonts cannot show, a summary of the calculation changes when an
+     older project opens, reshaped column names settled before exclusions,
+     Notebook pages that record the analysis behind them, outlier labels
+     that name the data set's row, hand exclusions and dropped formula
+     filters named in captions, and in jamovi: a chart that cannot be
+     computed is withdrawn, reverse scoring and brackets follow a rename,
+     nominal numbers are scored by value, and saved results are
+     recalculated when a study opens).
+     Projects saved here are format 5,
      which the released app cannot open until this ships.
      Not linked from the site, not indexed, refreshed or removed as the
      queue moves. The app at /app/ is the released one. -->
@@ -4146,6 +4156,43 @@ if (window.navigator.standalone === true) {
     color: #7a4a05; background: #fdf3e2; border-color: #e6c893;
   }
   #ps-status-check[data-state="warn"]:hover { background: #fbe9cd; }
+  /* PA-04: the recalculation summary and its way back. */
+  #ps-status-recalc {
+    flex: 0 0 auto; padding: 1px 7px; font: inherit; line-height: 1.5; cursor: pointer;
+    color: #7a4a05; background: #fdf3e2; border: 1px solid #e6c893;
+    border-radius: var(--ps-r-sm);
+  }
+  #ps-status-recalc:hover { background: #fbe9cd; }
+  #ps-status-recalc[hidden] { display: none; }
+  #ps-recalc {
+    position: fixed; z-index: 10900; right: 16px; bottom: 36px;
+    width: min(460px, calc(100vw - 32px)); box-sizing: border-box;
+    max-height: calc(100vh - 52px); overflow: auto;
+    background: var(--ps-s0, #fff); color: var(--ps-ink, #1d2733);
+    border: 1px solid #e6c893; border-left: 4px solid #c98a1b;
+    border-radius: var(--ps-r-md, 8px); box-shadow: var(--ps-e-2, 0 6px 24px rgba(0,0,0,.18));
+    padding: 12px 14px; font-size: 13px; line-height: 1.45;
+  }
+  #ps-recalc[hidden] { display: none; }
+  #ps-recalc:focus { outline: 2px solid #c98a1b; outline-offset: 2px; }
+  #ps-recalc h2 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+  #ps-recalc p { margin: 0 0 8px; overflow-wrap: anywhere; }
+  #ps-recalc-details {
+    max-height: min(40vh, 320px); overflow: auto; margin: 8px 0;
+    border: 1px solid var(--ps-l3, #d8dde3); border-radius: var(--ps-r-sm, 4px);
+    padding: 6px 8px 6px 4px; background: var(--ps-s1, #f7f8fa);
+  }
+  #ps-recalc-details[hidden] { display: none; }
+  #ps-recalc-list { margin: 0; padding-left: 20px; }
+  #ps-recalc-list li { margin: 0 0 6px; overflow-wrap: anywhere; }
+  #ps-recalc button {
+    font: inherit; font-size: 12.5px; padding: 4px 10px; cursor: pointer;
+    border: 1px solid var(--ps-l3, #c9d1da); border-radius: var(--ps-r-sm, 4px);
+    background: var(--ps-s1, #f4f6f8); color: inherit;
+  }
+  #ps-recalc-more { margin-bottom: 4px; }
+  .ps-recalc-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+  body.ps-phone #ps-recalc { left: 8px; right: 8px; bottom: 8px; width: auto; max-height: calc(100vh - 16px); }
   #ps-appmenu, #ps-appsubmenu {
     position: fixed; display: none; z-index: 12000; min-width: 215px;
     padding: 5px; color: var(--ps-ink-2); background: var(--ps-s0);
@@ -7691,6 +7738,7 @@ if (window.navigator.standalone === true) {
     <span class="ps-status-spacer"></span>
     <span id="ps-status-selection"></span>
     <button type="button" id="ps-status-check" hidden></button>
+    <button type="button" id="ps-status-recalc" aria-controls="ps-recalc" hidden>Recalculated on opening</button>
     <span id="ps-status-document">Local autosave on</span>
   </div>
 </div>
@@ -8995,16 +9043,16 @@ if (window.navigator.standalone === true) {
 <div id="ps-toast" role="status" aria-live="polite"></div>
 <p class="ps-print-note">Printed from Pandion Plots. For a publication-quality figure use Export (Cmd/Ctrl+P), which writes vector PDF and SVG.</p>
 
-<script src="lib/templates.c996660851.js"></script>
+<script src="lib/templates.f31cb6be68.js"></script>
 <script src="lib/ps-stat.5fbad4d461.js"></script>
 <script src="lib/ps-omv.256436d110.js"></script>
 <script src="lib/ps-xlsx.05e7b3e7be.js"></script>
 <script src="lib/ps-formula.34c9c73600.js"></script>
-<script src="lib/ps-data.e71959edd0.js"></script>
+<script src="lib/ps-data.d1db760c86.js"></script>
 <script src="lib/jspdf.umd.min.979a2ef514.js"></script>
 <script src="lib/svg2pdf.umd.min.4ada250f50.js"></script>
-<script src="lib/graphbuilder2.min.e96f2a5da8.js"></script>
+<script src="lib/graphbuilder2.min.594c8f0184.js"></script>
 <script src="lib/ps-tours.9fc7ad2e97.js"></script>
-<script src="lib/ps-shell.a1aea4ee7a.js"></script>
+<script src="lib/ps-shell.a6c257f8ec.js"></script>
 </body>
 </html>
