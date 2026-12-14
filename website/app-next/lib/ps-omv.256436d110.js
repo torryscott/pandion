@@ -174,6 +174,34 @@ window.PSOmv = (function () {
         for (var li = 0; li < x.labels.length; li++)
           labelOf[x.labels[li][0]] = String(x.labels[li][1]);
       var vals = new Array(n);
+      // Text / ID columns that jamovi stores as STRINGS ("type": "string"):
+      // data.bin holds a 32-bit byte offset per row into strings.bin, where
+      // each value is NUL-terminated UTF-8. They were read as label codes,
+      // found no labels, and every participant ID arrived blank, in the
+      // grid and in the saved project (Dec 2026 data integrity audit,
+      // DI-02). An offset outside strings.bin is refused rather than read.
+      // A "string" field that carries value labels and no strings.bin is
+      // the older label-coded shape: read it as codes, as before.
+      var labelCoded = !entries["strings.bin"] && Object.keys(labelOf).length > 0;
+      if (!isNum && !labelCoded && String(f.type || "").toLowerCase() === "string") {
+        var sbin = entries["strings.bin"];
+        if (!sbin)
+          throw new Error("the column " + f.name + " stores text in " +
+                          "strings.bin, which this file does not contain");
+        var u8 = new Uint8Array(sbin.buffer, sbin.byteOffset, sbin.byteLength);
+        var utf8 = new TextDecoder("utf-8");
+        for (var sr = 0; sr < n; sr++) {
+          var so = dv.getInt32(off + sr * 4, true);
+          if (so === INT_NA || so === -1) { vals[sr] = ""; continue; }
+          if (so < 0 || so >= u8.length)
+            throw new Error("the text of " + f.name + " in row " + (sr + 1) +
+                            " points outside strings.bin, so the file " +
+                            "cannot be read safely");
+          var se = so;
+          while (se < u8.length && u8[se] !== 0) se++;
+          vals[sr] = utf8.decode(u8.subarray(so, se));
+        }
+      } else
       for (var r = 0; r < n; r++) {
         if (isNum) {
           var vd = dv.getFloat64(off + r * 8, true);

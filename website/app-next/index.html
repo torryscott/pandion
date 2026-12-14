@@ -20,21 +20,27 @@ if (window.navigator.standalone === true) {
      and website/build.sh from scripts/build-stamp.sh (commit date + sha of
      the last commit that touched the shipped sources). ps-shell reads it
      into APP_BUILD for exports, saved projects, and the About dialog. -->
-<meta name="pandion-build" content="2026-12-13T01:10Z 9d758d5">
+<meta name="pandion-build" content="2026-12-14T05:24Z a077725">
 <title>Pandion Plots (next build)</title>
 <!-- PREVIEW COPY. The work queued for the next release, shown here before
-     it ships (Dec 13 2026): the Sphericity choice on the Repeated Measures Omnibus
+     it ships (Dec 14 2026): the Sphericity choice on the Repeated Measures Omnibus
      tab, and the Layouts diagrams work (diagram wizards, diagram from text,
      shapes, layers, drawing tools, magnified views, more export formats)
      with timelines that keep their table, a Layouts side panel that shows
-     only what is selected, and points on the edge of the value axis drawn
-     whole, the six outside-review fixes, a title typed on one chart no
-     longer showing on another, unclosed quotes in pasted data reported,
-     Layout page size and margins in inches or cm, and the gallery's Open
-     this chart links. New in this copy: a correlation method or title
-     picked in one project no longer carries into the next one opened, and
-     reversing a survey item redraws its bar and legend at once. Projects
-     saved here are format 4,
+     only what is selected, points on the edge of the value axis drawn
+     whole, Layout page size and margins in inches or cm, the gallery's Open
+     this chart links, and the outside reviews' fixes. New in this copy: the
+     fixes from the outside statistical, data integrity, graphical,
+     configuration, reporting, persistence, stress, method, replication and
+     publication audits; Help me choose asking what a row is when an ID
+     repeats; the post-fix verification review; and the Monte Carlo audit's
+     decisions (Auto keeps Welch's t under Bonferroni, Holm and FDR, and two
+     categories of one sample are compared with the exact binomial); and
+     the factorial audit's fixes (a main-effect bracket reports the Omnibus
+     table's factorial term, grouped repeated-measures rows use each group's
+     complete subjects under a correction, an occasion with no data is named,
+     and the Omnibus guidance reads each term against its interactions).
+     Projects saved here are format 4,
      which the released app cannot open until this ships.
      Not linked from the site, not indexed, refreshed or removed as the
      queue moves. The app at /app/ is the released one. -->
@@ -4572,6 +4578,21 @@ if (window.navigator.standalone === true) {
     align-self: center; color: var(--ps-accent-ink);
     font-size: var(--ps-fs-md); font-weight: 600;
   }
+  /* MS-06/07: the design question the recommendation waits for. */
+  .ps-hmc-design {
+    margin: 0 0 10px; padding: 10px 11px; background: var(--ps-s1);
+    border: 1px solid var(--ps-l2b); border-radius: var(--ps-r-md);
+  }
+  .ps-hmc-design-q {
+    margin: 0 0 3px; color: var(--ps-ink); font-size: 12px; line-height: 1.35;
+  }
+  .ps-hmc-design-copy {
+    margin: 0 0 9px; color: var(--ps-muted); font-size: 10px; line-height: 1.4;
+  }
+  .ps-hmc-design .ps-hmc-option { min-height: 0; padding: 8px 11px; }
+  .ps-hmc-option[aria-pressed="true"] {
+    color: var(--ps-accent-ink); background: var(--ps-s2); border-color: var(--ps-accent);
+  }
   .ps-hmc-tip {
     margin-top: 12px; padding: 11px 13px; color: var(--ps-muted);
     background: var(--ps-s1); border: 1px dashed var(--ps-tint-line-1); border-radius: var(--ps-r-md);
@@ -8960,16 +8981,16 @@ if (window.navigator.standalone === true) {
 <div id="ps-toast" role="status" aria-live="polite"></div>
 <p class="ps-print-note">Printed from Pandion Plots. For a publication-quality figure use Export (Cmd/Ctrl+P), which writes vector PDF and SVG.</p>
 
-<script src="lib/templates.de73126e31.js"></script>
-<script src="lib/ps-stat.118b17a666.js"></script>
-<script src="lib/ps-omv.524fd9328a.js"></script>
-<script src="lib/ps-xlsx.89a4ee7295.js"></script>
-<script src="lib/ps-formula.eb9530f59e.js"></script>
-<script src="lib/ps-data.4047a069e5.js"></script>
+<script src="lib/templates.0b659a4dae.js"></script>
+<script src="lib/ps-stat.b20a746b14.js"></script>
+<script src="lib/ps-omv.256436d110.js"></script>
+<script src="lib/ps-xlsx.05e7b3e7be.js"></script>
+<script src="lib/ps-formula.0bac3907ee.js"></script>
+<script src="lib/ps-data.c02947cdff.js"></script>
 <script src="lib/jspdf.umd.min.979a2ef514.js"></script>
 <script src="lib/svg2pdf.umd.min.4ada250f50.js"></script>
-<script src="lib/graphbuilder2.min.1c8cafcf84.js"></script>
+<script src="lib/graphbuilder2.min.45eb7788e1.js"></script>
 <script src="lib/ps-tours.9fc7ad2e97.js"></script>
-<script src="lib/ps-shell.5249d007b8.js"></script>
+<script src="lib/ps-shell.c8e49bd5a3.js"></script>
 </body>
 </html>

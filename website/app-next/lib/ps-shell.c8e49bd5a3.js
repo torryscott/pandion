@@ -552,6 +552,32 @@
   // Files from before the id list fall back to the version compare.
   // The check is a pure function so the gate can probe it directly.
   var NUMERICAL_CHANGES = [
+    { id: "factorial-main-effect-bracket", since: "3.3.1",
+      label: "a main-effect bracket on a chart with a group or panels reports that factor's term from the same two- or three-way ANOVA as the Omnibus table, instead of a one-way ANOVA that pooled or split the other factors" },
+    { id: "rm-grouped-complete-subjects", since: "3.3.1",
+      label: "with a correction on, comparisons on a grouped repeated-measures chart use each group's subjects complete across every occasion, as the mixed ANOVA does, so the same contrast no longer changes with the layout" },
+    { id: "rm-empty-occasion-refused", since: "3.3.1",
+      label: "an assigned repeated-measures occasion with no data stops the RM or mixed ANOVA and is named, instead of the model being fitted on the other occasions without saying so" },
+    { id: "freq-same-sample-exact-binomial", since: "3.3.1",
+      label: "two categories of one sample on a Frequencies chart are compared with the exact binomial test on their two counts instead of a z test, so small uneven splits are no longer called significant (3 vs 9: p = .146, was .046)" },
+    { id: "corrections-keep-welch-auto", since: "3.3.1",
+      label: "Bonferroni, Holm and FDR leave Test on Auto at Welch's t for every pair instead of switching it to a pooled t on the one-way ANOVA's error term" },
+    { id: "welch-effect-ci-equal-n", since: "3.3.1",
+      label: "the interval for d and g beside Welch's t uses the Welch t and df for equal group sizes too, not the pooled df" },
+    { id: "extreme-magnitude-prescale", since: "3.3.1",
+      label: "t tests, the one-way ANOVA, means and SDs rescale values above about 2^960 before subtracting, so they no longer overflow" },
+    { id: "pearson-near-one-residual-p", since: "3.3.1",
+      label: "a Pearson p for r very near 1 comes from the regression residuals, so a tiny p is no longer printed as 0" },
+    { id: "scatter-missing-group-both-hosts", since: "3.3.1",
+      label: "jamovi scatterplots leave out and count rows with a missing group, as the standalone app does" },
+    { id: "cross-panel-pooled-both-panels", since: "3.3.1",
+      label: "a Compare pairs comparison across two panels pools the cells of both panels under Tukey or Dunnett, so its result no longer depends on which panel comes first" },
+    { id: "effect-size-ci-noncentral-t", since: "3.3.1",
+      label: "the 95% interval beside d, g and dz inverts the noncentral t distribution instead of a large-sample normal approximation, so small-sample intervals are wider" },
+    { id: "directional-under-studentized-range", since: "3.3.1",
+      label: "a bracket set to one-tailed is tested two-tailed under Tukey, Games-Howell and Dunnett, whose adjusted p is two-sided; it no longer prints that two-sided p as one-tailed" },
+    { id: "placed-brackets-table-family", since: "3.3.1",
+      label: "brackets placed from Compare pairs are corrected over the table's whole family, so placing only some rows no longer shrinks the correction" },
     { id: "rm-sphericity-automatic", since: "3.3.1",
       label: "the repeated-measures Omnibus picks its sphericity correction by epsilon (Huynh-Feldt above .75, Greenhouse-Geisser at .75 and below), which changes df and p where epsilon is above .75" },
     { id: "histogram-auto-bins-top-edge", since: "3.3.0",
@@ -634,13 +660,23 @@
       ids.push(NUMERICAL_CHANGES[i].id);
     return ids;
   }
-  function _numericalNoticeFor(fileVer, appVer, fileIds) {
+  // skipIds: entries that cannot change this file's numbers however old it
+  // is, because opening it kept the earlier method (keepSavedSphericity).
+  function _numericalNoticeFor(fileVer, appVer, fileIds, skipIds) {
     var byId = Array.isArray(fileIds), known = {}, i;
     if (byId) for (i = 0; i < fileIds.length; i++) known[String(fileIds[i])] = 1;
     var hits = [];
     for (i = 0; i < NUMERICAL_CHANGES.length; i++) {
       var c = NUMERICAL_CHANGES[i];
-      if (_cmpVer(c.since, appVer) > 0) continue;       // not in this build yet
+      // "Not in this build yet" models an OLDER build (the gate probes it
+      // with made-up versions). The build that is running contains every
+      // entry on its own ledger, released or not - _numericalChangeIds
+      // already writes the unreleased ones into every file it saves. The
+      // gate skipped them on open, so a 3.3.0 release file opened here was
+      // recomputed under the unreleased sphericity rule with no notice
+      // (PP-01, Dec 2026 persistence audit).
+      if (_cmpVer(c.since, appVer) > 0 && appVer !== APP_VERSION) continue;
+      if (skipIds && skipIds[c.id]) continue;
       if (byId) {
         if (known[c.id]) continue;                       // file was computed under it
       } else if (fileVer && _cmpVer(fileVer, c.since) >= 0) {
@@ -653,6 +689,32 @@
       "been recomputed under version " + appVer + ". What changed: " +
       hits.join("; ") + ". The full record is the numerical-changes " +
       "ledger published with each release.";
+  }
+  // Torry's ruling on PP-01 / MS-09 (Dec 13 2026): a project saved before
+  // the Automatic sphericity choice existed keeps the Greenhouse-Geisser
+  // correction it was computed with, so reopening it gives the same df and
+  // p (the audit's example went from .053 to .048 across .05 with no data
+  // change). Every Repeated Measures chart in such a file that states no
+  // choice of its own is pinned to "gg"; new charts keep Automatic. Returns
+  // how many charts were pinned. A file is "before" when its id list lacks
+  // the entry, or, for a pre-id file, when its version predates it.
+  function keepSavedSphericity(snapshot, fileVer, fileIds) {
+    var known = Array.isArray(fileIds)
+      ? fileIds.indexOf("rm-sphericity-automatic") !== -1
+      : !!(fileVer && _cmpVer(fileVer, "3.3.1") >= 0);
+    if (known || !snapshot || !Array.isArray(snapshot.charts)) return 0;
+    var n = 0;
+    snapshot.charts.forEach(function (c) {
+      if (!c || typeof c !== "object") return;
+      if (!c.options || typeof c.options !== "object") return;
+      var o = c.options.rmplotbuilder;
+      if (o == null && c.module === "rmplotbuilder") o = c.options.rmplotbuilder = {};
+      if (!o || typeof o !== "object" || Array.isArray(o)) return;
+      if (typeof o.rmSphericity === "string" && o.rmSphericity) return;
+      o.rmSphericity = "gg";
+      n++;
+    });
+    return n;
   }
   var AUTOSAVE_HEALTH = "ok";
   var AUTOSAVE_DETAIL = "Local recovery is current";
@@ -918,7 +980,7 @@
         var invalid = projectValidationError(snap);
         if (!invalid && applySnapshot(snap)) {
           dataHistoryClear();
-          PROJECT_REV = 0;
+          PROJECT_REV = 0; PROJECT_GEN++;
           FILE_SAVED_REV = null; FILE_LABEL = null; FILE_HANDLE = null;
           PROJECT_CHOSEN = true;
           BIG_ACTIVE = true;
@@ -1000,6 +1062,11 @@
   var LAST_RENDER_MS = 0;
   var LAST_RENDER_AT = null;
   var PROJECT_REV = 0;
+  // PP-08: which project a revision belongs to. PROJECT_REV restarts at 0
+  // whenever a project is opened or replaced, so a save that finishes later
+  // cannot tell its own project's revision 3 from the next project's.
+  // Every such reset bumps this.
+  var PROJECT_GEN = 0;
   var FILE_SAVED_REV = null;
   var FILE_LABEL = null;
   var BOOT_RESTORED = false;
@@ -1737,7 +1804,7 @@
   // YYYY-MM-DD with optional time is exactly what ps-xlsx emits and what a
   // CSV exported from anywhere sensible carries.
   var ISO_DATE_RE =
-    /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$/;
+    /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?)?$/;
   function isoDateKey(value) {
     var m = ISO_DATE_RE.exec(String(value == null ? "" : value).trim());
     if (!m) return null;
@@ -1749,8 +1816,11 @@
     // A sortable key rather than a Date: string comparison on zero-padded
     // ISO is chronological by construction, and it cannot drift with the
     // local timezone the way a parsed Date can.
+    // Milliseconds ride at the end (ps-xlsx keeps them, DI-13), padded so
+    // every key has the same length and string order stays chronological.
     return m[1] + m[2] + m[3] +
-      (m[4] ? m[4] + (m[5] || "00") + (m[6] || "00") : "000000");
+      (m[4] ? m[4] + (m[5] || "00") + (m[6] || "00") : "000000") +
+      ((m[7] || "") + "000").slice(0, 3);
   }
   // EVERY non-missing value must parse, and there must be enough of them to
   // be evidence. One stray date in a text column is not a date column, and a
@@ -1886,7 +1956,14 @@
   function isIdCoded(s) {
     // Leading zeros ("007", "-0012") and hex forms ("0x1f") - the shapes
     // where Number() changes the text. Deliberately NOT "0", "0.5" or "0e5".
-    return /^[+-]?0\d/.test(s) || /^0[xX][0-9a-fA-F]+$/.test(s);
+    // Also whole numbers past 2^53, where a double can no longer hold every
+    // integer: 9007199254740992 and ...993 both became ...992, so two
+    // participants shared one key and a filter for one returned both (Dec
+    // 2026 data integrity audit, DI-03). Such values are kept as typed.
+    // Binary and octal literals ("0b10" -> 2) are the same trap.
+    return /^[+-]?0\d/.test(s) || /^0[xX][0-9a-fA-F]+$/.test(s) ||
+      /^0[bB][01]+$/.test(s) || /^0[oO][0-7]+$/.test(s) ||
+      (/^[+-]?\d{16,}$/.test(s) && !Number.isSafeInteger(Number(s)));
   }
   function numericAudit(rawVals, tokens) {
     tokens = tokens || MISSING_TOKENS;
@@ -2256,7 +2333,15 @@
   // inside that window (Dec 2026 follow-up to the outside review).
   var ENGINE_GUARD_KEYS = ["__gb2_corrMethGuard", "__gb2_statsGuard",
                            "__gb2_fitGuard", "__gb2_d2dGuard",
-                           "__gb2_titleGuard", "__gb2_lkFillerGuard"];
+                           "__gb2_titleGuard", "__gb2_lkFillerGuard",
+  // Compare pairs' Test, Comparisons to show, ticked rows and sort are
+  // engine window state too, and they do not expire. A Wilcoxon or
+  // Mann-Whitney picked on one chart ran on the next chart or project
+  // opened in this window, and with it the table could vanish (Dec 2026
+  // method audit, MS-04). Parked with the chart like the guards, so each
+  // chart keeps its own and a newly opened project starts on Auto.
+                           "__gb2_cmpTest", "__gb2_cmpScope",
+                           "__gb2_cmpSel", "__gb2_cmpSort"];
   // Owned by the chart OBJECT, not its id: every project's first chart is
   // "c1", so an id-keyed owner let a method picked in one project ride into
   // the next project opened inside the window (Dec 2026 second outside
@@ -2778,45 +2863,69 @@
         text: occCol + " has " + occLevels.length + " levels - that would " +
           "create " + occLevels.length + " columns. Pick the occasions " +
           "column (sessions, timepoints), not a measurement." } };
+    // Built from the RAW cells, with every column's settings carried over.
+    // It read the typed values, so an excluded score was already null and
+    // came out as an empty cell with nothing to restore (DI-11), and the
+    // wide table was then rebuilt with inferred types and the default
+    // missing labels, so an ID column turned numeric and merged two people,
+    // a valid "NA" went missing, and an ordinal lost its declared levels
+    // (DI-10). Dec 2026 data integrity audit.
     var ids = [], idIndex = dataMap(), skipped = 0;
-    var cells = {};   // id  occ -> [typed values]
-    var idOf = t.columns[idCol], occOf = t.columns[occCol],
-        valOf = t.columns[valCol];
+    var cells = {};   // id  occ -> [{raw, num, excl}]
+    var idRaw = t.raw[idCol], occOf = t.columns[occCol],
+        valRaw = t.raw[valCol], valTyped = t.columns[valCol];
+    var idTokens = tableMissingTokens(t, idCol);
+    var valNumeric = colStoresNumbers(t, valCol);
     for (i = 0; i < n; i++) {
-      var idv = idOf[i], occv = occOf[i];
-      if (idv == null || occv == null) { skipped++; continue; }
-      var idKey = String(idv), occKey = String(occv);
+      var idStr = idRaw[i] == null ? "" : String(idRaw[i]).trim(), occv = occOf[i];
+      if (idTokens[idStr] || occv == null) { skipped++; continue; }
+      var idKey = idStr, occKey = String(occv);
       if (idIndex[idKey] == null) {
         idIndex[idKey] = ids.length; ids.push(idKey);
       }
-      var cellKey = idKey + "" + occKey;
+      var cellKey = idKey + "\u001f" + occKey;
       if (!cells[cellKey]) cells[cellKey] = [];
-      cells[cellKey].push(valOf[i]);
+      var vraw = valRaw[i] == null ? "" : String(valRaw[i]);
+      var vexcl = isExcluded(t, valCol, i);
+      var vnum = null;
+      if (valNumeric) {
+        if (valTyped[i] != null) vnum = valTyped[i];
+        else if (vexcl && vraw.trim() !== "" && isFinite(Number(vraw.trim())) &&
+                 !tableMissingTokens(t, valCol)[vraw.trim()]) vnum = Number(vraw.trim());
+      }
+      cells[cellKey].push({ raw: vraw, num: vnum, excl: vexcl });
     }
     if (!ids.length)
       return { problem: { kind: "pick",
         text: "No rows carry both an ID and an occasion value." } };
     // Duplicates: refuse with a concrete example unless the user chose
-    // the averaging remedy.
+    // the averaging remedy. Averaging is offered only for a numeric
+    // measurement: for text it kept the first answer and said it had
+    // averaged ("poor" and "good" became "poor", DI-09).
     var dupCells = 0, dupExample = null;
     for (var ck in cells) {
       if (!Object.prototype.hasOwnProperty.call(cells, ck)) continue;
       if (cells[ck].length > 1) {
         dupCells++;
         if (!dupExample) {
-          var parts = ck.split("");
+          var parts = ck.split("\u001f");
           dupExample = { id: parts[0], occ: parts[1],
                          count: cells[ck].length };
         }
       }
     }
-    if (dupCells && !opts.aggregateMean) {
-      return { problem: { kind: "duplicates",
-        text: dupExample.id + " has " + dupExample.count + " rows for " +
+    if (dupCells && (!opts.aggregateMean || !valNumeric)) {
+      var dupText = dupExample.id + " has " + dupExample.count + " rows for " +
           dupExample.occ + (dupCells > 1
             ? " (and " + (dupCells - 1) + " more cell" +
               (dupCells > 2 ? "s" : "") + " like it)" : "") +
-          ". Reshaping needs ONE measurement per person per occasion.",
+          ". Reshaping needs ONE measurement per person per occasion.";
+      if (!valNumeric)
+        return { problem: { kind: "duplicates",
+          text: dupText + " " + valCol + " is not numeric, so its values " +
+            "cannot be averaged: keep one row per person and occasion in " +
+            "the data, then reshape." } };
+      return { problem: { kind: "duplicates", text: dupText,
         remedy: "Average them into one value per cell",
         remedyKey: "aggregateMean" } };
     }
@@ -2826,16 +2935,20 @@
     });
     var carriedValues = dataMap(), conflict = null;
     for (var c0 = 0; c0 < carried.length && !conflict; c0++) {
-      var col = carried[c0], perId = dataMap();
+      var col = carried[c0], perId = dataMap(), cTok = tableMissingTokens(t, col);
+      var cNum = colStoresNumbers(t, col);
       for (i = 0; i < n; i++) {
-        var idv2 = idOf[i];
-        if (idv2 == null) continue;
-        var v = t.columns[col][i];
-        if (v == null) continue;
-        var key = String(idv2), sv = String(v);
-        if (perId[key] == null) perId[key] = sv;
-        else if (perId[key] !== sv && !opts.carryFirst) {
-          conflict = { col: col, id: key, a: perId[key], b: sv };
+        var idS = idRaw[i] == null ? "" : String(idRaw[i]).trim();
+        if (idTokens[idS]) continue;
+        var cr = t.raw[col][i] == null ? "" : String(t.raw[col][i]);
+        if (cTok[cr.trim()]) continue;
+        var cx = isExcluded(t, col, i);
+        var same = cNum && isFinite(Number(cr.trim())) ? String(Number(cr.trim())) : cr.trim();
+        var got0 = perId[idS];
+        if (got0 == null || (got0.excl && !cx)) {
+          perId[idS] = { raw: cr, key: same, excl: cx };
+        } else if (!cx && got0.key !== same && !opts.carryFirst) {
+          conflict = { col: col, id: idS, a: got0.raw, b: cr };
         }
       }
       carriedValues[col] = perId;
@@ -2855,42 +2968,88 @@
       return valCol + "_" + lvl;
     });
     for (var w = 0; w < wideNames.length; w++) header.push(wideNames[w]);
-    var rows = [];
+    var rows = [], excludedOut = {}, averaged = 0, exclCarried = 0, exclVals = 0;
+    function markExcl(colName, rowIdx) {
+      (excludedOut[colName] = excludedOut[colName] || {})[rowIdx] = true;
+    }
     for (i = 0; i < ids.length; i++) {
       var row = [ids[i]];
       for (cc = 0; cc < carried.length; cc++) {
         var got = carriedValues[carried[cc]][ids[i]];
-        row.push(got == null ? "" : got);
+        row.push(got == null ? "" : got.raw);
+        if (got && got.excl) { markExcl(carried[cc], i); exclCarried++; }
       }
       for (var L = 0; L < occLevels.length; L++) {
-        var vs = cells[ids[i] + "" + occLevels[L]] || [];
-        var nums = vs.filter(function (x) {
-          return typeof x === "number" && isFinite(x);
-        });
-        var out;
-        if (!vs.length) out = "";
-        else if (vs.length === 1)
-          out = vs[0] == null ? "" : String(vs[0]);
-        else if (nums.length) {
-          var sum = 0;
-          for (var q = 0; q < nums.length; q++) sum += nums[q];
-          out = String(sum / nums.length);
-        } else out = vs[0] == null ? "" : String(vs[0]);
+        var vs = cells[ids[i] + "\u001f" + occLevels[L]] || [];
+        var out = "", outExcl = false;
+        if (vs.length === 1) { out = vs[0].raw; outExcl = vs[0].excl; }
+        else if (vs.length > 1) {
+          // The mean of the included numbers; when every one of them is
+          // excluded, the mean of those, still excluded.
+          var inc = vs.filter(function (x) { return !x.excl && x.num != null; });
+          var use = inc.length ? inc : vs.filter(function (x) { return x.num != null; });
+          if (use.length) {
+            var sum = 0;
+            for (var q = 0; q < use.length; q++) sum += use[q].num;
+            out = String(sum / use.length);
+            outExcl = !inc.length;
+            averaged++;
+          }
+        }
         row.push(out);
+        if (outExcl) { markExcl(wideNames[L], i); exclVals++; }
       }
       rows.push(row);
     }
+    // Every column keeps its type, declared level order and missing labels;
+    // the new occasion columns take the measurement's.
+    var types = {}, declared = {}, byCol = {}, srcOf = {};
+    srcOf[idCol] = idCol;
+    for (cc = 0; cc < carried.length; cc++) srcOf[carried[cc]] = carried[cc];
+    for (w = 0; w < wideNames.length; w++) srcOf[wideNames[w]] = valCol;
+    var anyDeclared = false;
+    for (var hc = 0; hc < header.length; hc++) {
+      var hn = header[hc], src = srcOf[hn];
+      types[hn] = t.types[src];
+      if (t.declaredLevels && t.declaredLevels[src]) {
+        declared[hn] = t.declaredLevels[src].slice(); anyDeclared = true;
+      }
+      if (hasColumnTokens(t, src)) byCol[hn] = columnTokenList(t, src).slice();
+    }
+    // Filters on a column that survives (the ID, a carried column) keep
+    // working on the wide rows; a filter on the occasions or the measurement
+    // has no wide meaning, so it is named rather than silently dropped.
+    var keptFilters = [], droppedFilters = [];
+    var fl = Array.isArray(t.filters) ? t.filters : [];
+    for (var fi = 0; fi < fl.length; fi++) {
+      if (fl[fi] && srcOf[fl[fi].col] === fl[fi].col) keptFilters.push(Object.assign({}, fl[fi]));
+      else if (fl[fi]) droppedFilters.push(fl[fi].col);
+    }
     var notes = [];
-    if (opts.aggregateMean && dupCells)
-      notes.push(dupCells + " cell" + (dupCells === 1 ? "" : "s") +
+    if (opts.aggregateMean && averaged)
+      notes.push(averaged + " cell" + (averaged === 1 ? "" : "s") +
         " averaged across repeated measurements (mean)");
     if (opts.carryFirst)
       notes.push("carried columns use each person's first value");
     if (skipped)
       notes.push(skipped + " row" + (skipped === 1 ? "" : "s") +
         " without an ID or occasion left out");
+    if (exclVals + exclCarried)
+      notes.push((exclVals + exclCarried) + " excluded value" +
+        (exclVals + exclCarried === 1 ? " stays" : "s stay") + " excluded");
+    if (keptFilters.length)
+      notes.push("the filter on " + keptFilters.map(function (f) { return f.col; })
+        .filter(function (v, k, a) { return a.indexOf(v) === k; }).join(", ") + " still applies");
+    if (droppedFilters.length)
+      notes.push("the filter on " + droppedFilters.filter(function (v, k, a) {
+        return a.indexOf(v) === k; }).join(", ") + " cannot apply to the wide " +
+        "table and is removed, so every person is shown");
     return { header: header, rows: rows, notes: notes,
-             people: ids.length, occasions: occLevels.length };
+             people: ids.length, occasions: occLevels.length,
+             types: types, declaredLevels: anyDeclared ? declared : null,
+             excluded: excludedOut,
+             missingTokens: Array.isArray(t.missingTokens) ? t.missingTokens.slice() : null,
+             missingTokensByCol: byCol, filters: keptFilters };
   }
   var RESHAPE_OPTS = { aggregateMean: false, carryFirst: false };
   function reshapePickerDefaults(t) {
@@ -2909,15 +3068,26 @@
     }
     return { id: id, occ: occ, val: val };
   }
-  function openReshapeDialog() {
+  function openReshapeDialog(preset) {
     var t = PROJECT.table;
+    // A plain open is not the wizard's paired reshape (MS-06).
+    if (!preset || typeof preset !== "object" || !preset.id) {
+      preset = null;
+      HMC_RESHAPE_NEXT = null;
+    }
     if (!t || t.order.length < 3) {
+      HMC_RESHAPE_NEXT = null;
       showToast("Reshaping needs at least an ID, an occasions column, " +
         "and a measurement column.");
       return;
     }
     RESHAPE_OPTS = { aggregateMean: false, carryFirst: false };
     var defaults = reshapePickerDefaults(t);
+    if (preset) {
+      ["id", "occ", "val"].forEach(function (k) {
+        if (preset[k] && t.order.indexOf(preset[k]) !== -1) defaults[k] = preset[k];
+      });
+    }
     var fill = function (selId, chosen) {
       var sel = el(selId);
       sel.innerHTML = "";
@@ -2992,22 +3162,16 @@
       el("ps-reshape-occ").value, el("ps-reshape-value").value,
       RESHAPE_OPTS);
     if (res.problem) return;
+    var idCol = el("ps-reshape-id").value, occCol = el("ps-reshape-occ").value,
+        valCol = el("ps-reshape-value").value;
     dataMark("the reshape");
-    var name = t.name;
-    PROJECT.table = buildTable(name, res.header, res.rows, null);
-    PROJECT.table.edited = true;
-    GRID_NATURAL_WIDTHS = dataMap();
-    gridResetColumnView();
-    gridClearSelection(false);
-    validateRoles();
-    CHART_SNAPS = {};
-    persist();
-    syncAll();
-    render();
+    installDerivedTable(res);
     closeShellDialog("ps-reshape-dialog");
+    var started = hmcAfterReshape(res, idCol, occCol, valCol);
     showToast("Reshaped to wide: " + res.people + " people \u00d7 " +
       res.occasions + " occasions" +
       (res.notes.length ? " \u00b7 " + res.notes.join(" \u00b7 ") : "") +
+      (started ? " \u00b7 " + started : "") +
       " \u00b7 one undo restores the long table");
   }
   // ---- the formula dialog. ONE guided surface (Torry, Aug 11 2026:
@@ -4523,6 +4687,14 @@
       }
       var values = compiled.run(t.columns, n);
       var raw = new Array(n), typed = new Array(n);
+      // The computed column's own exclusions and missing labels apply
+      // BEFORE any formula that reads it runs. The final typing pass did
+      // apply them, but only after the chain had already read the
+      // unmasked values, so an excluded Change of 12 still reached
+      // Scaled = Change * 2 (as 24), VMEAN(Change) and ISMISSING(Change)
+      // (Dec 2026 data integrity audit, DI-01). The raw value is kept, so
+      // lifting the exclusion restores it.
+      var ownTokens = tableMissingTokens(t, col);
       for (r = 0; r < n; r++) {
         var v = values[r];
         if (v == null) { raw[r] = ""; typed[r] = null; }
@@ -4531,6 +4703,9 @@
           // Payload/display rounding belongs at the chart boundary.
           raw[r] = String(v); typed[r] = v;
         } else { raw[r] = String(v); typed[r] = String(v); }
+        if (typed[r] != null &&
+            (isExcluded(t, col, r) || ownTokens[raw[r].trim()]))
+          typed[r] = null;
       }
       t.raw[col] = raw;
       t.columns[col] = typed;   // later formulas in the chain see these
@@ -5123,13 +5298,51 @@
     } catch (e) {}
     return c;
   }
-  function newChart(name) {
-    var maxId = 0;
-    for (var i = 0; i < PROJECT.charts.length; i++) {
-      var m = /^c(\d+)$/.exec(PROJECT.charts[i].id || "");
+  // PP-04/PP-05 (Dec 2026 persistence audit). The next id used to be one
+  // past the highest LIVE document, so deleting the newest chart freed its
+  // id for the next new chart or duplicate. Everything that still named the
+  // deleted chart then pointed at a stranger: a layout panel placed from a
+  // histogram drew (and exported) a bar chart with a significance bracket,
+  // and the delete's Undo/Redo, which work by id, refused to restore and
+  // then deleted the newcomer. An id is now never handed out twice in a
+  // project session: the high-water mark covers every id seen since the
+  // project opened (live, deleted, restorable), and the scan adds every id
+  // something still refers to - layout panels, Notebook snapshots and the
+  // reopen list - so a file saved with an orphaned panel cannot have its
+  // reference captured after it is reopened either.
+  var DOC_ID_HWM = 0;
+  function nextDocId() {
+    var maxId = DOC_ID_HWM || 0;   // hoisted: may run before its line
+    function see(id) {
+      var m = /^c(\d+)$/.exec(id == null ? "" : String(id));
       if (m) maxId = Math.max(maxId, Number(m[1]));
     }
-    return seedStatPrefs({ id: "c" + (maxId + 1),
+    var i, j;
+    for (i = 0; i < PROJECT.charts.length; i++) {
+      var d = PROJECT.charts[i];
+      see(d.id);
+      if (Array.isArray(d.items))
+        for (j = 0; j < d.items.length; j++) {
+          see(d.items[j] && d.items[j].chartId);
+          see(d.items[j] && d.items[j].srcChart);
+        }
+    }
+    var boards = Array.isArray(PROJECT.pinboards) ? PROJECT.pinboards : [];
+    for (i = 0; i < boards.length; i++) {
+      var pins = boards[i] && Array.isArray(boards[i].pins) ? boards[i].pins : [];
+      for (j = 0; j < pins.length; j++) see(pins[j] && pins[j].srcChart);
+    }
+    if (Array.isArray(PROJECT.pins))
+      for (i = 0; i < PROJECT.pins.length; i++)
+        see(PROJECT.pins[i] && PROJECT.pins[i].srcChart);
+    var closed = Array.isArray(CLOSED_DOCS) ? CLOSED_DOCS : [];
+    for (i = 0; i < closed.length; i++)
+      see(closed[i] && closed[i].doc && closed[i].doc.id);
+    DOC_ID_HWM = maxId + 1;
+    return "c" + DOC_ID_HWM;
+  }
+  function newChart(name) {
+    return seedStatPrefs({ id: nextDocId(),
              name: name || nextDocName("Chart", false),
              module: "plotbuilder", roles: {}, options: {},
              // Never auto-restyled until the engine's one-shot
@@ -5137,12 +5350,7 @@
              styleStamp: false });
   }
   function newLayout() {
-    var maxId = 0;
-    for (var i = 0; i < PROJECT.charts.length; i++) {
-      var m = /^c(\d+)$/.exec(PROJECT.charts[i].id || "");
-      if (m) maxId = Math.max(maxId, Number(m[1]));
-    }
-    return { id: "c" + (maxId + 1), name: nextDocName("Layout", true),
+    return { id: nextDocId(), name: nextDocName("Layout", true),
              type: "layout", items: [], nextLabel: 0,
              page: { preset: "canvas", w: 1008, h: 672, margin: 32 },
              view: { zoom: "fit", grid: 8, showGrid: true, snap: true,
@@ -5709,7 +5917,11 @@
       return c && c.id && (isLayoutTab(c) ? Array.isArray(c.items)
                                           : MODULES[c.module]);
     }) : [];
-    PROJECT.charts = charts.length ? charts : [newChart("Chart 1")];
+    // An empty project's first chart numbers from nothing, not from the
+    // outgoing project's documents.
+    DOC_ID_HWM = 0;
+    if (!charts.length) { charts = [newChart("Chart 1")]; charts[0].id = "c1"; }
+    PROJECT.charts = charts;
     layHistoryClear();
     nbHistoryClear();
     chartHistoryClear();
@@ -5837,7 +6049,8 @@
   function projectFileText(snapOverride) {
     // Every .pand the app writes goes through here, so this is where a
     // pending colour has to be banked rather than at one call site.
-    bankPendingColor();
+    // Callers that build their own snapshot settle first (shareSnapshot).
+    if (!snapOverride) settlePendingEdits();
     var body = snapOverride || projectSnapshot();
     return JSON.stringify({
       kind: "pandion-plots-project",
@@ -5919,12 +6132,24 @@
        ? " document \u00b7 " : " documents \u00b7 ") +
        (PROJECT.sourceUrl ? "from " + linkHost(PROJECT.sourceUrl) : "local project"));
   }
-  function flashSaved() {
-    var b = el("ps-save");
-    if (!b || b.__psFlashing) return;
-    FILE_SAVED_REV = PROJECT_REV;
+  // PP-08 and PP-10 (Dec 2026 persistence audit). A save is acknowledged
+  // for the revision it WROTE, in the project it wrote. flashSaved used to
+  // read PROJECT_REV when the write finished, so an edit made while a slow
+  // write was in flight (or a different project opened meanwhile) was
+  // reported "Saved" though the file did not contain it. And its
+  // bookkeeping sat behind the button's 1.2 s animation guard, so a second
+  // save inside that window wrote the file but left the status reading
+  // "Unsaved file changes". saveTicket() is taken with the text; the
+  // bookkeeping now runs first and the animation is only decoration.
+  function saveTicket() { return { rev: PROJECT_REV, gen: PROJECT_GEN }; }
+  function flashSaved(ticket) {
+    if (ticket && ticket.gen !== PROJECT_GEN) return;   // another project now
+    FILE_SAVED_REV = ticket ? ticket.rev : PROJECT_REV;
     FILE_LABEL = FILE_HANDLE && FILE_HANDLE.name
       ? FILE_HANDLE.name : projectFileName();
+    updateDocumentState();
+    var b = el("ps-save");
+    if (!b || b.__psFlashing) return;
     b.__psFlashing = true;
     var was = b.textContent;
     b.textContent = "Saved";
@@ -5950,8 +6175,23 @@
         host.__gb2_commitPendingColor();
     } catch (e) {}
   }
+  // PP-02/PP-03 (Dec 2026 persistence audit). A setting changed in the
+  // engine waits up to ~1.5 s in its commit queue (window.__gb2_pendingOpts)
+  // before it reaches the chart document, while the control already shows
+  // it. A Save, Save As, Cmd+S or Duplicate inside that window copied the
+  // document as it stood BEFORE the change: the file reopened as Pearson
+  // when the matrix said Spearman, a reversed survey item came back
+  // unreversed, and a duplicate dropped the reversal from both charts. The
+  // B12 drain that switching charts already uses commits the queue onto the
+  // document that produced it, so anything that copies or serializes a
+  // document runs it first, then banks an open colour picker.
+  function settlePendingEdits() {
+    try { if (PS_FLUSH_PENDING_OPTS) PS_FLUSH_PENDING_OPTS(); } catch (e) {}
+    bankPendingColor();
+  }
   function saveProjectFile() {
     var text = projectFileText();
+    var ticket = saveTicket();   // PP-08: what this text is, and whose
     var framed = false;
     try { framed = window.top !== window; } catch (e) { framed = true; }
     // Save-in-place where the File System Access API exists (Chrome /
@@ -5968,19 +6208,53 @@
             types: [{ description: "Pandion Plots project",
                       accept: { "application/json": [".pand"] } }]
           });
+      var picked = null;
       handleP.then(function (h) {
-        FILE_HANDLE = h;
+        picked = h;
         return h.createWritable().then(function (w) {
           return w.write(text).then(function () { return w.close(); });
         });
-      }).then(flashSaved, function (e) {
-        if (e && e.name === "AbortError") return;   // picker cancelled
-        FILE_HANDLE = null;
-        if (reuse) saveProjectDownload(text);       // stale handle
+      }).then(function () {
+        // The handle belongs to the project that was saved. A project
+        // opened while the write was in flight must not inherit it, or its
+        // next Cmd+S would overwrite this file (PP-08, third case).
+        if (ticket.gen !== PROJECT_GEN) {
+          showToast("Saved " + (picked && picked.name || "the project file") +
+                    " (the project that was open when you chose Save)");
+          return;
+        }
+        FILE_HANDLE = picked;
+        flashSaved(ticket);
+      }, function (e) {
+        var name = (picked && picked.name) || projectFileName();
+        // PP-09. Cancelling the picker and a failed write used to look the
+        // same: nothing at all, with the status still "Unsaved file
+        // changes". Cancelling says so quietly; a failure says what failed
+        // and offers the way that still works.
+        if (e && e.name === "AbortError" && !picked) {
+          showToast("Save cancelled \u00b7 your work is still autosaved here");
+          return;
+        }
+        if (ticket.gen === PROJECT_GEN) FILE_HANDLE = null;
+        var why = String((e && (e.message || e.name)) || "the write failed");
+        if (reuse) {
+          // A stale handle (file moved, permission lost): download this
+          // once and re-pick next time, as before - and now say so.
+          saveProjectDownload(text, ticket);
+          showToast("Could not write to " + name + " (" + why + "), so a " +
+                    "copy was downloaded instead. Save again to choose where " +
+                    "the project file goes.", true);
+          return;
+        }
+        showActionToast("Could not save " + name + " (" + why + "). Your " +
+          "work is still here and autosaved locally. Save again to choose " +
+          "another location, or download a copy.", "Download a copy",
+          function () { saveProjectDownload(text, ticket); },
+          { error: true, sticky: true, dismissLabel: "Dismiss" });
       });
       return;
     }
-    if (!framed) { saveProjectDownload(text); return; }
+    if (!framed) { saveProjectDownload(text, ticket); return; }
     // Sandboxed frames silently block programmatic downloads (the quiz
     // fork lesson) - fall back to copy-the-text.
     var msg = el("ps-loader-msg");
@@ -5990,11 +6264,13 @@
       "project JSON is in the paste box: copy it into a file named " +
       projectFileName() + ".";
   }
-  function saveProjectDownload(text) {
+  function saveProjectDownload(text, ticket) {
     try {
       var blob = new Blob([text], { type: "application/json" });
       if (installedNoDownloads()) {
-        handOverFile(blob, projectFileName(), "application/json").then(flashSaved, function (e) {
+        handOverFile(blob, projectFileName(), "application/json").then(function () {
+          flashSaved(ticket);
+        }, function (e) {
           if (e && e.name === "AbortError") {
             showToast("Save cancelled \u00b7 your work is still autosaved here");
             return;
@@ -6010,7 +6286,7 @@
       a.click();
       document.body.removeChild(a);
       window.setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
-      flashSaved();
+      flashSaved(ticket);
     } catch (e) {
       // B15. This whole sequence, flashSaved() included, used to be wrapped
       // in an empty catch, so a blocked or failed download was
@@ -6697,28 +6973,98 @@
   // getBBox on the root svg unions its children INCLUDING their drag
   // transforms, which is exactly the drawn extent.
   function svgContentBox(svgEl) {
-    var targets = [], styles = [];
+    var restore = [];
+    function hide(el) {
+      restore.push({ el: el, style: el.getAttribute("style") });
+      el.style.setProperty("display", "none", "important");
+    }
     try {
       if (!svgEl || typeof svgEl.getBBox !== "function") return null;
       // Exclude the invisible legend hit area from all export/snapshot
       // bounds. A delayed sizing callback otherwise adds four pixels and
       // makes a Notebook page report drift without any chart edit.
-      targets = svgEl.querySelectorAll('[data-role="legend-bg"]');
-      for (var i = 0; i < targets.length; i++) {
-        styles.push(targets[i].getAttribute("style"));
-        targets[i].style.setProperty("display", "none", "important");
-      }
+      var targets = svgEl.querySelectorAll('[data-role="legend-bg"]');
+      for (var i = 0; i < targets.length; i++) hide(targets[i]);
+      // Clipped content counts only as far as its clip lets it paint. A
+      // bar clipped at a fixed Y range keeps its full geometry, and the
+      // root getBBox measured that invisible part too, so the export grew
+      // by 262 units of blank page (Dec 2026 graphical accuracy audit,
+      // GA-06). Each outermost clipped element is set aside, the rest is
+      // measured as before, and the clipped element joins as the part of
+      // its box inside its clip.
+      var clipBoxes = clippedInkBoxes(svgEl, hide);
       var bb = svgEl.getBBox();
-      if (!bb || !isFinite(bb.width) || !isFinite(bb.height) ||
-          bb.width <= 0 || bb.height <= 0) return null;
-      return { x: bb.x, y: bb.y, w: bb.width, h: bb.height };
+      var have = bb && isFinite(bb.width) && isFinite(bb.height) &&
+        bb.width > 0 && bb.height > 0;
+      var x0 = have ? bb.x : Infinity, y0 = have ? bb.y : Infinity,
+          x1 = have ? bb.x + bb.width : -Infinity, y1 = have ? bb.y + bb.height : -Infinity;
+      for (var cb = 0; cb < clipBoxes.length; cb++) {
+        var q = clipBoxes[cb];
+        if (q.x < x0) x0 = q.x;
+        if (q.y < y0) y0 = q.y;
+        if (q.x + q.w > x1) x1 = q.x + q.w;
+        if (q.y + q.h > y1) y1 = q.y + q.h;
+      }
+      if (!isFinite(x0) || !isFinite(y0) || !(x1 > x0) || !(y1 > y0)) return null;
+      return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
     } catch (e) { return null; }
     finally {
-      for (var j = 0; j < styles.length; j++) {
-        if (styles[j] === null) targets[j].removeAttribute("style");
-        else targets[j].setAttribute("style", styles[j]);
+      for (var j = restore.length - 1; j >= 0; j--) {
+        if (restore[j].style === null) restore[j].el.removeAttribute("style");
+        else restore[j].el.setAttribute("style", restore[j].style);
       }
     }
+  }
+  // The visible boxes, in the root svg's user space, of the outermost
+  // elements that carry a single-rectangle clip; each such element is
+  // handed to hide() so the root measurement leaves it out. When the clip
+  // or the element's placement cannot be read, the element stays in and
+  // is measured whole, as before.
+  function clippedInkBoxes(svgEl, hide) {
+    var out = [];
+    if (typeof svgEl.getScreenCTM !== "function") return out;
+    var rootCtm = svgEl.getScreenCTM();
+    if (!rootCtm) return out;
+    var inv = rootCtm.inverse();
+    var list = svgEl.querySelectorAll("[clip-path]");
+    var hidden = [];
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i], inside = false;
+      for (var h = 0; h < hidden.length; h++) if (hidden[h].contains(el)) { inside = true; break; }
+      if (inside) continue;
+      var m = /url\(\s*["']?#([^"')\s]+)["']?\s*\)/.exec(el.getAttribute("clip-path") || "");
+      var cp = null;
+      if (m) {
+        var cps = svgEl.querySelectorAll("clipPath");
+        for (var c = 0; c < cps.length; c++) if (cps[c].id === m[1]) { cp = cps[c]; break; }
+      }
+      if (!cp || (cp.getAttribute("clipPathUnits") || "userSpaceOnUse") !== "userSpaceOnUse") continue;
+      if (cp.children.length !== 1 || cp.children[0].tagName.toLowerCase() !== "rect" ||
+          cp.children[0].getAttribute("transform")) continue;
+      var r = cp.children[0];
+      var cx = parseFloat(r.getAttribute("x") || "0"), cy = parseFloat(r.getAttribute("y") || "0"),
+          cw = parseFloat(r.getAttribute("width")), ch = parseFloat(r.getAttribute("height"));
+      if (!isFinite(cx) || !isFinite(cy) || !(cw >= 0) || !(ch >= 0)) continue;
+      var ebb, ectm;
+      try { ebb = el.getBBox(); ectm = el.getScreenCTM(); } catch (e) { continue; }
+      if (!ebb || !ectm) continue;
+      // The clip applies in the referencing element's user space, the same
+      // space its getBBox reports in.
+      var ix0 = Math.max(ebb.x, cx), iy0 = Math.max(ebb.y, cy);
+      var ix1 = Math.min(ebb.x + ebb.width, cx + cw), iy1 = Math.min(ebb.y + ebb.height, cy + ch);
+      hidden.push(el);
+      hide(el);
+      if (!(ix1 > ix0) || !(iy1 > iy0)) continue;   // nothing of it shows
+      var mm = inv.multiply(ectm);
+      var px = [], py = [], corners = [[ix0, iy0], [ix1, iy0], [ix0, iy1], [ix1, iy1]];
+      for (var k = 0; k < 4; k++) {
+        px.push(mm.a * corners[k][0] + mm.c * corners[k][1] + mm.e);
+        py.push(mm.b * corners[k][0] + mm.d * corners[k][1] + mm.f);
+      }
+      var bx0 = Math.min.apply(null, px), by0 = Math.min.apply(null, py);
+      out.push({ x: bx0, y: by0, w: Math.max.apply(null, px) - bx0, h: Math.max.apply(null, py) - by0 });
+    }
+    return out;
   }
   function liveChartSvg() {
     var host = hostEl();
@@ -8329,7 +8675,7 @@
       return node ? exportSafeText(node.textContent || "").replace(/\s+/g, " ").trim() : "";
     }
     var title = textOf(card.querySelector("[data-st-ftitle]"));
-    var eyebrow = "", body = "";
+    var eyebrow = "", body = "", notes = [];
     (function mine() {
       // Card anatomy (the engine's two-row header): row 1 = eyebrow +
       // stepper cluster + position readout, row 2 = the title on its own
@@ -8347,6 +8693,14 @@
           if (row1.parentNode) row1.parentNode.removeChild(row1);
         }
         if (tc.parentNode) tc.parentNode.removeChild(tc);
+      }
+      // The sample line and the spread note are their own paragraphs: as
+      // part of the body they ran into the interval ("0.07]One group's").
+      var nts = clone.querySelectorAll("[data-st-fnnote], [data-st-fsdnote]");
+      for (var ni = 0; ni < nts.length; ni++) {
+        var nt = textOf(nts[ni]);
+        if (nt) notes.push(nt);
+        if (nts[ni].parentNode) nts[ni].parentNode.removeChild(nts[ni]);
       }
       body = textOf(clone);
     })();
@@ -8367,7 +8721,7 @@
     var at = chipText ? body.indexOf(chipText) : -1;
     if (at !== -1)
       para = [{ t: body.slice(0, at) }, { t: chipText, chip: true }, { t: body.slice(at + chipText.length) }];
-    return composeMomentCard(chart, { eyebrow: eyebrow, title: title, paragraphs: [para] });
+    return composeMomentCard(chart, { eyebrow: eyebrow, title: title, paragraphs: [para].concat(notes) });
   }
   // Shared by the Omnibus and multi-row keeps: what the Statistics panel
   // calls this chart's analysis ("Compare Groups"), read off its title bar.
@@ -8425,13 +8779,18 @@
     // The sphericity sentence names whichever correction was applied
     // (Greenhouse-Geisser or Huynh-Feldt), or says that none is when the
     // correction was switched off by hand.
-    var gg = "";
-    for (var si = 0; si < sentences.length; si++)
+    var gg = "", sample = [];
+    for (var si = 0; si < sentences.length; si++) {
       if (/(Greenhouse-Geisser|Huynh-Feldt)-corrected|No sphericity correction is applied/.test(sentences[si]))
         gg = sentences[si].trim();
+      // Who the test used travels with it (publication audit PUB-04, Dec
+      // 2026): the complete-case count when subjects with a missing
+      // occasion drop out.
+      if (/^\s*This test uses the \d+ of \d+ subjects/.test(sentences[si])) sample.push(sentences[si].trim());
+    }
     var eyebrow = [statsPanelModuleName(), "Omnibus"].filter(Boolean).join(" \u00b7 ");
     return composeMomentCard(chart, { eyebrow: eyebrow, title: title || "ANOVA",
-                                      paragraphs: lines.concat(gg ? [gg] : []) });
+                                      paragraphs: lines.concat(sample, gg ? [gg] : []) });
   }
   // The Compare pairs tab: the ticked rows, in display order, as one page.
   function tickedPairRows() {
@@ -8452,10 +8811,15 @@
       var hdr = prev.querySelector("td[colspan]");
       if (!hdr) continue;
       var clone = hdr.cloneNode(true);
-      var strip = clone.querySelectorAll("[data-cmp-chev], [data-cmp-tally], button");
+      // Drop the section's "· 2 of 3 significant" tally and keep the
+      // whole heading: a panel and a dose ("East · Within Low") are both
+      // part of it, and cutting at the first middle dot left two
+      // different comparisons reading "East: Control vs Drug"
+      // (publication audit PUB-03, Dec 2026).
+      var strip = clone.querySelectorAll("[data-cmp-chev], [data-cmp-tally], [data-cmp-sectally], button");
       for (var k = strip.length - 1; k >= 0; k--)
         if (strip[k].parentNode) strip[k].parentNode.removeChild(strip[k]);
-      section = cellText(clone).replace(/\s*\u00b7.*$/, "");
+      section = cellText(clone).replace(/\s*\u00b7\s*\d+ of \d+ significant\s*$/, "");
       break;
     }
     var tds = tr.querySelectorAll("td"), c = [], sig = [];
@@ -8467,6 +8831,9 @@
     // [comparison, test, statistic, p, p(adj), effect]
     var runs = [{ t: (section ? section + ": " : "") + (c[0] || "") }];
     if (c[1]) runs.push({ t: ". " + c[1] });
+    // the row's sample (PUB-04): "n = 6, 6" or "6 pairs"
+    var nAttr = tr.getAttribute("data-cmp-n");
+    if (nAttr) runs.push({ t: ", " + (/pair/.test(nAttr) ? nAttr : "n = " + nAttr) });
     if (c[2]) runs.push({ t: ", " + c[2] });
     if (c[3]) { runs.push({ t: ", " }); runs.push({ t: pWord(c[3]), chip: !!sig[3] }); }
     if (c[4] && c[4] !== "\u2014") { runs.push({ t: ", " }); runs.push({ t: "adjusted " + pWord(c[4]), chip: !!sig[4] }); }
@@ -8484,6 +8851,14 @@
     var title = rows.length === 1 ? "1 comparison" : rows.length + " comparisons";
     var paragraphs = lines.slice();
     if (tally) paragraphs.push(cellText(tally));
+    // The sample rule the pairs ran on (PUB-04): complete-case subjects
+    // under a correction, values excluded in the data.
+    var notes = pane ? pane.querySelectorAll("[data-st-note]") : [];
+    for (var ni = 0; ni < notes.length; ni++) {
+      var nt = cellText(notes[ni]);
+      if (/subjects complete across|excluded in the data|Hidden bars are left out|measured at both of its occasions|no difference before ranking/.test(nt) && paragraphs.indexOf(nt) < 0)
+        paragraphs.push(nt);
+    }
     return composeMomentCard(chart, { eyebrow: eyebrow, title: title, paragraphs: paragraphs });
   }
   function copyComparisonMoment() { return copyMomentMade(composeComparisonMoment()); }
@@ -9820,6 +10195,10 @@
       return { error: invalid };
     }
     var replaced = captureReplacedProject();      // item 13
+    // Before applySnapshot, so the first render already uses the saved
+    // correction. The sphericity entry then no longer changes this file's
+    // numbers, so the reopen notice leaves it out.
+    keepSavedSphericity(parsed.snapshot, parsed.fileAppVersion, parsed.fileNumericalChanges);
     if (!applySnapshot(parsed.snapshot)) {
       showLoaderMessage(
         "Could not read that project file (unrecognized contents).");
@@ -9831,8 +10210,9 @@
     dataHistoryClear();
     importLibraries(parsed.libraries);
     var numNote = _numericalNoticeFor(parsed.fileAppVersion, APP_VERSION,
-                                      parsed.fileNumericalChanges);
-    PROJECT_REV = 0;
+                                      parsed.fileNumericalChanges,
+                                      { "rm-sphericity-automatic": 1 });
+    PROJECT_REV = 0; PROJECT_GEN++;
     // A project fetched from a link is not a file on this machine: it is
     // autosaved like any new project, and Save writes a fresh copy.
     FILE_SAVED_REV = (fileName && !fromLink) ? 0 : null;
@@ -9874,7 +10254,7 @@
     nbHistoryClear();
     chartHistoryClear();
     PROJECT.name = ex.name;
-    PROJECT_REV = 0;
+    PROJECT_REV = 0; PROJECT_GEN++;
     FILE_SAVED_REV = null;
     FILE_LABEL = null;
     FILE_HANDLE = null;
@@ -10089,6 +10469,60 @@
     }
     return out;
   }
+  // Statistics from the eligible-data build, point lists from the build that
+  // still holds the excluded values (see buildPayload). A cell is matched on
+  // its category, group and panel. A cell with nothing eligible is absent
+  // from the eligible build and so is not drawn at all, the same as when its
+  // values are blank: an excluded value can be marked, never summarized.
+  function noEligibleRowsMessage(mod, rr) {
+    var t = PROJECT.table;
+    var why = [];
+    if (t && t.filteredView)
+      why.push("the row filter (" + escHtml(filterSummaryText(t)) + ", " +
+               nRows(t.filteredView) + " of " + nRows(t) + " rows) is applied");
+    else if (t && Array.isArray(t.filters) && t.filters.length)
+      why.push("the row filter is applied");
+    if (t && tableHasExclusions(activeDataTable())) why.push("excluded values are left out");
+    var roles = [];
+    if (rr.groupVar || rr.betweenVar) roles.push("<strong>" + escHtml(rr.groupVar || rr.betweenVar) + "</strong>");
+    if (rr.facetVar) roles.push("<strong>" + escHtml(rr.facetVar) + "</strong>");
+    return "No rows are left to plot" +
+      (why.length ? " once " + why.join(" and ") : "") + "." +
+      (roles.length ? " Every row needs a value for " + roles.join(" and ") +
+       " while it is assigned." : "") +
+      " The chart returns when eligible rows do.";
+  }
+  function mergeExcludedPointValues(statRes, pointRes) {
+    var sc = statRes && statRes.channels, pc = pointRes && pointRes.channels;
+    if (!sc || !pc || !Array.isArray(sc.bars) || !Array.isArray(pc.bars)) return statRes;
+    var keyOf = function (b) {
+      return String(b.x == null ? "" : b.x) + "\u0000" +
+             String(b.group == null ? "" : b.group) + "\u0000" +
+             String(b.facet == null ? "" : b.facet);
+    };
+    var byKey = Object.create(null), i;
+    for (i = 0; i < pc.bars.length; i++)
+      if (pc.bars[i]) byKey[keyOf(pc.bars[i])] = pc.bars[i];
+    var POINT_LISTS = ["values", "rowIds", "caseIds", "sourceColumns"];
+    for (i = 0; i < sc.bars.length; i++) {
+      var b = sc.bars[i], src = b && byKey[keyOf(b)];
+      if (!src || !Array.isArray(src.values) || !Array.isArray(b.values) ||
+          src.values.length === b.values.length) continue;
+      for (var L = 0; L < POINT_LISTS.length; L++) {
+        var nm = POINT_LISTS[L];
+        if (Array.isArray(src[nm])) b[nm] = src[nm].slice();
+      }
+      // The engine still filters the excluded positions out of the value
+      // list (box, density, point overlay), but keeps these statistics.
+      b.statsExcludeHidden = true;
+    }
+    // Excluded values are disclosed as "N values excluded", never folded
+    // into the missing-values note, which counts genuinely missing cases.
+    // The note from the build that still holds them is that count.
+    if (Object.prototype.hasOwnProperty.call(pc, "missingNote"))
+      sc.missingNote = pc.missingNote;
+    return statRes;
+  }
   function buildPayload() {
     var mod = curModule();
     var tpl = window.PS_TEMPLATES && window.PS_TEMPLATES[mod];
@@ -10132,6 +10566,17 @@
     }
     var opts = MODULES[mod].optsFrom(st, tpl.payload);
     opts.spec = parseSpec(typeof st.chartSpec === "string" ? st.chartSpec : tpl.payload.chartSpec);
+    // REP-03 (Dec 2026 replication audit): the reverse-scored items reach
+    // the engine two ways, the spec blob (which wins when it holds the key)
+    // and the plain option beneath it. The data layer read the blob alone,
+    // so a project whose reversal sat only in the plain option drew reversed
+    // means while alpha (.43) and its warning scored the item unreversed.
+    // Resolve it the engine's way, once: the blob if it states the key,
+    // otherwise the plain option. Never both, so nothing reverses twice.
+    if (!Object.prototype.hasOwnProperty.call(opts.spec, "likertReverseItems") &&
+        Object.prototype.hasOwnProperty.call(st, "likertReverseItems") &&
+        st.likertReverseItems != null)
+      opts.spec.likertReverseItems = st.likertReverseItems;
     // t4-165/t4-167: template values for these keys are widget.R
     // boilerplate, not user choices. When the user never picked one
     // (neither the raw store nor the spec blob carries the key), ship
@@ -10147,8 +10592,46 @@
           && !Object.prototype.hasOwnProperty.call(opts.spec, asK))
         payload[asK] = AUTO_SENTINEL_KEYS[asI][1];
     }
-    var res = MODULES[mod].build(tableForPointVisibility(mod, rr), rr, opts);
+    // CFG-01/03/04/05 (configuration audit, Dec 2026). The point view puts
+    // excluded values back so the chart can draw their slashed markers, and
+    // the engine used to re-derive every statistic from what was left. That
+    // re-derivation was a partial copy of the data layer: it kept a summary
+    // for a cell whose every value was excluded, dropped the difference
+    // adjustment, capped the 99% t value at 20 and could not redo the
+    // within-subject normalization. Now the numbers come from a build over
+    // the real (excluded) table, exactly as if the cells were blank, and the
+    // point view only lends each surviving cell its full value list so the
+    // markers can still be drawn.
+    var baseTable = activeDataTable();
+    var pointTable = tableForPointVisibility(mod, rr);
+    var res = MODULES[mod].build(pointTable, rr, opts);
     if (res.error) return { placeholder: res.error, fix: res.fix || null };
+    if (pointTable && baseTable && pointTable !== baseTable) {
+      var statRes = MODULES[mod].build(baseTable, rr, opts);
+      if (statRes.error) return { placeholder: statRes.error, fix: statRes.fix || null };
+      res = mergeExcludedPointValues(statRes, res);
+    }
+    // CFG-02/06: a chart whose filter, exclusions or role assignments leave
+    // no eligible case has nothing to draw. Say so instead of handing the
+    // engine an empty payload, which it skipped, leaving the previous figure
+    // on screen and in Export.
+    if ((mod === "plotbuilder" || mod === "rmplotbuilder" ||
+         mod === "distplotbuilder") && res.channels &&
+        Array.isArray(res.channels.bars) && !res.channels.bars.length)
+      return { placeholder: noEligibleRowsMessage(mod, rr) };
+    // V-01 (post-fix verification, Dec 2026): Scatter and Correlation had
+    // no such guard. A filter that left no row with a Team (CFG-07 drops a
+    // point whose assigned group is blank) handed the engine zero points;
+    // it skipped the render, and the previous five Red points, their fit
+    // and r = .981 stayed on screen and in every export. A matrix over no
+    // rows drew r = 1 on its diagonal with n = 0.
+    if (mod === "xyplotbuilder" && res.channels && res.channels.xyPoints &&
+        Array.isArray(res.channels.xyPoints.xs) && !res.channels.xyPoints.xs.length)
+      return { placeholder: noEligibleRowsMessage(mod, rr) };
+    if (mod === "corrplotbuilder" && res.channels &&
+        Array.isArray(res.channels.corrCells) &&
+        !res.channels.corrCells.some(function (c) { return c && c.n > 0; }))
+      return { placeholder: noEligibleRowsMessage(mod, rr) };
     // t3-60: what the BUILDER wrote, kept for the channel audit. Auditing the
     // merged payload instead proves nothing - the template is cloned first, so
     // every declared key is present there whether or not anything filled it,
@@ -10505,6 +10988,7 @@
     // place they would answer from a torn-down DOM.
     host.__gb2_graphLint = null;
     host.__gb2_commitPendingColor = null;
+    host.__gb2_statsNote = null;
     var assignment = /^Assign /.test(String(html).replace(/<[^>]+>/g, ""));
     var acts = assignment
       ? (fix && fix.kind === "example"
@@ -11880,6 +12364,7 @@
       host.__gb2_chartSize = null;
       host.__gb2_graphLint = null;
       host.__gb2_commitPendingColor = null;
+      host.__gb2_statsNote = null;
       // Same bug, third door. The placeholder branch got its receipt sync
       // in the empty-state fix; a render FAILURE tears the chart down the
       // same way and also returned with the previous chart's verdict still
@@ -17194,13 +17679,73 @@
         head.push(tsvCell(copyCols[hi]));
       lines.push(head.join("\t"));
     }
+    var matrix = [];
+    if (lines.length) matrix.push(copyCols.map(String));
     for (var row = r.r0; row <= r.r1; row++) {
-      var cells = [];
-      for (var ci = 0; ci < copyCols.length; ci++)
-        cells.push(tsvCell(t.raw[copyCols[ci]][row]));
+      var cells = [], plain = [];
+      for (var ci = 0; ci < copyCols.length; ci++) {
+        var rv = t.raw[copyCols[ci]][row];
+        plain.push(rv == null ? "" : String(rv));
+        cells.push(tsvCell(rv));
+      }
       lines.push(cells.join("\t"));
+      matrix.push(plain);
     }
-    return lines.join("\n");
+    var text = lines.join("\n");
+    GRID_COPY_MEMO = { text: text, matrix: matrix };
+    return text;
+  }
+  // The exact rectangle behind the last text this grid put out. A paste of
+  // that same text takes the rectangle back as it was, rather than
+  // re-reading it: a single cell "Paris, France" has no tab, so the
+  // delimiter sniffer split it on the comma and wrote " France" over the
+  // neighbouring cell (DI-06), and a copied range ending in a blank lost
+  // that blank row, leaving stale data under it (DI-08). Text from
+  // anywhere else is parsed exactly as before.
+  var GRID_COPY_MEMO = null;
+  function gridMatrixFromText(text) {
+    if (GRID_COPY_MEMO && GRID_COPY_MEMO.text === text)
+      return GRID_COPY_MEMO.matrix.map(function (r) { return r.slice(); });
+    var delimiter = text.indexOf("\t") !== -1 ? "\t" : sniffDelimiter(text);
+    var rows = parseDelimitedRows(text, delimiter, true);
+    warnUnclosedPasteQuote();
+    return rows;
+  }
+  // Clipboard reads and writes are asynchronous: the selection can move,
+  // and the table change, before they land. A snapshot of where the
+  // command started lets it act THERE, or not at all (DI-05, DI-07).
+  function gridSelectionSnapshot() {
+    var t = PROJECT.table, r = gridSelectionRect();
+    if (!t || !r || !GRID_SELECTION) return null;
+    return { t: t, sel: Object.assign({}, GRID_SELECTION),
+             kind: GRID_SELECTION_KIND,
+             cols: GRID_SELECTION_COLS ? GRID_SELECTION_COLS.slice() : null,
+             ids: t.caseIds.slice(r.r0, r.r1 + 1).join("\u0001"),
+             order: t.order.join("\u0001") };
+  }
+  // True when the snapshot's cells still exist as they were (same table,
+  // same rows by case id, same columns); the selection is put back on them.
+  function gridRestoreSnapshot(snap) {
+    var t = PROJECT.table;
+    if (!snap || t !== snap.t || t.order.join("\u0001") !== snap.order)
+      return false;
+    var cur = GRID_SELECTION;
+    var same = cur && cur.anchorCol === snap.sel.anchorCol &&
+      cur.focusCol === snap.sel.focusCol &&
+      Number(cur.anchorRow) === Number(snap.sel.anchorRow) &&
+      Number(cur.focusRow) === Number(snap.sel.focusRow) &&
+      GRID_SELECTION_KIND === snap.kind &&
+      JSON.stringify(GRID_SELECTION_COLS) === JSON.stringify(snap.cols);
+    if (!same) {
+      GRID_SELECTION = Object.assign({}, snap.sel);
+      GRID_SELECTION_KIND = snap.kind;
+      GRID_SELECTION_COLS = snap.cols ? snap.cols.slice() : null;
+    }
+    var r = gridSelectionRect();
+    if (!r || t.caseIds.slice(r.r0, r.r1 + 1).join("\u0001") !== snap.ids)
+      return false;
+    if (!same) gridApplySelection();
+    return true;
   }
   function uniqueColumnName(base) {
     var t = PROJECT.table, name = String(base || "Variable").trim() || "Variable";
@@ -18458,12 +19003,19 @@
     if (!cells) return null;
     var out = { cells: cells, n: nums.length, nonNum: nonNum, blank: blank };
     if (nums.length) {
-      var sum = 0, min = Infinity, max = -Infinity;
+      // Neumaier's compensated sum: 1e16, 1, -1e16 totals 1 in every
+      // order, where a running sum lost the 1 when it came second (Dec
+      // 2026 statistical audit, STAT-10).
+      var sum = 0, comp = 0, min = Infinity, max = -Infinity;
       for (var i = 0; i < nums.length; i++) {
-        sum += nums[i];
+        var v2 = nums[i], t2 = sum + v2;
+        if (Math.abs(sum) >= Math.abs(v2)) comp += (sum - t2) + v2;
+        else comp += (v2 - t2) + sum;
+        sum = t2;
         if (nums[i] < min) min = nums[i];
         if (nums[i] > max) max = nums[i];
       }
+      sum += comp;
       out.sum = sum;
       out.mean = sum / nums.length;
       out.min = min;
@@ -18590,7 +19142,15 @@
     var i = from.indexOf(entry);
     if (i < 0) return false;    // already taken by the toast, or stale
     from.splice(i, 1);
-    (back ? entry.undo : entry.redo)();
+    // PP-05. A step that reports it could not act (false) is dropped, not
+    // moved across: an Undo that restored nothing used to queue a Redo
+    // anyway, and that Redo then acted on whatever had taken its target's
+    // place - it deleted a duplicate the original delete never touched.
+    if ((back ? entry.undo : entry.redo)() === false) {
+      showToast("That step can no longer be " + (back ? "undone" : "redone") +
+                ": " + (entry.label || "its document") + " has changed since", true);
+      return false;
+    }
     to.push(entry);
     return true;
   }
@@ -18721,6 +19281,75 @@
     CHART_OPS_UNDO.length = 0;
     CHART_OPS_REDO.length = 0;
     CLOSED_DOCS.length = 0;
+    // A project boundary: the next project's ids start from its own
+    // documents and references (nextDocId), not from this one's.
+    DOC_ID_HWM = 0;
+  }
+  // PP-06 (Dec 2026 persistence audit). Every data step records every
+  // chart's roles, because a step can take a column out of a role (deleting
+  // or retyping an assigned column) and its Undo has to hand that back. But
+  // the record was put back WHOLESALE, so undoing a cell exclusion also
+  // undid a role change the user made after it: X came back into the
+  // matrix and Y x Z's Holm-adjusted p went from .472 to .737 with no data
+  // change. Each step now also notes the roles as the step LEFT them
+  // (rolesAfter, taken once the step has finished), and Undo or Redo puts a
+  // role back only where it still reads that way - a role changed since
+  // belongs to the later change and is left alone.
+  function chartRolesList() {
+    return PROJECT.charts.map(function (c) {
+      return { id: c.id, roles: c.roles || {} };
+    });
+  }
+  function noteRolesAfter(entry) {
+    window.setTimeout(function () {
+      try { entry.rolesAfter = JSON.stringify(chartRolesList()); } catch (e) {}
+    }, 0);
+  }
+  function restoreHistoryRoles(saved, afterJson) {
+    if (!Array.isArray(saved)) return;
+    var after = null;
+    if (afterJson) {
+      try {
+        after = {};
+        JSON.parse(afterJson).forEach(function (r) { after[r.id] = r.roles || {}; });
+      } catch (e) { after = null; }
+    }
+    var same = function (a, b) { return JSON.stringify(a) === JSON.stringify(b); };
+    var keysOf = function () {
+      var out = {};
+      for (var a = 0; a < arguments.length; a++)
+        for (var k in (arguments[a] || {}))
+          if (Object.prototype.hasOwnProperty.call(arguments[a], k)) out[k] = 1;
+      return Object.keys(out);
+    };
+    for (var i = 0; i < saved.length; i++) {
+      var chart = chartById(saved[i].id);
+      if (!chart) continue;
+      var want = saved[i].roles || {};
+      // A step recorded before rolesAfter existed (or whose note never
+      // landed) keeps the old whole-record behaviour.
+      if (!after || !after[saved[i].id]) {
+        chart.roles = JSON.parse(JSON.stringify(want));
+        continue;
+      }
+      var then = after[saved[i].id];
+      if (!chart.roles || typeof chart.roles !== "object") chart.roles = {};
+      var mods = keysOf(want, then, chart.roles);
+      for (var m = 0; m < mods.length; m++) {
+        var mod = mods[m];
+        var cur = chart.roles[mod] || {}, tm = then[mod] || {}, wm = want[mod] || {};
+        var slots = keysOf(wm, tm, cur), touched = false;
+        for (var q = 0; q < slots.length; q++) {
+          var key = slots[q];
+          if (!same(cur[key], tm[key])) continue;   // changed since: keep
+          if (Object.prototype.hasOwnProperty.call(wm, key))
+            cur[key] = JSON.parse(JSON.stringify(wm[key]));
+          else delete cur[key];
+          touched = true;
+        }
+        if (touched || chart.roles[mod]) chart.roles[mod] = cur;
+      }
+    }
   }
   function dataSnapshot() {
     var t = PROJECT.table;
@@ -18737,9 +19366,7 @@
                             importedFormulas: t.importedFormulas || {},
                             importedFilters: t.importedFilters || [],
                             sourceNames: t.sourceNames || {},
-                            chartRoles: PROJECT.charts.map(function (c) {
-                              return { id: c.id, roles: c.roles || {} };
-                            }) });
+                            chartRoles: chartRolesList() });
   }
   function dataHistBytes(entry) { return entry.snap ? entry.snap.length : 96; }
   function dataHistTrim(stack) {
@@ -18759,14 +19386,14 @@
     var t = PROJECT.table;
     return { col: col, row: row, raw: String(t.raw[col][row]), edited: !!t.edited,
              type: t.types[col],
-             roles: JSON.stringify(PROJECT.charts.map(function (c) {
-               return { id: c.id, roles: c.roles || {} };
-             })) };
+             roles: JSON.stringify(chartRolesList()) };
   }
   function dataMarkCell(col, row, label) {
     bigDirtyCol(col);                    // one column is about to change
     try {
-      DATA_UNDO.push({ patch: dataCellPatch(col, row), label: label || "" });
+      var cellStep = { patch: dataCellPatch(col, row), label: label || "" };
+      DATA_UNDO.push(cellStep);
+      noteRolesAfter(cellStep);
       dataHistTrim(DATA_UNDO);
       DATA_REDO.length = 0;
       DATA_LAST_AT = Date.now();
@@ -18774,7 +19401,7 @@
     } catch (e) {}
     if (document.getElementById("ps-data-undo")) syncDataCommandBar();
   }
-  function dataApplyPatch(p) {
+  function dataApplyPatch(p, rolesAfter) {
     var t = PROJECT.table;
     if (!t || !t.raw[p.col] || p.row >= nRows(t)) return;
     bigDirtyCol(p.col);
@@ -18785,13 +19412,7 @@
     // undoing that value has to take the type back with it, and redo has to
     // bring it forward again.
     if (p.type && t.types && (p.col in t.types)) t.types[p.col] = p.type;
-    try {
-      var roles = JSON.parse(p.roles);
-      for (var ri = 0; ri < roles.length; ri++) {
-        var roleChart = chartById(roles[ri].id);
-        if (roleChart) roleChart.roles = roles[ri].roles || {};
-      }
-    } catch (e) {}
+    try { restoreHistoryRoles(JSON.parse(p.roles), rolesAfter); } catch (e) {}
     retype(t, false, [p.col]);
     validateRoles();
     persist();
@@ -18804,7 +19425,9 @@
   function dataMark(label) {
     BIG_DIRTY_ALL = true;                // a whole-table change follows
     try {
-      DATA_UNDO.push({ snap: dataSnapshot(), label: label || "" });
+      var step = { snap: dataSnapshot(), label: label || "" };
+      DATA_UNDO.push(step);
+      noteRolesAfter(step);
       dataHistTrim(DATA_UNDO);
       DATA_REDO.length = 0;
       DATA_LAST_AT = Date.now();
@@ -18819,7 +19442,7 @@
     DATA_UNDO.length = 0; DATA_REDO.length = 0; DATA_ACTION_SEQ++;
     if (document.getElementById("ps-data-undo")) syncDataCommandBar();
   }
-  function dataApply(snapStr) {
+  function dataApply(snapStr, rolesAfter) {
     BIG_DIRTY_ALL = true;
     var t = PROJECT.table, s = JSON.parse(snapStr);
     if (Array.isArray(s.order)) t.order = s.order;
@@ -18847,12 +19470,7 @@
     t.missingTokensByCol = (s.missingTokensByCol &&
       typeof s.missingTokensByCol === "object") ? s.missingTokensByCol : {};
     t.edited = s.edited;
-    if (Array.isArray(s.chartRoles)) {
-      for (var ri = 0; ri < s.chartRoles.length; ri++) {
-        var roleChart = chartById(s.chartRoles[ri].id);
-        if (roleChart) roleChart.roles = s.chartRoles[ri].roles || {};
-      }
-    }
+    restoreHistoryRoles(s.chartRoles, rolesAfter);
     retype(t);
     validateRoles();
     persist();
@@ -18869,13 +19487,16 @@
     var entry = DATA_UNDO[DATA_UNDO.length - 1];
     // The step being undone keeps its name on the way to the redo stack, so
     // Redo can say what it will reapply.
-    DATA_REDO.push(entry.patch
+    var back = entry.patch
       ? { patch: dataCellPatch(entry.patch.col, entry.patch.row), label: entry.label }
-      : { snap: dataSnapshot(), label: entry.label });
+      : { snap: dataSnapshot(), label: entry.label };
+    DATA_REDO.push(back);
     dataHistTrim(DATA_REDO);
     DATA_ACTION_SEQ++;
     DATA_UNDO.pop();
-    if (entry.patch) dataApplyPatch(entry.patch); else dataApply(entry.snap);
+    if (entry.patch) dataApplyPatch(entry.patch, entry.rolesAfter);
+    else dataApply(entry.snap, entry.rolesAfter);
+    noteRolesAfter(back);   // PP-06: the roles as this undo left them
     showToast(entry.label
       ? "Undid " + entry.label
       : "Previous data state restored");
@@ -18885,13 +19506,16 @@
     if (!DATA_REDO.length) return false;
     if (GRID_EDIT) gridCancelEdit();
     var entry = DATA_REDO[DATA_REDO.length - 1];
-    DATA_UNDO.push(entry.patch
+    var fwd = entry.patch
       ? { patch: dataCellPatch(entry.patch.col, entry.patch.row), label: entry.label }
-      : { snap: dataSnapshot(), label: entry.label });
+      : { snap: dataSnapshot(), label: entry.label };
+    DATA_UNDO.push(fwd);
     dataHistTrim(DATA_UNDO);
     DATA_ACTION_SEQ++;
     DATA_REDO.pop();
-    if (entry.patch) dataApplyPatch(entry.patch); else dataApply(entry.snap);
+    if (entry.patch) dataApplyPatch(entry.patch, entry.rolesAfter);
+    else dataApply(entry.snap, entry.rolesAfter);
+    noteRolesAfter(fwd);
     showToast(entry.label
       ? "Redid " + entry.label
       : "Data change reapplied");
@@ -20960,10 +21584,7 @@
         sink.value = "";
         gridFocusSelf();
         if (!text || !GRID_SELECTION || GRID_EDIT) return;
-        var delimiter = text.indexOf("\t") !== -1
-          ? "\t" : sniffDelimiter(text);
-        var matrix = parseDelimitedRows(text, delimiter, true);
-        warnUnclosedPasteQuote();
+        var matrix = gridMatrixFromText(text);
         if (matrix.length) gridApplyMatrix(matrix);
       });
       // A typed character reaches the sink as well as the grid's
@@ -21063,10 +21684,8 @@
         return;
       var text = e.clipboardData.getData("text/plain");
       if (!text) return;
-      var delimiter = text.indexOf("\t") !== -1 ? "\t" : sniffDelimiter(text);
-      var matrix = parseDelimitedRows(text, delimiter, true);
+      var matrix = gridMatrixFromText(text);
       if (!matrix.length) return;
-      warnUnclosedPasteQuote();
       e.preventDefault();
       gridApplyMatrix(matrix);
     });
@@ -22594,7 +23213,8 @@
         nominal: 0, ordinal: 0, continuous: 0, manyLevel: 0, id: 0
       },
       likertLikely: false, likertNumBattery: false, likertK: 0,
-      likertNames: [], repeatedLikely: false, repeatedTimeNames: false
+      likertNames: [], repeatedLikely: false, repeatedTimeNames: false,
+      repeatedNames: []
     };
     if (!t) return summary;
     var signatures = {}, continuousNames = [];
@@ -22686,24 +23306,142 @@
         });
       return names.length >= 2 && !!timeWords[normalized];
     });
+    // The occasion columns themselves (MS-07, Dec 2026 method audit): the
+    // repeated-measures prefill used every numeric column, so Week1, Week2
+    // and Age_years became three occasions of one measure and Age was
+    // tested against Week1 as a paired difference. Only the columns of
+    // one sequential family are occasions; a name with a time word wins,
+    // then the largest family, then the first.
+    summary.repeatedNames = [];
+    repeatedPrefixes.slice().sort(function (a, b) {
+      var ta = timeWords[a.toLowerCase().replace(/[._ \-]+$/, "")] ? 1 : 0;
+      var tb = timeWords[b.toLowerCase().replace(/[._ \-]+$/, "")] ? 1 : 0;
+      if (ta !== tb) return tb - ta;
+      return prefixes[b].length - prefixes[a].length;
+    }).slice(0, 1).forEach(function (prefix) {
+      summary.repeatedNames = prefixes[prefix].slice();
+    });
+    // A battery whose names run Time1, Time2, Time3 may be one rating
+    // asked at three times rather than three questions (MS-07, Dec 2026
+    // method audit): declared ordinal, the same columns lost the
+    // repeated-measures reading that numeric ones kept, because only
+    // continuous names were matched. The wizard now asks.
+    summary.timeBatteryNames = [];
+    if (summary.likertLikely) {
+      var timeFamilies = {};
+      summary.likertNames.forEach(function (name) {
+        var m = /^(.*?)([0-9]+)$/.exec(name);
+        if (!m || !/[A-Za-z]/.test(m[1])) return;
+        if (!timeWords[m[1].toLowerCase().replace(/[._ \-]+$/, "")]) return;
+        (timeFamilies[m[1]] = timeFamilies[m[1]] || []).push(name);
+      });
+      Object.keys(timeFamilies).forEach(function (prefix) {
+        if (timeFamilies[prefix].length >= 2 &&
+            timeFamilies[prefix].length > summary.timeBatteryNames.length)
+          summary.timeBatteryNames = timeFamilies[prefix].slice();
+      });
+    }
+    summary.idDesign = hmcIdDesign(t, summary);
     return summary;
   }
-  function hmcDataRecommendation(summary) {
+  // MS-06 (Dec 2026 method audit): an ID column was set aside as "ignored",
+  // so six people measured Before and After were compared as twelve
+  // independent people (Welch p = .083 where the paired p is .005), and
+  // four people with ten readings each became forty cases. When a selected
+  // ID repeats, the wizard now asks what one row represents. "occasion" is
+  // a selected category the same IDs cross (Before and After); without
+  // one, each ID sits in one group and contributes several rows.
+  function hmcIdDesign(t, summary) {
+    var ids = summary.vars.filter(function (r) { return r.type === "id"; });
+    var cats = summary.vars.filter(function (r) {
+      return r.type === "nominal" || r.type === "ordinal";
+    });
+    for (var k = 0; k < ids.length; k++) {
+      var name = ids[k].name, raw = t.raw[name] || [];
+      var tokens = tableMissingTokens(t, name);
+      var rowsOf = dataMap(), order = [], rows = 0;
+      for (var i = 0; i < raw.length; i++) {
+        var key = raw[i] == null ? "" : String(raw[i]).trim();
+        if (key === "" || tokens[key]) continue;
+        rows++;
+        if (!rowsOf[key]) { rowsOf[key] = []; order.push(key); }
+        rowsOf[key].push(i);
+      }
+      if (order.length < 2 || order.length === rows) continue;
+      var best = null, constant = [];
+      cats.forEach(function (c) {
+        var col = t.columns[c.name] || [], crossed = 0, varies = false;
+        order.forEach(function (unit) {
+          var seen = {}, levels = 0;
+          rowsOf[unit].forEach(function (r) {
+            var v = col[r];
+            if (v == null || v === "") return;
+            if (!seen[String(v)]) { seen[String(v)] = 1; levels++; }
+          });
+          if (levels >= 2) { crossed++; varies = true; }
+        });
+        if (!varies) constant.push(c.name);
+        else if (crossed >= 2 && c.levels >= 2 && c.levels <= 12 &&
+                 (!best || crossed > best.crossed))
+          best = { name: c.name, crossed: crossed, levels: c.levels };
+      });
+      var nums = summary.vars.filter(function (r) {
+        return r.type === "continuous";
+      }).map(function (r) { return r.name; });
+      return { id: name, rows: rows, units: order.length,
+               occasion: best ? best.name : null,
+               occasionLevels: best ? best.levels : 0,
+               crossed: best ? best.crossed : 0,
+               between: constant, values: nums };
+    }
+    return null;
+  }
+  function hmcDataRecommendation(summary, design) {
     var cat = summary.counts.nominal + summary.counts.ordinal;
     var num = summary.counts.continuous;
     var warning = summary.counts.manyLevel || summary.counts.id
       ? "ID variables and categorical variables with more than 20 levels are ignored when matching chart roles."
       : "";
+    design = design || {};
     function choice(id, note) { return { id: id, note: note }; }
     if (!summary.vars.length)
       return { primary: null, alternative: null, warning: warning };
+    // MS-06: the user said each row is one case at one occasion, so the
+    // comparison is paired and the long table needs one row per case.
+    var idd = summary.idDesign;
+    if (idd && idd.occasion && design.row === "occasion")
+      return { primary: choice("rm",
+        "each " + idd.id + " was measured at more than one " + idd.occasion +
+        ", so each case is compared with itself rather than with other cases."),
+        alternative: null,
+        warning: summary.counts.manyLevel
+          ? "Categorical variables with more than 20 levels are ignored when matching chart roles." : "",
+        reshape: { id: idd.id, occasion: idd.occasion,
+                   value: idd.values[0] || null,
+                   between: idd.between.slice(), values: idd.values.slice() } };
+    // MS-06: several readings per case. The case is the unit, so its
+    // readings are averaged before any between-case comparison.
+    if (idd && !idd.occasion && design.row === "repeat")
+      return { primary: null, alternative: null, warning: "",
+               unitMeans: { id: idd.id, units: idd.units, rows: idd.rows } };
     if (summary.likertLikely) {
       var battery = summary.likertNames.join(", ");
+      // MS-07: one rating asked at several times is a repeated measure,
+      // whether its columns are declared ordinal or numeric.
+      if (design.timing === "time" && summary.timeBatteryNames.length >= 2)
+        return { primary: choice("rm",
+          hmcNameList(summary.timeBatteryNames) + " are one rating recorded at " +
+          hmcCountWord(summary.timeBatteryNames.length) + " times, so each case's ratings are " +
+          "compared with its own."),
+          alternative: choice("likert",
+            "you want the spread of answers at each time rather than a test of change."),
+          warning: warning, batteryNames: summary.timeBatteryNames.slice(),
+          occasionNames: summary.timeBatteryNames.slice() };
       var primaryLikert = choice("likert",
         battery + " share the same " + summary.likertK +
         "-point response scale, which is the pattern expected for a survey battery.");
       var altLikert = null;
-      if (summary.repeatedTimeNames)
+      if (summary.repeatedTimeNames && design.timing !== "items")
         altLikert = choice("rm",
           "those columns are the same rating recorded at different times or sessions.");
       else if (num === 2)
@@ -22734,7 +23472,8 @@
     if (num === 2) {
       if (summary.repeatedLikely)
         return { primary: choice("rm",
-          "The two numeric columns have sequential names, suggesting the same measure at two occasions."),
+          "The two numeric columns have sequential names, suggesting the same measure at two occasions. " +
+          "Use it when they record the same quantity, on the same scale, for the same cases."),
           alternative: choice("scatter",
             "they are different measurements and the relationship between them is the question."),
           warning: warning };
@@ -22745,12 +23484,26 @@
         warning: warning };
     }
     if (num >= 3) {
-      if (summary.repeatedLikely || cat >= 1)
+      // MS-07: only a sequence of names suggests occasions. A grouping
+      // variable says nothing about whether Height, Weight and Age measure
+      // the same quantity, and it used to tip them into Repeated Measures.
+      if (summary.repeatedLikely) {
+        var occ = summary.repeatedNames.length >= 2 ? summary.repeatedNames : [];
         return { primary: choice("rm",
-          "Several numeric columns appear to be repeated occasions" +
-          (cat ? ", with a categorical variable available for between-group comparison." : ".")),
+          (occ.length ? hmcNameList(occ) + " have sequential names, suggesting one measure at " +
+            hmcCountWord(occ.length) + " occasions" : "Several numeric columns appear to be repeated occasions") +
+          (cat ? ", with a categorical variable available for between-group comparison. " : ". ") +
+          "Use it when they record the same quantity, on the same scale, for the same cases."),
           alternative: choice("corr",
             "the numeric columns are different measurements whose pairwise relationships matter."),
+          warning: warning };
+      }
+      if (cat >= 1)
+        return { primary: choice("corr",
+          "These numeric variables have unrelated names, so they read as different measurements, " +
+          "and their pairwise relationships are the natural summary."),
+          alternative: choice("rm",
+            "the columns are one measure recorded at different times or conditions, on the same scale."),
           warning: warning };
       return { primary: choice("corr",
         "Several numeric variables with no grouping variable are naturally summarized in a correlation matrix."),
@@ -22843,6 +23596,14 @@
       omitted = omitted.concat(cats.map(function (r) { return r.name; }));
     if (cap.num === 0 && nums.length)
       omitted = omitted.concat(nums.map(function (r) { return r.name; }));
+    if (result.module === "rmplotbuilder") {
+      var occ = hmcRmOccasions(summary, recommendation);
+      var restCats = cats.filter(function (r) { return occ.indexOf(r.name) === -1; });
+      omitted = restCats.slice(1).map(function (r) { return r.name; })
+        .concat(nums.filter(function (r) {
+          return occ.indexOf(r.name) === -1;
+        }).map(function (r) { return r.name; }));
+    }
     if (result.module === "likertplotbuilder" &&
         recommendation && recommendation.batteryNames) {
       omitted = summary.vars.filter(function (r) {
@@ -22875,6 +23636,31 @@
     }
     body.appendChild(progress);
   }
+  // MS-07: the matched occasion columns when the names show a sequence,
+  // otherwise every numeric column (the user said they are occasions).
+  function hmcOccasionNames(summary, nums) {
+    var rep = summary && Array.isArray(summary.repeatedNames)
+      ? summary.repeatedNames.filter(function (n) { return nums.indexOf(n) !== -1; }) : [];
+    return rep.length >= 2 ? rep : nums.slice();
+  }
+  // The occasions an RM recommendation uses: the ones it named (a timing
+  // battery may be ordinal), else the matched numeric family.
+  function hmcRmOccasions(summary, recommendation) {
+    if (recommendation && Array.isArray(recommendation.occasionNames) &&
+        recommendation.occasionNames.length >= 2)
+      return recommendation.occasionNames.slice();
+    return hmcOccasionNames(summary, hmcRecordsByKind(summary, "num").map(function (r) {
+      return r.name;
+    }));
+  }
+  function hmcCountWord(k) {
+    return ["zero", "one", "two", "three", "four", "five", "six", "seven",
+            "eight", "nine", "ten"][k] || String(k);
+  }
+  function hmcNameList(names) {
+    if (names.length <= 1) return names.join("");
+    return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+  }
   function hmcRolesForRecommendation(moduleKey, summary, recommendation) {
     var cats = hmcRecordsByKind(summary, "cat").map(function (r) {
       return r.name;
@@ -22895,8 +23681,12 @@
       return { xvar: nums[0] || "", yvar: nums[1] || "",
         groupVar: cats[0] || "", facetVar: cats[1] || "" };
     if (moduleKey === "corrplotbuilder") return { vars: nums.slice() };
-    if (moduleKey === "rmplotbuilder")
-      return { measures: nums.slice(), betweenVar: cats[0] || "" };
+    if (moduleKey === "rmplotbuilder") {
+      var occNames = hmcRmOccasions(summary, recommendation);
+      return { measures: occNames, betweenVar: cats.filter(function (c) {
+        return occNames.indexOf(c) === -1;
+      })[0] || "" };
+    }
     if (moduleKey === "likertplotbuilder") {
       var items = recommendation && recommendation.batteryNames &&
         recommendation.batteryNames.length
@@ -23089,6 +23879,358 @@
     wrapper.appendChild(card);
     root.appendChild(wrapper);
   }
+  // ---- MS-06/07 design questions (Dec 2026 method audit; Torry, Dec 13
+  // 2026: "Ask about repeated IDs"). Column types cannot say what a row
+  // is, or whether Time1..Time3 are one question asked three times, and
+  // the wrong guess changes the test (Welch p = .083 for six people
+  // measured twice, where the paired p is .005). So the wizard asks, and
+  // the recommendation waits for the answer. Answers are keyed by the
+  // design they describe and cleared each time the guide opens.
+  var HMC_ANSWERS = {};
+  function hmcDesignQuestions(summary) {
+    var out = [], d = summary.idDesign;
+    if (d && d.occasion) {
+      out.push({ kind: "row",
+        key: ["row", d.id, d.occasion, d.rows, d.units].join("\u001f"),
+        prompt: "What does one row represent?",
+        detail: d.id + " repeats: " + d.rows + " rows hold " + d.units +
+          " different " + d.id + " values, and the same " + d.id +
+          " appears under more than one " + d.occasion + ".",
+        options: [
+          { value: "occasion", title: "One " + d.id + " at one " + d.occasion,
+            detail: "The same cases were measured at each " + d.occasion +
+              ", so the comparison is paired: each case is compared with itself." },
+          { value: "independent", title: "A different case in each row",
+            detail: d.id + " does not mark one case measured more than once, " +
+              "so the " + d.occasion + " groups are independent samples." }
+        ] });
+    } else if (d) {
+      out.push({ kind: "row",
+        key: ["row", d.id, d.rows, d.units].join("\u001f"),
+        prompt: "What does one row represent?",
+        detail: d.id + " repeats: " + d.rows + " rows hold " + d.units +
+          " different " + d.id + " values" + (d.between.length
+            ? ", and each " + d.id + " stays in one " + d.between[0] + " group" : "") + ".",
+        options: [
+          { value: "repeat", title: "One of several readings from the same " + d.id,
+            detail: "Each " + d.id + " is the unit: " + d.units + " cases, not " +
+              d.rows + ". Its readings are averaged so it counts once." },
+          { value: "independent", title: "A different case in each row",
+            detail: "Each row is its own independent case, and the rows are analyzed as they are." }
+        ] });
+    }
+    if (summary.likertLikely && summary.timeBatteryNames &&
+        summary.timeBatteryNames.length >= 2) {
+      var names = summary.timeBatteryNames;
+      out.push({ kind: "timing", key: ["timing"].concat(names).join("\u001f"),
+        prompt: "Are " + hmcNameList(names) + " one question asked at different times?",
+        detail: "They share one response scale, and their names run in a time sequence.",
+        options: [
+          { value: "time", title: "The same rating at different times",
+            detail: "Each case answered once per occasion, so its ratings are compared over time." },
+          { value: "items", title: "Different questions",
+            detail: "They are separate survey items on one scale, summarized as a battery." }
+        ] });
+    }
+    return out;
+  }
+  function hmcRenderDesignQuestion(root, q) {
+    var box = mkEl("section", "ps-hmc-design");
+    box.setAttribute("data-hmc-question", q.kind);
+    box.appendChild(mkEl("h4", "ps-hmc-design-q", q.prompt));
+    box.appendChild(mkEl("p", "ps-hmc-design-copy", q.detail));
+    var options = mkEl("div", "ps-hmc-options");
+    q.options.forEach(function (opt) {
+      var b = mkEl("button", "ps-hmc-option");
+      b.type = "button";
+      b.setAttribute("data-hmc-answer", opt.value);
+      b.setAttribute("aria-pressed", String(HMC_ANSWERS[q.key] === opt.value));
+      var copy = mkEl("span", "");
+      copy.appendChild(mkEl("strong", "", opt.title));
+      copy.appendChild(mkEl("span", "", opt.detail));
+      b.appendChild(copy);
+      b.appendChild(mkEl("b", "", HMC_ANSWERS[q.key] === opt.value ? "✓" : "›"));
+      b.addEventListener("click", function () {
+        HMC_ANSWERS[q.key] = opt.value;
+        renderHelpMeChoose();
+        var again = document.querySelector('[data-hmc-question="' + q.kind +
+          '"] [data-hmc-answer="' + opt.value + '"]');
+        if (again) try { again.focus({ preventScroll: true }); } catch (e) {}
+      });
+      options.appendChild(b);
+    });
+    box.appendChild(options);
+    root.appendChild(box);
+  }
+  // The paired reading of a long table: Repeated Measures needs one row per
+  // case with a column per occasion, which is what Reshape builds. The
+  // dialog shows the result before anything changes, and one undo restores
+  // the long table; the chart is started from the new columns.
+  var HMC_RESHAPE_NEXT = null;
+  function hmcRenderReshapeCard(root, recommendation) {
+    var r = recommendation.reshape, result = HMC_RESULTS.rm;
+    var wrapper = mkEl("div", "ps-hmc-data-result");
+    var card = mkEl("section", "ps-hmc-result");
+    var head = mkEl("div", "ps-hmc-result-head");
+    var rIcon = mkEl("span", "ps-hmc-result-icon");
+    rIcon.innerHTML = moduleThumb(result.module) ||
+      escHtml(MODULE_GUIDE[result.module].icon);
+    head.appendChild(rIcon);
+    var title = mkEl("div", "");
+    title.appendChild(mkEl("div", "ps-hmc-result-label", "Recommended analysis"));
+    title.appendChild(mkEl("h3", "", result.label));
+    head.appendChild(title);
+    card.appendChild(head);
+    var content = mkEl("div", "ps-hmc-result-body");
+    var why = mkEl("p", "ps-hmc-why");
+    why.appendChild(mkEl("strong", "", "Why this fits: "));
+    why.appendChild(document.createTextNode(recommendation.primary.note));
+    content.appendChild(why);
+    content.appendChild(mkEl("p", "ps-hmc-requirement",
+      "This table has one row per measurement. Repeated Measures needs one row per " +
+      r.id + ", with a column for each " + r.occasion + (r.value
+        ? " holding " + r.value : "") + ". Reshaping replaces the project table " +
+      "in one step that undo reverses, and shows the result before anything changes."));
+    if (!r.value)
+      content.appendChild(mkEl("div", "ps-hmc-warning",
+        "Add the numeric measurement to your selection, or pick it in the next step."));
+    else if (r.values.length > 1)
+      content.appendChild(mkEl("div", "ps-hmc-warning",
+        "A reshape takes one measurement at a time: " + r.value + " first. " +
+        hmcNameList(r.values.slice(1)) + " can be reshaped afterwards."));
+    var go = mkEl("button", "ps-btn ps-primary",
+      "Reshape to one row per " + r.id + "…");
+    go.type = "button";
+    go.setAttribute("data-hmc-reshape", r.id);
+    go.addEventListener("click", function () {
+      if (PS_FLUSH_PENDING_OPTS) PS_FLUSH_PENDING_OPTS();
+      var target = HMC_TARGET_ID;
+      HMC_RESHAPE_NEXT = { id: r.id, occasion: r.occasion, value: r.value,
+                           between: r.between.slice(), target: target };
+      hideHelpMeChoose();
+      openReshapeDialog({ id: r.id, occ: r.occasion, val: r.value });
+    });
+    content.appendChild(go);
+    card.appendChild(content);
+    wrapper.appendChild(card);
+    root.appendChild(wrapper);
+  }
+  // After the reshape the wizard's answer is carried out: a Repeated
+  // Measures chart on the new occasion columns, the between-groups
+  // variable kept when it was constant within each case.
+  function hmcAfterReshape(res, idCol, occCol, valCol) {
+    var next = HMC_RESHAPE_NEXT;
+    HMC_RESHAPE_NEXT = null;
+    if (!next || next.id !== idCol || next.occasion !== occCol ||
+        (next.value && next.value !== valCol)) return "";
+    var t = PROJECT.table;
+    var wide = res.header.slice(res.header.length - res.occasions).filter(function (n) {
+      return t.order.indexOf(n) !== -1;
+    });
+    if (wide.length < 2) return "";
+    var between = next.between.filter(function (n) {
+      return t.order.indexOf(n) !== -1 &&
+        (t.types[n] === "nominal" || t.types[n] === "ordinal");
+    })[0] || "";
+    var target = next.target ? chartById(next.target) : null;
+    if (target && hmcPristineChart(target) && PROJECT.activeChart === target.id &&
+        appWorkspace() === "chart") {
+      target.module = "rmplotbuilder";
+      bumpSnapEpoch();
+    } else addChart("rmplotbuilder");
+    var chart = target && target.module === "rmplotbuilder" &&
+      PROJECT.activeChart === target.id ? target : activeChart();
+    chart.roles.rmplotbuilder = { measures: wide, betweenVar: between };
+    validateRoles();
+    persist();
+    syncAll();
+    render();
+    return "Repeated Measures started on " + hmcNameList(wide);
+  }
+  // Several readings per case: one row per case, averaging each numeric
+  // column within it. Columns that are constant within every case are
+  // kept; any other column cannot be summarized by one value per case and
+  // is left out, by name. Excluded values stay excluded, and missing
+  // labels, declared levels and filters on kept columns carry over, as in
+  // Reshape (DI-10/11).
+  function computeUnitMeans(t, idCol) {
+    var n = nRows(t), i;
+    var idRaw = t.raw[idCol] || [], idTokens = tableMissingTokens(t, idCol);
+    var units = [], rowsOf = dataMap(), skipped = 0;
+    for (i = 0; i < n; i++) {
+      var key = idRaw[i] == null ? "" : String(idRaw[i]).trim();
+      if (key === "" || idTokens[key]) { skipped++; continue; }
+      if (!rowsOf[key]) { rowsOf[key] = []; units.push(key); }
+      rowsOf[key].push(i);
+    }
+    if (units.length < 2)
+      return { problem: { text: idCol + " needs at least two different values." } };
+    var header = [idCol], kinds = {}, averaged = [], dropped = [];
+    t.order.forEach(function (c) {
+      if (c === idCol) return;
+      var tok = tableMissingTokens(t, c), varies = false;
+      var numeric = t.types[c] === "continuous" && colStoresNumbers(t, c);
+      for (var u = 0; u < units.length && !varies; u++) {
+        var first = null, rs = rowsOf[units[u]];
+        for (var k = 0; k < rs.length; k++) {
+          var cr = t.raw[c][rs[k]] == null ? "" : String(t.raw[c][rs[k]]).trim();
+          if (cr === "" || tok[cr]) continue;
+          var ck = numeric && isFinite(Number(cr)) ? String(Number(cr)) : cr;
+          if (first == null) first = ck;
+          else if (ck !== first) { varies = true; break; }
+        }
+      }
+      if (!varies) { kinds[c] = "carry"; header.push(c); }
+      else if (numeric) { kinds[c] = "mean"; header.push(c); averaged.push(c); }
+      else { kinds[c] = "drop"; dropped.push(c); }
+    });
+    var rows = [], excludedOut = {};
+    function markExcl(col, r) { (excludedOut[col] = excludedOut[col] || {})[r] = true; }
+    for (var ui = 0; ui < units.length; ui++) {
+      var rs2 = rowsOf[units[ui]], row = [units[ui]];
+      for (var h = 1; h < header.length; h++) {
+        var col = header[h], tok2 = tableMissingTokens(t, col), out = "", outExcl = false;
+        if (kinds[col] === "carry") {
+          var exclRaw = null;
+          for (var q = 0; q < rs2.length; q++) {
+            var raw = t.raw[col][rs2[q]] == null ? "" : String(t.raw[col][rs2[q]]);
+            if (raw.trim() === "" || tok2[raw.trim()]) continue;
+            if (!isExcluded(t, col, rs2[q])) { out = raw; exclRaw = null; break; }
+            if (exclRaw == null) exclRaw = raw;
+          }
+          if (out === "" && exclRaw != null) { out = exclRaw; outExcl = true; }
+        } else {
+          var inc = [], exc = [];
+          for (var q2 = 0; q2 < rs2.length; q2++) {
+            var r2 = rs2[q2], typed = t.columns[col][r2];
+            var raw2 = t.raw[col][r2] == null ? "" : String(t.raw[col][r2]).trim();
+            if (isExcluded(t, col, r2)) {
+              var xv = typed != null ? typed
+                : (raw2 !== "" && !tok2[raw2] && isFinite(Number(raw2)) ? Number(raw2) : null);
+              if (xv != null) exc.push(xv);
+            } else if (typed != null && isFinite(typed)) inc.push(typed);
+          }
+          var use = inc.length ? inc : exc;
+          if (use.length) {
+            var sum = 0;
+            for (var m = 0; m < use.length; m++) sum += use[m];
+            // 15 significant digits: the mean of 1.00..1.09 is 1.045, not
+            // the 1.0450000000000002 a running sum leaves.
+            out = String(Number((sum / use.length).toPrecision(15)));
+            outExcl = !inc.length;
+          }
+        }
+        row.push(out);
+        if (outExcl) markExcl(col, ui);
+      }
+      rows.push(row);
+    }
+    var types = {}, declared = {}, byCol = {}, anyDeclared = false;
+    header.forEach(function (c) {
+      types[c] = t.types[c];
+      if (t.declaredLevels && t.declaredLevels[c]) {
+        declared[c] = t.declaredLevels[c].slice(); anyDeclared = true;
+      }
+      if (hasColumnTokens(t, c)) byCol[c] = columnTokenList(t, c).slice();
+    });
+    var keptFilters = [], droppedFilters = [];
+    (Array.isArray(t.filters) ? t.filters : []).forEach(function (f) {
+      if (!f) return;
+      if (kinds[f.col] === "carry" || f.col === idCol) keptFilters.push(Object.assign({}, f));
+      else droppedFilters.push(f.col);
+    });
+    var notes = [];
+    if (averaged.length) notes.push(hmcNameList(averaged) + " averaged within each " + idCol);
+    if (dropped.length)
+      notes.push(hmcNameList(dropped) + (dropped.length === 1 ? " varies" : " vary") +
+        " within a " + idCol + " and " + (dropped.length === 1 ? "is" : "are") + " left out");
+    if (skipped)
+      notes.push(skipped + " row" + (skipped === 1 ? "" : "s") + " without an " + idCol + " left out");
+    if (keptFilters.length)
+      notes.push("the filter on " + keptFilters.map(function (f) { return f.col; })
+        .filter(function (v, k, a) { return a.indexOf(v) === k; }).join(", ") + " still applies");
+    if (droppedFilters.length)
+      notes.push("the filter on " + droppedFilters.filter(function (v, k, a) {
+        return a.indexOf(v) === k; }).join(", ") + " cannot apply to the averaged " +
+        "table and is removed");
+    return { header: header, rows: rows, notes: notes, units: units.length,
+             rowsIn: n - skipped, averaged: averaged, dropped: dropped,
+             types: types, declaredLevels: anyDeclared ? declared : null,
+             excluded: excludedOut,
+             missingTokens: Array.isArray(t.missingTokens) ? t.missingTokens.slice() : null,
+             missingTokensByCol: byCol, filters: keptFilters };
+  }
+  function installDerivedTable(res) {
+    var t = PROJECT.table;
+    PROJECT.table = buildTable(t.name, res.header, res.rows, res.types,
+                               res.declaredLevels, res.excluded,
+                               res.missingTokens);
+    var nt = PROJECT.table, needRetype = false;
+    if (res.missingTokensByCol && Object.keys(res.missingTokensByCol).length) {
+      nt.missingTokensByCol = dataMap();
+      for (var mk in res.missingTokensByCol)
+        nt.missingTokensByCol[mk] = res.missingTokensByCol[mk];
+      needRetype = true;
+    }
+    if (res.filters && res.filters.length) { nt.filters = res.filters; needRetype = true; }
+    if (needRetype) retype(nt);
+    PROJECT.table.edited = true;
+    GRID_NATURAL_WIDTHS = dataMap();
+    gridResetColumnView();
+    gridClearSelection(false);
+    validateRoles();
+    CHART_SNAPS = {};
+    persist();
+    syncAll();
+    render();
+  }
+  function applyUnitMeans(idCol) {
+    var res = computeUnitMeans(PROJECT.table, idCol);
+    if (res.problem) { showToast(res.problem.text, true); return null; }
+    dataMark("averaging to one row per " + idCol);
+    installDerivedTable(res);
+    showToast("Averaged to one row per " + idCol + ": " + res.units + " rows from " +
+      res.rowsIn + (res.notes.length ? " · " + res.notes.join(" · ") : "") +
+      " · one undo restores every reading");
+    return res;
+  }
+  function hmcRenderUnitMeansCard(root, info) {
+    var wrapper = mkEl("div", "ps-hmc-data-result");
+    var card = mkEl("section", "ps-hmc-result");
+    var head = mkEl("div", "ps-hmc-result-head");
+    var title = mkEl("div", "");
+    title.appendChild(mkEl("div", "ps-hmc-result-label", "Before charting"));
+    title.appendChild(mkEl("h3", "", "One row per " + info.id));
+    head.appendChild(title);
+    card.appendChild(head);
+    var content = mkEl("div", "ps-hmc-result-body");
+    var why = mkEl("p", "ps-hmc-why");
+    why.appendChild(mkEl("strong", "", "Why: "));
+    why.appendChild(document.createTextNode(info.units + " " + info.id +
+      " values contribute " + info.rows + " rows. Counted as separate cases, " +
+      "readings from one " + info.id + " would be treated as independent evidence " +
+      "and overstate the sample. Averaging gives each " + info.id + " one row: " +
+      "the mean of each numeric column that varies within it, and the columns that do not."));
+    content.appendChild(why);
+    content.appendChild(mkEl("p", "ps-hmc-requirement",
+      "The guide then recommends a chart for the averaged table. Undo restores every " +
+      "reading. When the variation between readings is itself of interest, a model that " +
+      "accounts for clustering, such as a mixed model, is the fuller analysis."));
+    var go = mkEl("button", "ps-btn ps-primary", "Average to one row per " + info.id);
+    go.type = "button";
+    go.setAttribute("data-hmc-unit-means", info.id);
+    go.addEventListener("click", function () {
+      if (PS_FLUSH_PENDING_OPTS) PS_FLUSH_PENDING_OPTS();
+      if (!applyUnitMeans(info.id)) return;
+      var t = PROJECT.table;
+      HMC_SELECTED = HMC_SELECTED.filter(function (n) { return t.order.indexOf(n) !== -1; });
+      renderHelpMeChoose();
+    });
+    content.appendChild(go);
+    card.appendChild(content);
+    wrapper.appendChild(card);
+    root.appendChild(wrapper);
+  }
   function renderHmcVariables(body) {
     var t = PROJECT.table;
     var layout = mkEl("div", "ps-hmc-variable-layout");
@@ -23172,10 +24314,28 @@
           (record.levels ? ", " + record.levels + " levels" : "")));
       });
       recommendationPanel.appendChild(detected);
+      // Design questions first (MS-06/07); the recommendation waits.
+      var questions = hmcDesignQuestions(summary), design = {}, waiting = false;
+      for (var qi = 0; qi < questions.length && !waiting; qi++) {
+        hmcRenderDesignQuestion(recommendationPanel, questions[qi]);
+        if (HMC_ANSWERS[questions[qi].key])
+          design[questions[qi].kind] = HMC_ANSWERS[questions[qi].key];
+        else waiting = true;
+      }
+      if (waiting) {
+        layout.appendChild(recommendationPanel);
+        body.appendChild(layout);
+        return;
+      }
+      recommendation = hmcDataRecommendation(summary, design);
       if (recommendation.warning)
         recommendationPanel.appendChild(mkEl("div", "ps-hmc-warning",
           recommendation.warning));
-      if (recommendation.primary) {
+      if (recommendation.unitMeans)
+        hmcRenderUnitMeansCard(recommendationPanel, recommendation.unitMeans);
+      else if (recommendation.reshape)
+        hmcRenderReshapeCard(recommendationPanel, recommendation);
+      else if (recommendation.primary) {
         hmcRenderDataResult(recommendationPanel,
           recommendation.primary.id, recommendation.primary.note, false,
           summary, recommendation);
@@ -23338,6 +24498,7 @@
       PROJECT.activeChart === targetChartId && hmcPristineChart(target) ? targetChartId : null;
     HMC_PATH = ["root"];
     HMC_FILTER = "";
+    HMC_ANSWERS = {};
     if (seedCols && seedCols.length) {
       // t4-32 handoff: an ARMED New chart's Help-me-choose card carries the
       // selection into the wizard's own variables box, so the wizard
@@ -23664,7 +24825,9 @@
           }
       }
     var restore = function () {
-      if (chartById(removed.id)) return;
+      // The exact document is back already (by another route), or its id
+      // is held by a different one: either way there is nothing to put back.
+      if (chartById(removed.id)) return false;
       if (blankId) {
         var bdoc = chartById(blankId);
         // Pristine = no ACTUAL assignments: rolesFor() lazily
@@ -23696,7 +24859,11 @@
     var closeOp = (opts && opts.noHistory) ? null
       : pushChartOp(isLayoutTab(removed) ? "the deleted layout"
                                          : "the deleted chart",
-          restore, function () { closeChart(removed.id, { noHistory: true }); });
+          restore, function () {
+            // Redo deletes THIS document and nothing that shares its id.
+            if (chartById(removed.id) !== removed) return false;
+            closeChart(removed.id, { noHistory: true });
+          });
     // The reopen list outlives the 20-op undo cap on its own 10-doc cap.
     // A REDO of this delete (noHistory) revives the existing record via
     // the absent-filter instead of stacking a duplicate.
@@ -23718,6 +24885,10 @@
   function duplicateDocument(id) {
     var source = chartById(id);
     if (!source) return;
+    // PP-03: commit the source's queued edits before cloning it. Without
+    // this the copy was taken from the pre-edit document and the queue was
+    // then dropped by the switch to the copy, so both lost the edit.
+    settlePendingEdits();
     var copy = JSON.parse(JSON.stringify(source));
     copy.id = (isLayoutTab(source) ? newLayout() : newChart()).id;
     copy.name = source.name + " copy";
@@ -39790,9 +40961,21 @@
     if (!c || isLayoutTab(c)) return [];
     var mod = c.module, rr = rolesFor(mod) || {}, out = [];
     var t = PROJECT.table;
+    // RP-07/RP-08 (reporting audit, Dec 2026): describe what the chart
+    // actually draws, read from the payload it was drawn from, not only the
+    // stored settings: error bars that are hidden, impossible (one value per
+    // cell) or never drawn for this chart type are not claimed, and roles a
+    // chart type ignores (a pie's group and panel) are not listed as splits.
+    var drawn = null;
+    try { var bp = buildPayload(); drawn = bp && bp.payload; } catch (eP) { drawn = null; }
+    var gtDrawn = drawn && typeof drawn.graphType === "string" ? drawn.graphType : "";
+    var pieLike = mod === "freqplotbuilder" && /^(pie|donut)$/.test(gtDrawn);
+    var paretoLike = mod === "freqplotbuilder" && gtDrawn === "pareto";
     out.push(["Analysis", MODULES[mod] ? MODULES[mod].label : mod]);
     var defs = (MODULES[mod] || {}).roles || [];
     for (var i = 0; i < defs.length; i++) {
+      if ((pieLike || paretoLike) && defs[i].key === "groupVar") continue;
+      if (pieLike && defs[i].key === "facetVar") continue;
       var v = rr[defs[i].key];
       if (Array.isArray(v)) { if (v.length) out.push([defs[i].label, v.join(", ")]); }
       else if (v) out.push([defs[i].label, String(v)]);
@@ -39808,15 +40991,29 @@
     var SUMMARY = { mean: "Mean", median: "Median" };
     var ERRBAR = { se: "Standard error", sd: "Standard deviation",
                    ci95: "95% confidence interval",
-                   ci99: "99% confidence interval", none: "None" };
+                   ci99: "99% confidence interval",
+                   ci95c: "Difference-adjusted 95% interval (for comparing two means)",
+                   none: "None" };
     if (mod === "plotbuilder" || mod === "rmplotbuilder") {
       var sf = setting("summaryFunc");
-      if (sf) out.push(["Summary", SUMMARY[sf] || sf]);
+      var gtS = gtDrawn || setting("graphType") || "bar";
+      // Only bars, lines and dots draw a summary with error bars. A box
+      // plot draws medians, quartiles and whiskers whatever the settings.
+      var summaryChart = /^(bar|line|dot)$/.test(gtS);
+      if (gtS === "box") out.push(["Summary", "Median, quartiles and whiskers (box plot)"]);
+      else if (summaryChart && sf) out.push(["Summary", SUMMARY[sf] || sf]);
       var eb = setting("errorBarType");
-      if (eb) out.push(["Error bars", ERRBAR[eb] || eb]);
+      var hiddenEls = drawn && Array.isArray(drawn.hiddenElements) ? drawn.hiddenElements : [];
+      var anyWidth = !drawn || !Array.isArray(drawn.bars) || drawn.bars.some(function (b) {
+        return b && typeof b.se === "number" && b.se > 0 && (b.n == null || b.n >= 2);
+      });
+      var ebShown = summaryChart && eb && eb !== "none" && sf !== "median" &&
+        hiddenEls.indexOf("errorBars") === -1 && anyWidth;
+      if (ebShown) out.push(["Error bars", ERRBAR[eb] || eb]);
+      else if (summaryChart && eb) out.push(["Error bars", "None drawn"]);
       // The correction is only meaningful when error bars are drawn, and
       // only Repeated Measures has one.
-      if (mod === "rmplotbuilder" && eb && eb !== "none") {
+      if (mod === "rmplotbuilder" && ebShown) {
         var em = setting("errorBarMethod");
         if (em) out.push(["Error-bar method", em === "within"
           ? "Within-subject (Cousineau-Morey)" : "Between-subjects"]);
@@ -39828,7 +41025,13 @@
     }
     if (mod === "freqplotbuilder") {
       var fs2 = setting("freqStat");
-      if (fs2) out.push(["Statistic", fs2.charAt(0).toUpperCase() + fs2.slice(1)]);
+      var fillOn = !pieLike && !paretoLike && rr.groupVar &&
+        (setting("freqPosition") === "fill") && gtDrawn !== "pie";
+      if (fillOn)
+        out.push(["Statistic", "Percent within each " + rr["var"] +
+          " category (each bar stacked to 100%)"]);
+      else if (fs2) out.push(["Statistic", fs2.charAt(0).toUpperCase() + fs2.slice(1)]);
+      if (drawn && drawn.freqPooledNote) out.push(["Pooled", drawn.freqPooledNote.replace(/^Pooled across /, "across ")]);
     }
     var rows = t ? nRows(t) : 0;
     var kept = (t && t.filterMask) ? rows - filteredRowCount(t) : rows;
@@ -39839,11 +41042,18 @@
     var excl = t ? dataExclusionCount(t) : 0;
     if (excl) out.push(["Excluded by hand",
       excl + " cell" + (excl === 1 ? "" : "s")]);
+    if (drawn && drawn.missingNote) out.push(["Missing data", drawn.missingNote]);
+    // PUB-07 (publication audit, Dec 2026): what the figure's p-values,
+    // stars and intervals are - tests, raw or adjusted and over which
+    // family, tail, significance key - from the engine that drew them.
+    // Only the chart on screen has a live engine to ask.
+    var statsNote = "";
     try {
-      var built = buildPayload();
-      if (built && built.payload && built.payload.missingNote)
-        out.push(["Missing data", built.payload.missingNote]);
-    } catch (e) {}
+      var hostS = hostEl();
+      if (c === activeChartTab() && hostS && typeof hostS.__gb2_statsNote === "function")
+        statsNote = String(hostS.__gb2_statsNote() || "").trim();
+    } catch (eSn) { statsNote = ""; }
+    if (statsNote) out.push(["Statistics", statsNote]);
     out.push(["Drawn with", "Pandion Plots " + APP_VERSION]);
     return out;
   }
@@ -39855,12 +41065,13 @@
     var bits = [];
     for (var i = 0; i < p.length; i++) {
       // The missing-data note is already a sentence of its own and reads
-      // badly folded into a list.
-      if (p[i][0] === "Missing data") continue;
+      // badly folded into a list; so are the statistics sentences.
+      if (p[i][0] === "Missing data" || p[i][0] === "Statistics") continue;
       bits.push(p[i][0] + ": " + p[i][1]);
     }
     var miss = p.filter(function (r) { return r[0] === "Missing data"; })[0];
-    return bits.join(". ") + "." + (miss ? " " + miss[1] + "." : "");
+    var stat = p.filter(function (r) { return r[0] === "Statistics"; })[0];
+    return bits.join(". ") + "." + (miss ? " " + miss[1] + "." : "") + (stat ? " " + stat[1] : "");
   }
   function chartStatusText(c) {
     var label = MODULES[c.module] ? MODULES[c.module].label : "Chart";
@@ -39911,7 +41122,13 @@
       var group = bar.group == null ? "" : String(bar.group);
       // Never infer participants by dividing measurements. A future
       // payload without identities can still report measurements honestly.
-      if (!Array.isArray(ids) || ids.length !== bar.n ||
+      // A cell built from the eligible data keeps the excluded entries in
+      // its lists (for their markers) but not in n.
+      var hiddenHere = 0;
+      if (bar.statsExcludeHidden && Array.isArray(ids))
+        for (var hj = 0; hj < ids.length; hj++)
+          if (excluded[JSON.stringify([cat, group, hj])]) hiddenHere++;
+      if (!Array.isArray(ids) || ids.length - hiddenHere !== bar.n ||
           !Array.isArray(cols) || cols.length !== ids.length) return null;
       for (var j = 0; j < ids.length; j++) {
         if (hidden.length && excluded[JSON.stringify([cat, group, j])]) continue;
@@ -39949,7 +41166,10 @@
       // on 33 (a first-use walkthrough, Nov 2026). Repeated Measures already
       // leaves them out in repeatedCaseCounts.
       var excludedPts = Array.isArray(p.hiddenPoints) ? p.hiddenPoints.length : 0;
-      if (excludedPts && cells && !repeated) n = Math.max(0, n - excludedPts);
+      // A cell built from the eligible data (statsExcludeHidden, the
+      // configuration audit) already counts only what it used.
+      var flaggedCells = cells && p.bars.some(function (b) { return b && b.statsExcludeHidden; });
+      if (excludedPts && cells && !repeated && !flaggedCells) n = Math.max(0, n - excludedPts);
       var measures = repeated ? (rolesFor(c.module).measures || []) : [];
       var rmCounts = repeated ? repeatedCaseCounts(p, measures) : null;
       if (rmCounts)
@@ -40401,7 +41621,7 @@
     PROJECT.name = name || "Untitled project";
     PROJECT.sourceUrl = takeLinkSource();
     PROJECT.setupUrl = "";
-    PROJECT_REV = 0;
+    PROJECT_REV = 0; PROJECT_GEN++;
     FILE_SAVED_REV = null;
     FILE_LABEL = null;
     FILE_HANDLE = null;
@@ -40433,12 +41653,41 @@
     PROJECT.name = parsed.name || "Untitled project";
     PROJECT.sourceUrl = takeLinkSource();
     PROJECT.setupUrl = "";
-    PROJECT_REV = 0;
+    PROJECT_REV = 0; PROJECT_GEN++;
     FILE_SAVED_REV = null;
     FILE_LABEL = null;
     FILE_HANDLE = null;
     PROJECT.table = buildTable(parsed.name, parsed.header, parsed.rows,
                                parsed.types, parsed.levels);
+    // A jamovi file says what is missing explicitly (an empty cell, or the
+    // column's own rules below), so a category whose label happens to equal
+    // one of this app's missing labels ("NA" for North America) is data.
+    // The dataset-wide list used to swallow it, and four responses became
+    // three (Dec 2026 data integrity audit, DI-04). Such a column gets its
+    // own list without the colliding label, which the variable panel shows
+    // and can change; the file's own rules join it below as before.
+    var omvCollide = [];
+    (function () {
+      var tb = PROJECT.table;
+      for (var oc = 0; oc < tb.order.length; oc++) {
+        var ocol = tb.order[oc];
+        if (colStoresNumbers(tb, ocol)) continue;
+        var have = Object.create(null), rv = tb.raw[ocol] || [];
+        for (var ri = 0; ri < rv.length; ri++) have[String(rv[ri]).trim()] = 1;
+        var lv = (parsed.levels && parsed.levels[ocol]) || [];
+        for (var li = 0; li < lv.length; li++) have[String(lv[li]).trim()] = 1;
+        var cur = columnTokenList(tb, ocol), keep = [], hit = [];
+        for (var ti = 0; ti < cur.length; ti++) {
+          var tok = String(cur[ti]).trim();
+          if (tok !== "" && have[tok]) hit.push(tok); else keep.push(cur[ti]);
+        }
+        if (!hit.length) continue;
+        if (!tb.missingTokensByCol) tb.missingTokensByCol = dataMap();
+        tb.missingTokensByCol[ocol] = keep;
+        omvCollide.push(ocol + " (" + hit.join(", ") + ")");
+      }
+      if (omvCollide.length) retype(tb);
+    })();
     // The sender's own per-column missing rules, which were being dropped, so
     // a value they had declared missing arrived as ordinary data and was
     // counted in the mean. Applied after the build and retyped once, because
@@ -40460,6 +41709,10 @@
         }
         mtb[mbk] = mbSeed;
       }
+      var prevByCol = PROJECT.table.missingTokensByCol || {};
+      for (var pbk in prevByCol)
+        if (Object.prototype.hasOwnProperty.call(prevByCol, pbk) && !mtb[pbk])
+          mtb[pbk] = prevByCol[pbk];
       PROJECT.table.missingTokensByCol = mtb;
       retype(PROJECT.table);
     }
@@ -40506,6 +41759,10 @@
     // them, rather than reporting a clean success.
     // Two separate things to disclose, and they are about different columns,
     // so they are two sentences rather than one merged apology.
+    if (omvCollide.length)
+      showToast("Imported. In " + omvCollide.join("; ") + ", the label is a " +
+        "category in the jamovi file, so it is kept as data rather than " +
+        "read as missing.", true);
     var mbc = parsed.missingByCol ? Object.keys(parsed.missingByCol) : [];
     if (mbc.length)
       showToast("Imported. " + mbc.length +
@@ -40569,6 +41826,30 @@
   var XLSX_SHEETS = null;     // [{name, tsv}] while an .xlsx is previewed
   var XLSX_ACTIVE = 0;
   var XLSX_BASENAME = "";
+  // A formula the workbook never calculated and an Excel error both arrive
+  // blank, and looked exactly like a real empty cell (Dec 2026 data
+  // integrity audit, DI-14). Said by address before the table is adopted:
+  // the cure (open and save in Excel, or treat them as missing knowingly)
+  // is the user's, and the cells stay blank rather than guessed.
+  function xlsxCellList(list) {
+    var shown = list.slice(0, 5).join(", ");
+    return list.length > 5 ? shown + " and " + (list.length - 5) + " more" : shown;
+  }
+  function xlsxBlankCellsNote(sheet) {
+    if (!sheet) return "";
+    var parts = [], u = sheet.uncached || [], er = sheet.errors || [];
+    if (u.length)
+      parts.push(u.length + (u.length === 1 ? " formula has" : " formulas have") +
+        " no saved result and " + (u.length === 1 ? "imports" : "import") +
+        " blank (" + xlsxCellList(u) + "); open and save the workbook in " +
+        "Excel to store the results");
+    if (er.length)
+      parts.push(er.length + (er.length === 1 ? " cell holds an Excel error"
+                                              : " cells hold Excel errors") +
+        " and " + (er.length === 1 ? "imports" : "import") + " blank (" +
+        xlsxCellList(er.map(function (e) { return e.cell + " " + e.code; })) + ")");
+    return parts.join("; ");
+  }
   function showXlsxSheet(idx) {
     if (!XLSX_SHEETS || !XLSX_SHEETS[idx]) return;
     XLSX_ACTIVE = idx;
@@ -40600,7 +41881,8 @@
     rd.onload = function () {
       window.PSXlsx.parse(rd.result, f.name).then(function (wb) {
         XLSX_SHEETS = wb.sheets.map(function (s) {
-          return { name: s.name, tsv: window.PSXlsx.sheetToTsv(s) };
+          return { name: s.name, tsv: window.PSXlsx.sheetToTsv(s),
+                   uncached: s.uncached || [], errors: s.errors || [] };
         });
         XLSX_BASENAME = wb.name;
         XLSX_ACTIVE = 0;
@@ -40730,6 +42012,10 @@
       notes += ' <span class="ps-import-warning">\u00b7 ' +
         parsed.blankRowsDropped + (parsed.blankRowsDropped === 1
           ? " blank row skipped" : " blank rows skipped") + "</span>";
+    var xlNote = xlsxBlankCellsNote(XLSX_SHEETS && XLSX_SHEETS[XLSX_ACTIVE]);
+    if (xlNote)
+      notes += ' <span class="ps-import-warning" data-import-warning="xlsx-blanks">\u00b7 ' +
+        escHtml(xlNote) + "</span>";
     var renameNote = renameNoteText(parsed.renamed);
     if (renameNote)
       notes += ' <span class="ps-import-warning">\u00b7 ' +
@@ -41062,7 +42348,7 @@
     PROJECT.id = newProjectId();
     PROJECT.name = "Untitled project";
     PROJECT.sourceUrl = ""; PROJECT.setupUrl = "";
-    PROJECT_REV = 0;
+    PROJECT_REV = 0; PROJECT_GEN++;
     FILE_SAVED_REV = null;
     FILE_LABEL = null;
     FILE_HANDLE = null;
@@ -41355,22 +42641,61 @@
   // outgoing project first, then offer it back. Only fires when the project
   // being replaced has real work in it and no file copy to fall back on.
   function captureReplacedProject() {
-    if (FILE_SAVED_REV != null) return null;      // there IS a file copy
+    // PP-07 (Dec 2026 persistence audit). "There IS a file copy" used to be
+    // enough to skip this, but a file copy only covers the work when it is
+    // CURRENT. Edit a saved project, then open the same file again, and
+    // the edits were replaced with no offer, the undo history was cleared,
+    // and Recents (keyed by the project's id, which the file shares) was
+    // overwritten with the older file - every route back was gone.
+    var fileBacked = FILE_SAVED_REV != null;
+    var unsavedEdits = fileBacked && PROJECT_REV !== FILE_SAVED_REV;
+    if (fileBacked && !unsavedEdits) return null;   // the file has it all
     if (!PROJECT.table || !PROJECT.table.order || !PROJECT.table.order.length)
       return null;
     // Offering back a project the user never touched is noise, and it fires
     // on the very first thing they do: opening the app and clicking the
     // sample replaces the pristine default. "Work" means a second document,
     // an edited table, a computed column, or a filter - anything that would
-    // actually be a loss.
-    if (!projectHasWork()) return null;
+    // actually be a loss. Unsaved edits to a saved project are that by
+    // definition, whatever they touched.
+    if (!unsavedEdits && !projectHasWork()) return null;
+    settlePendingEdits();
     try {
       var snap = projectSnapshot();
       return { json: JSON.stringify(snap),
                id: snap && snap.id,
                name: PROJECT.name || "the previous project",
-               charts: PROJECT.charts.length };
+               charts: PROJECT.charts.length,
+               unsavedFile: unsavedEdits ? (FILE_LABEL || projectFileName()) : "" };
     } catch (e) { return null; }
+  }
+  // PP-07, second half. When the incoming project has the SAME id as the one
+  // it replaces (the same file opened again, or its Recents entry), the
+  // Recents entry the toast points to now holds the incoming copy, so the
+  // replaced version would only survive in a six-second toast. It is kept
+  // as its own Recents entry under a new id, named for what it is.
+  function keepReplacedInRecents(prev) {
+    if (!prev || !prev.json || prev.id !== PROJECT.id) return "";
+    try {
+      var snap = JSON.parse(prev.json);
+      snap.id = newProjectId();
+      snap.name = (prev.name || "Untitled project") + " (unsaved changes)";
+      var json = JSON.stringify(snap);
+      var carries = json.length <= RECENTS_MAX_BYTES;
+      var list = recentProjects();
+      // Behind the project just opened, which persist() puts first.
+      var at = list.length && list[0].id === PROJECT.id ? 1 : 0;
+      list.splice(at, 0, {
+        id: snap.id, name: snap.name, updatedAt: new Date().toISOString(),
+        rows: snap.table && snap.table.order.length
+          ? snap.table.raw[snap.table.order[0]].length : 0,
+        documents: snap.charts.length, bytes: json.length,
+        fileLabel: "", hasFile: false, snapshot: carries ? snap : null
+      });
+      if (!carries) return "";
+      window.localStorage.setItem(PS_RECENT_KEY, JSON.stringify(list.slice(0, 3)));
+      return snap.name;
+    } catch (e) { return ""; }
   }
   function offerReplacedProjectBack(prev, whatOpened, note) {
     if (!prev) { if (note) showToast(note, true); return; }
@@ -41381,15 +42706,21 @@
     // Recent projects, and saying so turns a six second window into a durable
     // route. Claimed only when it is actually true, since a project the
     // recents ladder could not carry has no entry to go back to.
-    var inRecents = false;
-    try {
+    var inRecents = false, keptAs = "";
+    if (prev.id === PROJECT.id) keptAs = keepReplacedInRecents(prev);   // PP-07
+    else try {
       inRecents = recentProjects().some(function (r) {
         return r.id === prev.id && !!r.snapshot;
       });
     } catch (e) {}
-    showUndoToast("Opened " + whatOpened + ". " + prev.name + " (" +
-                  prev.charts + noun + ") was not saved to a file." +
-                  (inRecents
+    var what = prev.unsavedFile
+      ? prev.name + " had changes not saved to " + prev.unsavedFile + "."
+      : prev.name + " (" + prev.charts + noun + ") was not saved to a file.";
+    showUndoToast("Opened " + whatOpened + ". " + what +
+                  (keptAs
+                    ? " That version is in Recent projects on the start " +
+                      "screen as \u201c" + keptAs + "\u201d."
+                    : inRecents
                     ? " It is in Recent projects on the start screen if you " +
                       "want it later."
                     : "") + (note ? " " + note : ""),
@@ -41401,7 +42732,7 @@
           return;
         }
         dataHistoryClear();
-        PROJECT_REV = 0;
+        PROJECT_REV = 0; PROJECT_GEN++;
         FILE_SAVED_REV = null;
         FILE_LABEL = null;
         FILE_HANDLE = null;
@@ -41441,7 +42772,7 @@
       return;
     }
     dataHistoryClear();
-    PROJECT_REV = 0;
+    PROJECT_REV = 0; PROJECT_GEN++;
     FILE_SAVED_REV = null;
     FILE_LABEL = null;
     FILE_HANDLE = null;
@@ -41462,7 +42793,7 @@
           return;
         }
         dataHistoryClear();
-        PROJECT_REV = 0;
+        PROJECT_REV = 0; PROJECT_GEN++;
         FILE_SAVED_REV = null;
         FILE_LABEL = null;
         FILE_HANDLE = null;
@@ -42545,6 +43876,7 @@
   // The snapshot a share carries: the whole project, or just the active
   // chart with the table (no Notebook, no other documents).
   function shareSnapshot(chartOnly) {
+    settlePendingEdits();   // PP-02: a link carries the settings on screen
     var snap = projectSnapshot();
     if (!chartOnly) return snap;
     var ch = activeChart();
@@ -43244,6 +44576,8 @@
           for (var i = 0; i < sheets.length; i++)
             if (s.read.sheet && sheets[i].name === s.read.sheet) { pick = sheets[i]; found = true; }
           if (!pick) throw new Error("The workbook has no sheets.");
+          var xlBlank = xlsxBlankCellsNote(pick);
+          if (xlBlank && s.notes) s.notes.push("In the workbook, " + xlBlank + ".");
           if (s.read.sheet && !found && s.notes)
             s.notes.push("The setup asks for a sheet called " + s.read.sheet +
               ", which this workbook does not have, so its first sheet was used.");
@@ -44367,12 +45701,16 @@
       openSiteLink("site");
     });
   }
-  function copyPlainText(text, okMsg) {
+  // Resolves true once the text is on the clipboard, false when the write
+  // was refused, so a caller can make what it does next depend on that.
+  function copyPlainText(text, okMsg, failMsg) {
+    function fail() { showToast(failMsg || "Could not copy", true); return false; }
     try {
-      navigator.clipboard.writeText(text).then(function () {
+      return navigator.clipboard.writeText(text).then(function () {
         showToast(okMsg);
-      }, function () { showToast("Could not copy", true); });
-    } catch (e) { showToast("Could not copy", true); }
+        return true;
+      }, fail);
+    } catch (e) { return Promise.resolve(fail()); }
   }
   // The "Show me how" walkthroughs (ps-tour.js, Jul 25 2026) were removed
   // Sep 16 2026 (Torry: buggy enough to mislead). The code is parked on
@@ -45434,8 +46772,22 @@
   function gridMenuCopy(alsoClear) {
     var text = gridSelectionText();
     if (!text) { showToast("Select cells in the Data workspace first."); return; }
-    copyPlainText(text, alsoClear ? "Cut to the clipboard" : "Copied");
-    if (alsoClear) gridClearSelected();
+    // Cut clears only once the clipboard HAS the text. It cleared at once,
+    // so a refused write said "Could not copy" over a cell it had already
+    // emptied (Dec 2026 data integrity audit, DI-05). And it clears the
+    // cells it copied, even if the selection has moved since.
+    var snap = alsoClear ? gridSelectionSnapshot() : null;
+    copyPlainText(text, alsoClear ? "Cut to the clipboard" : "Copied",
+      alsoClear ? "Could not copy, so nothing was cut" : null)
+      .then(function (ok) {
+        if (!ok || !alsoClear) return;
+        if (!gridRestoreSnapshot(snap)) {
+          showToast("Copied. The table changed before the cut finished, " +
+                    "so the cells were left in place.", true);
+          return;
+        }
+        gridClearSelected();
+      });
   }
   function gridMenuPaste() {
     if (appWorkspace() !== "data" || !gridSelectionRect()) {
@@ -45446,16 +46798,23 @@
       showToast("This browser only allows pasting with Cmd/Ctrl+V.");
       return;
     }
+    // Where the paste was asked for. The clipboard answers later, and the
+    // value used to land wherever the selection had moved by then: 77
+    // meant for X row 2 replaced 19 in Y row 4 (DI-07).
+    var snap = gridSelectionSnapshot();
     navigator.clipboard.readText().then(function (text) {
       if (!text) return;
+      if (!gridRestoreSnapshot(snap)) {
+        showToast("The table changed while the clipboard was being read, " +
+                  "so nothing was pasted. Select the cell and paste again.", true);
+        return;
+      }
       // The SAME parser as the direct Cmd/Ctrl+V path - quote handling,
       // delimiter sniffing, the lot. This route used to split on tabs
       // only, so comma-separated or quoted clipboard text pasted as ONE
       // mangled column with the quote marks kept: Torry's wall-of-IDs
       // chart, Jul 29 2026. Two paste routes, one parser, forever.
-      var delimiter = text.indexOf("\t") !== -1 ? "\t" : sniffDelimiter(text);
-      var rows = parseDelimitedRows(text, delimiter, true);
-      warnUnclosedPasteQuote();
+      var rows = gridMatrixFromText(text);
       if (rows.length) gridApplyMatrix(rows);
     }, function () {
       showToast("This browser blocks menu paste for local files. " +

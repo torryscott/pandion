@@ -20,7 +20,18 @@ window.PSStat = (function () {
       s += v[i];
     }
     // Identical observations have this exact mean, independent of sample n.
-    return v.length && same ? v[0] : s / v.length;
+    if (v.length && same) return v[0];
+    // A sum past the largest double from finite scores (V-02): average the
+    // scaled scores instead. Ordinary data never take this branch.
+    if (!isFinite(s) && v.length) {
+      var pre = _preScale(v);
+      if (pre !== 1) {
+        var s2 = 0;
+        for (var j = 0; j < v.length; j++) s2 += v[j] / pre;
+        if (isFinite(s2)) return (s2 / v.length) * pre;
+      }
+    }
+    return s / v.length;
   }
   function median(v) {
     var s = v.slice().sort(function (a, b) { return a - b; });
@@ -49,26 +60,71 @@ window.PSStat = (function () {
     ties.sort(function (a, b) { return a - b; });
     return { value: ties[0], count: best, ties: ties.length, distinct: order.length };
   }
+  // Deviations from the mean, measured from an observation in the sample
+  // (Dec 2026 statistical audit, STAT-04/06). Subtracting a nearby
+  // observation first is exact for values that share an exponent, so a
+  // change of origin (adding 2^30, say) no longer moves the mean's rounding
+  // error into every deviation; the second pass refines the mean the way R's
+  // mean() does. Returns { d: deviations, m: mean, scale: max |d| }.
+  //
+  // Values near the top of the double range are first divided by a power
+  // of two, pre (V-02, post-fix review, Dec 2026): at 6 x 2^1021 the
+  // difference between a negative and a positive score overflowed to
+  // Infinity. d and scale are then in units of pre (a deviation is
+  // d[i] * pre); ordinary data have pre = 1 and the same bits as before.
+  function _preScale(v) {
+    var big = 0;
+    for (var i = 0; i < v.length; i++) {
+      var a = Math.abs(v[i]);
+      if (a > big && isFinite(a)) big = a;
+    }
+    if (!(big > 9.6e288)) return 1;   // about 2^960
+    return Math.pow(2, Math.min(1023, Math.floor(Math.log(big) / Math.LN2)));
+  }
+  function _centered(v) {
+    var n = v.length, pre = _preScale(v), s = 0, i, d = new Array(n);
+    var o = v[0] / pre;
+    for (i = 0; i < n; i++) { d[i] = v[i] / pre - o; s += d[i]; }
+    var md = s / n, corr = 0;
+    for (i = 0; i < n; i++) corr += d[i] - md;
+    md += corr / n;
+    var scale = 0;
+    for (i = 0; i < n; i++) {
+      d[i] -= md;
+      if (Math.abs(d[i]) > scale) scale = Math.abs(d[i]);
+    }
+    return { d: d, m: (o + md) * pre, scale: scale, pre: pre };
+  }
+  // True when every value is the same: no spread, so no correlation, shape
+  // statistic or normality test exists (R gives NA or stops).
+  function isConstant(v) {
+    for (var i = 1; i < v.length; i++) if (v[i] !== v[0]) return false;
+    return true;
+  }
   function sdSample(v) {
     var n = v.length;
     if (n < 2) return NaN;
-    var m = mean(v), ss = 0, same = true;
-    for (var i = 0; i < n; i++) {
-      if (v[i] !== v[0]) same = false;
-      ss += (v[i] - m) * (v[i] - m);
-    }
-    return same ? 0 : Math.sqrt(ss / (n - 1));
+    if (isConstant(v)) return 0;
+    var c = _centered(v), ss = 0;
+    if (!(c.scale > 0)) return 0;
+    // Sum the squares of deviations scaled to at most 1, so huge or tiny
+    // units neither overflow nor underflow.
+    for (var i = 0; i < n; i++) { var q = c.d[i] / c.scale; ss += q * q; }
+    return c.scale * Math.sqrt(ss / (n - 1)) * c.pre;
   }
 
   // ---- gamma / beta machinery (Lanczos + Lentz continued fractions) ----
+  // log Gamma(x), x > 0, to about 1e-15 relative: Stirling's series once
+  // x >= 15, shifted up by the recurrence below that. The six-term Lanczos
+  // form used before is good to ~2e-10, which put chi-square tails at 500 df
+  // on the wrong side of .05 (Dec 2026 statistical audit, STAT-11).
   function logGamma(x) {
-    var c = [76.18009172947146, -86.50532032941677, 24.01409824083091,
-             -1.231739572450155, 0.1208650973866179e-2, -0.5395239384953e-5];
-    var y = x, tmp = x + 5.5;
-    tmp -= (x + 0.5) * Math.log(tmp);
-    var ser = 1.000000000190015;
-    for (var j = 0; j < 6; j++) { y += 1; ser += c[j] / y; }
-    return -tmp + Math.log(2.5066282746310005 * ser / x);
+    var shift = 0;
+    while (x < 15) { shift += Math.log(x); x += 1; }
+    var x2 = 1 / (x * x);
+    return (x - 0.5) * Math.log(x) - x + 0.91893853320467274178 +
+      (1 / 12 - x2 * (1 / 360 - x2 * (1 / 1260 - x2 * (1 / 1680 - x2 / 1188)))) / x -
+      shift;
   }
   function betaCf(a, b, x) {
     var MAXIT = 300, EPS = 3e-14, FPMIN = 1e-300;
@@ -106,7 +162,7 @@ window.PSStat = (function () {
     var ap = a, sum = 1 / a, del = sum;
     for (var i = 0; i < 500; i++) {
       ap += 1; del *= x / ap; sum += del;
-      if (Math.abs(del) < Math.abs(sum) * 3e-14) break;
+      if (Math.abs(del) < Math.abs(sum) * 1e-16) break;
     }
     return sum * Math.exp(-x + a * Math.log(x) - logGamma(a));
   }
@@ -201,6 +257,15 @@ window.PSStat = (function () {
     x.sort(function (a, b) { return a - b; });
     var n = x.length;
     if (n < 3 || n > 5000) return null;
+    // A constant sample has no shape to test (R's shapiro.test stops with
+    // "all 'x' values are identical").
+    if (x[0] === x[n - 1]) return null;
+    // W is unchanged by origin and scale, so measure from the middle
+    // observation (exact for values sharing an exponent) and divide by the
+    // range before forming sums: adding 2^50 to every value no longer moves
+    // W (Dec 2026 statistical audit, STAT-06).
+    var x0 = x[Math.floor(n / 2)], rng = x[n - 1] - x[0];
+    for (i = 0; i < n; i++) x[i] = (x[i] - x0) / rng;
     var m = new Array(n), ssumm2 = 0;
     for (i = 0; i < n; i++) { m[i] = qnorm((i + 1 - 0.375) / (n + 0.25)); ssumm2 += m[i] * m[i]; }
     var rsn = 1 / Math.sqrt(n), a = new Array(n), a1, a2, fac, lo, hi;
@@ -222,9 +287,11 @@ window.PSStat = (function () {
       lo = n > 5 ? 2 : 1; hi = n - 1 - lo;
       for (i = lo; i <= hi; i++) a[i] = m[i] / fac;
     }
-    var mean = 0;
+    var mean = 0, mcorr = 0;
     for (i = 0; i < n; i++) mean += x[i];
     mean /= n;
+    for (i = 0; i < n; i++) mcorr += x[i] - mean;
+    mean += mcorr / n;
     var num = 0, den = 0;
     for (i = 0; i < n; i++) { num += a[i] * x[i]; den += (x[i] - mean) * (x[i] - mean); }
     if (!(den > 0)) return null;
@@ -240,13 +307,13 @@ window.PSStat = (function () {
       mu = swPoly([0.5440, -0.39978, 0.025054, -6.714e-4], n);
       sig = Math.exp(swPoly([1.3822, -0.77857, 0.062767, -0.0020322], n));
       y = -Math.log(g - Math.log(1 - W));
-      p = 1 - pnorm((y - mu) / sig);
+      p = pnorm(-(y - mu) / sig);   // upper tail directly, no 1 - cancellation
     } else {
       ln = Math.log(n);
       mu = swPoly([-1.5861, -0.31082, -0.083751, 0.0038915], ln);
       sig = Math.exp(swPoly([-0.4803, -0.082676, 0.0030302], ln));
       y = Math.log(1 - W);
-      p = 1 - pnorm((y - mu) / sig);
+      p = pnorm(-(y - mu) / sig);
     }
     return { w: W, p: p, n: n };
   }
@@ -349,16 +416,23 @@ window.PSStat = (function () {
     }
     return out;
   }
+  // Pearson r from centred, rescaled deviations (Dec 2026 statistical
+  // audit, STAT-04/05): r is the same under any change of origin or units,
+  // and a constant column has no r at all (cor.test gives NA), instead of
+  // the r = 1 that the mean's rounding error used to invent.
   function pearsonR(xs, ys) {
-    var n = xs.length, sx = 0, sy = 0, i;
-    for (i = 0; i < n; i++) { sx += xs[i]; sy += ys[i]; }
-    var mx = sx / n, my = sy / n, sxy = 0, sxx = 0, syy = 0;
+    var n = xs.length, i;
+    if (n < 2 || isConstant(xs) || isConstant(ys)) return null;
+    var cx = _centered(xs), cy = _centered(ys);
+    if (!(cx.scale > 0) || !(cy.scale > 0)) return null;
+    var sxy = 0, sxx = 0, syy = 0;
     for (i = 0; i < n; i++) {
-      var dx = xs[i] - mx, dy = ys[i] - my;
+      var dx = cx.d[i] / cx.scale, dy = cy.d[i] / cy.scale;
       sxy += dx * dy; sxx += dx * dx; syy += dy * dy;
     }
     if (!(sxx > 0) || !(syy > 0)) return null;
-    return sxy / Math.sqrt(sxx * syy);
+    var r = sxy / (Math.sqrt(sxx) * Math.sqrt(syy));
+    return Math.max(-1, Math.min(1, r));
   }
   function hasTies(a) {
     var seen = {};
@@ -368,12 +442,41 @@ window.PSStat = (function () {
     }
     return false;
   }
+  // t for a correlation near +-1 from the residuals of the fit rather than
+  // from 1 - r^2 (V-03, post-fix review, Dec 2026): X = 0..6 with Y = X
+  // but the last value raised by 1e-8 has r within rounding of 1, so the
+  // old route gave p = 0 where the stored data give about 1.7e-45. Exact
+  // zero stays for a fit with no residual at all. Used only when r^2 is
+  // above .999999, so every other r keeps the bits it had.
+  function _pearsonNearOneT(xs, ys, df) {
+    var cx = _centered(xs), cy = _centered(ys), n = xs.length, i;
+    if (!(cx.scale > 0) || !(cy.scale > 0)) return null;
+    var sxx = 0, sxy = 0, rss = 0;
+    for (i = 0; i < n; i++) {
+      var dx = cx.d[i] / cx.scale, dy = cy.d[i] / cy.scale;
+      sxx += dx * dx; sxy += dx * dy;
+    }
+    if (!(sxx > 0)) return null;
+    var b = sxy / sxx;
+    for (i = 0; i < n; i++) {
+      var e = cy.d[i] / cy.scale - b * (cx.d[i] / cx.scale);
+      rss += e * e;
+    }
+    if (!(rss > 0)) return { exact: true };
+    return { t: b * Math.sqrt(sxx) * Math.sqrt(df / rss) };
+  }
   function pearsonTest(xs, ys) {
     var n = xs.length;
     var r = pearsonR(xs, ys);
     if (r == null || !isFinite(r)) return null;
-    if (Math.abs(r) >= 1) return { r: r, p: 0 };
     var df = n - 2;
+    if (r * r > 0.999999 && df >= 1) {
+      var nt = _pearsonNearOneT(xs, ys, df);
+      if (nt && nt.exact) return { r: r, p: 0 };
+      if (nt && isFinite(nt.t))
+        return { r: r, p: Math.max(0, Math.min(1, 2 * tCdf(-Math.abs(nt.t), df))) };
+    }
+    if (Math.abs(r) >= 1) return { r: r, p: 0 };
     if (df < 1) return { r: r, p: NaN };
     var t = r * Math.sqrt(df / (1 - r * r));
     // Direct tail (tCdf(-|t|) IS the incomplete-beta tail): the naive
@@ -477,11 +580,17 @@ window.PSStat = (function () {
       for (k2 = 0; k2 <= u && k2 < dist.length; k2++) s2 += dist[k2];
       return Math.min(1, Math.max(0, s2));
     }
-    var p1 = (q > mid) ? (1 - cum(q - 1)) : cum(q);
+    // The concordance count is symmetric about mid, so the upper tail
+    // P[T >= q] is the lower tail P[T <= T0 - q]: summing that small tail
+    // keeps 2/30! for a perfect ordering instead of 1 - (1 - tiny) = 0
+    // (Dec 2026 statistical audit, STAT-07).
+    var p1 = (q > mid) ? cum(n * (n - 1) / 2 - q) : cum(q);
     return Math.min(1, 2 * p1);
   }
   function kendallTest(xs, ys) {
     var n = xs.length; if (n < 3) return null;
+    // A constant column has no tau (cor.test gives NA), not tau = 0, p = 1.
+    if (isConstant(xs) || isConstant(ys)) return null;
     var nc = 0, nd = 0, i, j;
     for (i = 0; i < n; i++) for (j = i + 1; j < n; j++) {
       var dx = xs[i] - xs[j], dy = ys[i] - ys[j];
@@ -630,21 +739,34 @@ window.PSStat = (function () {
     return out;
   }
   // Simple linear regression pieces for the stats overlay + residuals.
+  // Simple regression on centred, rescaled deviations (Dec 2026 statistical
+  // audit, STAT-04), so slope and R^2 follow a change of origin or units
+  // exactly; residuals come from the deviations too.
   function linReg(xs, ys) {
     var n = xs.length;
-    if (n < 2) return null;
-    var mx = mean(xs), my = mean(ys), sxy = 0, sxx = 0;
-    for (var i = 0; i < n; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) * (xs[i] - mx); }
+    if (n < 2 || isConstant(xs)) return null;
+    var cx = _centered(xs), cy = _centered(ys), i;
+    if (!(cx.scale > 0)) return null;
+    var sy = cy.scale > 0 ? cy.scale : 1, sxy = 0, sxx = 0;
+    for (i = 0; i < n; i++) {
+      var dx = cx.d[i] / cx.scale, dy = cy.d[i] / sy;
+      sxy += dx * dy; sxx += dx * dx;
+    }
     if (!(sxx > 0)) return null;
-    var slope = sxy / sxx, intercept = my - slope * mx;
-    var rss = 0, tss = 0;
-    for (var k = 0; k < n; k++) {
-      var e = ys[k] - (intercept + slope * xs[k]);
-      rss += e * e; tss += (ys[k] - my) * (ys[k] - my);
+    var b = sxy / sxx;                    // slope in scaled units
+    var slope = b * sy / cx.scale, intercept;
+    if (cy.pre !== cx.pre) slope *= cy.pre / cx.pre;
+    intercept = cy.m - slope * cx.m;
+    var ys1 = sy * cy.pre;                // y's scale in data units
+    var rss = 0, tss = 0, res = new Array(n);
+    for (i = 0; i < n; i++) {
+      var e = cy.d[i] / sy - b * (cx.d[i] / cx.scale);
+      res[i] = e * ys1;
+      rss += e * e; tss += (cy.d[i] / sy) * (cy.d[i] / sy);
     }
     return { slope: slope, intercept: intercept,
-             r2: tss > 0 ? 1 - rss / tss : NaN, rss: rss,
-             residuals: xs.map(function (x, i2) { return ys[i2] - (intercept + slope * x); }) };
+             r2: tss > 0 ? 1 - rss / tss : NaN, rss: rss * ys1 * ys1,
+             residuals: res };
   }
   function loessFit(xs, ys, span, level, xseq) {
     // Direct Gaussian local quadratic LOESS, curve only. Neighborhood sizing
@@ -732,30 +854,35 @@ window.PSStat = (function () {
   function cov2(xs, ys) {
     var n = xs.length;
     if (n < 2) return null;
-    var mx = mean(xs), my = mean(ys), sxx = 0, syy = 0, sxy = 0;
+    var cx = _centered(xs), cy = _centered(ys), sxx = 0, syy = 0, sxy = 0;
     for (var i = 0; i < n; i++) {
-      var dx = xs[i] - mx, dy = ys[i] - my;
+      var dx = cx.d[i], dy = cy.d[i];
       sxx += dx * dx; syy += dy * dy; sxy += dx * dy;
     }
-    return { mx: mx, my: my,
-             sxx: sxx / (n - 1), syy: syy / (n - 1), sxy: sxy / (n - 1) };
+    return { mx: cx.m, my: cy.m,
+             sxx: sxx / (n - 1) * cx.pre * cx.pre, syy: syy / (n - 1) * cy.pre * cy.pre,
+             sxy: sxy / (n - 1) * cx.pre * cy.pre };
   }
   // Eigen of [[a,b],[b,c]], values DESCENDING (R eigen convention),
   // unit vectors.
+  // The second vector is always the first turned 90 degrees, so the two
+  // axes stay perpendicular when the covariance is zero or the eigenvalues
+  // repeat. Before, both got the same vector there and a data ellipse
+  // collapsed to a line (Dec 2026 statistical audit, STAT-09).
   function eigen2(a, b, c) {
-    var tr = a + c, det = a * c - b * b;
-    var disc = Math.sqrt(Math.max(0, tr * tr / 4 - det));
-    var l1 = tr / 2 + disc, l2 = tr / 2 - disc;
-    function vec(l) {
-      var vx, vy;
-      if (Math.abs(b) > 1e-300) { vx = l - c; vy = b; }
-      else if (a >= c) { vx = 1; vy = 0; }
-      else { vx = 0; vy = 1; }
-      var nrm = Math.sqrt(vx * vx + vy * vy);
-      if (!(nrm > 0)) return [1, 0];
-      return [vx / nrm, vy / nrm];
-    }
-    return { values: [l1, l2], vectors: [vec(l1), vec(l2)] };
+    var half = (a - c) / 2;
+    var disc = Math.sqrt(half * half + b * b);   // no tr^2/4 - det cancellation
+    var l1 = (a + c) / 2 + disc, l2 = (a + c) / 2 - disc;
+    var vx, vy;
+    if (b !== 0) {
+      // (b, l1 - a) and (l1 - c, b) are both eigenvectors of l1; use the
+      // one whose entries are not a difference of near-equal numbers.
+      if (a >= c) { vx = l1 - c; vy = b; } else { vx = b; vy = l1 - a; }
+    } else if (a >= c) { vx = 1; vy = 0; }
+    else { vx = 0; vy = 1; }
+    var nrm = Math.sqrt(vx * vx + vy * vy);
+    var v1 = (nrm > 0 && isFinite(nrm)) ? [vx / nrm, vy / nrm] : [1, 0];
+    return { values: [l1, l2], vectors: [v1, [-v1[1], v1[0]]] };
   }
 
   return {
@@ -764,7 +891,7 @@ window.PSStat = (function () {
     tCdf: tCdf, qt: qt, pnorm: pnorm,
     chisqUpperP: chisqUpperP, qchisq2: qchisq2,
     qnorm: qnorm, shapiroWilk: shapiroWilk,
-    ranks: ranks, pearsonR: pearsonR,
+    ranks: ranks, pearsonR: pearsonR, isConstant: isConstant,
     pearsonTest: pearsonTest, spearmanTest: spearmanTest,
     kendallTest: kendallTest, corrTest: corrTest,
     matInv: matInv, olsFit: olsFit, linReg: linReg, loessFit: loessFit,
