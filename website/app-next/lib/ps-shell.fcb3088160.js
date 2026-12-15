@@ -10783,6 +10783,139 @@
     PROJECT.ui = { dataOpen: false, workspace: "chart",
                    lastChart: "c1", lastLayout: null, columnWidths: dataMap() };
   }
+  // Roles set aside by a type change (state audit SI-03, Dec 2026). Changing
+  // Post to Nominal took it out of Repeated Measures and the matrix, which
+  // need numbers, and changing it back to Continuous did not return it: the
+  // chart quietly became a two-visit analysis (Group A's within-person SE
+  // .419076 became .355774). Such a variable is now set aside where it was,
+  // the chart says so, and it goes back to its place once the column can
+  // fill the role again, unless the user leaves it out or fills a one-
+  // variable role with something else meanwhile. Saved with the chart.
+  function rolesForSetAside() {
+    try { return JSON.parse(JSON.stringify(chartRolesList())); } catch (e) { return null; }
+  }
+  function setAsideDroppedRoles(before) {
+    var t = PROJECT.table, out = [];
+    if (!Array.isArray(before) || !t) return out;
+    for (var bi = 0; bi < before.length; bi++) {
+      var chart = chartById(before[bi].id);
+      if (!chart || !chart.roles) continue;
+      var bRoles = before[bi].roles || {};
+      for (var mod in bRoles) {
+        if (!Object.prototype.hasOwnProperty.call(bRoles, mod) || !MODULES[mod]) continue;
+        var defs = MODULES[mod].roles || [];
+        for (var key in bRoles[mod]) {
+          if (!Object.prototype.hasOwnProperty.call(bRoles[mod], key)) continue;
+          var def = null;
+          for (var d = 0; d < defs.length; d++) if (defs[d].key === key) def = defs[d];
+          if (!def) continue;
+          var was = bRoles[mod][key], now = (chart.roles[mod] || {})[key];
+          var wasList = Array.isArray(was) ? was : (was ? [was] : []);
+          var nowList = Array.isArray(now) ? now : (now ? [now] : []);
+          for (var w = 0; w < wasList.length; w++) {
+            var name = wasList[w];
+            if (nowList.indexOf(name) !== -1 || t.order.indexOf(name) === -1 ||
+                roleAccepts(def, t, name)) continue;
+            if (!chart.rolesSetAside) chart.rolesSetAside = {};
+            if (!chart.rolesSetAside[mod]) chart.rolesSetAside[mod] = {};
+            var list = chart.rolesSetAside[mod][key] || (chart.rolesSetAside[mod][key] = []);
+            if (list.some(function (e) { return e && e.name === name; })) continue;
+            list.push({ name: name, at: w });
+            out.push({ chart: chart, mod: mod, key: key, name: name });
+          }
+        }
+      }
+    }
+    return out;
+  }
+  function restoreRolesSetAside() {
+    var t = PROJECT.table;
+    for (var ci = 0; ci < PROJECT.charts.length; ci++) {
+      var c = PROJECT.charts[ci], held = c && c.rolesSetAside;
+      if (!held || typeof held !== "object") continue;
+      for (var mod in held) {
+        if (!Object.prototype.hasOwnProperty.call(held, mod)) continue;
+        var defs = MODULES[mod] ? MODULES[mod].roles : [];
+        for (var key in held[mod]) {
+          if (!Object.prototype.hasOwnProperty.call(held[mod], key)) continue;
+          var def = null;
+          for (var d = 0; d < defs.length; d++) if (defs[d].key === key) def = defs[d];
+          var entries = (Array.isArray(held[mod][key]) ? held[mod][key] : []).slice()
+            .sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
+          var keep = [];
+          if (!c.roles) c.roles = {};
+          var rr = c.roles[mod] || (c.roles[mod] = {});
+          for (var e = 0; e < entries.length; e++) {
+            var en = entries[e];
+            if (!en || !def || !t || t.order.indexOf(en.name) === -1) continue;   // gone: drop
+            if (!roleAccepts(def, t, en.name)) { keep.push(en); continue; }
+            if (def.multi || Array.isArray(rr[key])) {
+              var lst = Array.isArray(rr[key]) ? rr[key].slice() : [];
+              if (lst.indexOf(en.name) === -1)
+                lst.splice(Math.max(0, Math.min(en.at || 0, lst.length)), 0, en.name);
+              rr[key] = lst;
+            } else if (!rr[key]) rr[key] = en.name;
+          }
+          if (keep.length) held[mod][key] = keep; else delete held[mod][key];
+        }
+        if (!Object.keys(held[mod]).length) delete held[mod];
+      }
+      if (!Object.keys(held).length) delete c.rolesSetAside;
+    }
+  }
+  function renameInRolesSetAside(oldName, next) {
+    for (var ci = 0; ci < PROJECT.charts.length; ci++) {
+      var held = PROJECT.charts[ci] && PROJECT.charts[ci].rolesSetAside;
+      if (!held) continue;
+      for (var mod in held)
+        for (var key in (held[mod] || {}))
+          (held[mod][key] || []).forEach(function (en) { if (en && en.name === oldName) en.name = next; });
+    }
+  }
+  function clearRolesSetAside() {
+    for (var ci = 0; ci < PROJECT.charts.length; ci++)
+      if (PROJECT.charts[ci]) delete PROJECT.charts[ci].rolesSetAside;
+  }
+  function leaveOutSetAside(mod, key, name) {
+    var c = activeChartTab(), held = c && c.rolesSetAside;
+    if (!held || !held[mod] || !Array.isArray(held[mod][key])) return;
+    held[mod][key] = held[mod][key].filter(function (en) { return !en || en.name !== name; });
+    if (!held[mod][key].length) delete held[mod][key];
+    if (!Object.keys(held[mod]).length) delete held[mod];
+    if (!Object.keys(held).length) delete c.rolesSetAside;
+    persist();
+    syncRolesRow();
+  }
+  function setAsideNote(def) {
+    var c = activeChartTab(), mod = curModule();
+    var held = c && c.rolesSetAside && c.rolesSetAside[mod] && c.rolesSetAside[mod][def.key];
+    if (!Array.isArray(held) || !held.length) return null;
+    var t = PROJECT.table;
+    var box = mkEl("div", "ps-role-setaside");
+    box.setAttribute("data-role-setaside", def.key);
+    box.setAttribute("role", "note");
+    box.style.cssText = "margin:2px 0 8px;padding:6px 9px;border:1px solid #e6c893;" +
+      "border-radius:6px;background:#fdf6e9;color:#5a3d05;font-size:12px;line-height:1.4;";
+    held.forEach(function (en) {
+      if (!en) return;
+      var row = mkEl("div", "ps-role-setaside-row");
+      var ty = t && t.types ? typeLabel(t.types[en.name]) : "";
+      var acc = Array.isArray(def.accepts) && def.accepts.length
+        ? def.accepts.map(typeLabel).join(" or ") : "another type of";
+      row.appendChild(mkEl("span", "", en.name + " is set aside here while it is " + ty +
+        ": this role takes " + acc + " variables. It goes back in its place when " +
+        en.name + " can fill the role again. "));
+      var btn = mkEl("button", "ps-role-setaside-leave", "Leave it out");
+      btn.type = "button";
+      btn.setAttribute("data-setaside-name", en.name);
+      btn.style.cssText = "border:none;background:none;padding:0;color:#1a5fb4;cursor:pointer;" +
+        "text-decoration:underline;font:inherit;";
+      btn.addEventListener("click", function () { leaveOutSetAside(mod, def.key, en.name); });
+      row.appendChild(btn);
+      box.appendChild(row);
+    });
+    return box;
+  }
   // Drop role assignments that no longer match the table.
   function validateRoles() {
     for (var ci = 0; ci < PROJECT.charts.length; ci++) {
@@ -10807,6 +10940,7 @@
       }
     }
     }
+    restoreRolesSetAside();
   }
 
   // ================================================================ payload
@@ -16582,6 +16716,8 @@
             roleChanged();
           });
           wrap.appendChild(addRow);
+          var addNote = setAsideNote(def);
+          if (addNote) wrap.appendChild(addNote);
           return;
         }
         // FLATTENED (Torry, Aug 2026): one border per slot - the card IS
@@ -16837,6 +16973,8 @@
         if (ROLE_PICKER_OPEN === def.key)
           anchor.appendChild(buildRolePicker(def, presentation));
         wrap.appendChild(slot);
+        var heldNote = setAsideNote(def);
+        if (heldNote) wrap.appendChild(heldNote);
       })(defs[i]);
     }
     // The picker overlays neighboring role controls. Keep those controls out
@@ -17124,12 +17262,29 @@
     for (ci = 0; ci < cols.length; ci++) wasValid += countValid(t, cols[ci]);
     dataMark(cols.length > 1 ? "the type change of " + cols.length + " variables"
                              : "the type change");
+    var setAsideFrom = rolesForSetAside();
     for (ci = 0; ci < cols.length; ci++) t.types[cols[ci]] = type;
     retype(t);
     validateRoles();
+    var setAside = setAsideDroppedRoles(setAsideFrom);
     persist();
     syncAll();
     render();
+    var saText = "";
+    if (setAside.length) {
+      var saNames = [], saCharts = [];
+      setAside.forEach(function (sa) {
+        if (saNames.indexOf(sa.name) === -1) saNames.push(sa.name);
+        var cn = (sa.chart.name || "a chart") +
+          (MODULES[sa.mod] && MODULES[sa.mod].label ? " (" + MODULES[sa.mod].label + ")" : "");
+        if (saCharts.indexOf(cn) === -1) saCharts.push(cn);
+      });
+      saText = saNames.join(", ") + (saNames.length > 1 ? " are" : " is") + " set aside in " +
+        saCharts.join(", ") + " while " + (saNames.length > 1 ? "they are " : "it is ") +
+        typeLabel(type) + ", because " + (saCharts.length > 1 ? "those roles need" : "that role needs") +
+        " another type. Change the type back and " + (saNames.length > 1 ? "they go" : "it goes") +
+        " back in place \u00b7 Cmd/Ctrl+Z undoes the change";
+    }
     for (ci = 0; ci < cols.length; ci++) nowValid += countValid(t, cols[ci]);
     var lost = wasValid - nowValid;
     var who = cols.length > 1
@@ -17144,7 +17299,8 @@
                              : "no value could be read that way, so the column is empty")
           : lost + " of " + wasValid + " values could not be read that way, " +
             "so " + (lost === 1 ? "it is" : "they are") + " missing now") +
-        " \u00b7 Cmd/Ctrl+Z puts it back");
+        " \u00b7 Cmd/Ctrl+Z puts it back" + (saText ? " \u00b7 " + saText : ""));
+    else if (saText) showToast(saText);
   }
   function countValid(t, col) {
     var v = t.columns[col] || [], n = 0;
@@ -17541,6 +17697,10 @@
       syncContextInspector(); return false;
     }
     dataMark("the rename");
+    // The step remembers the rename (state audit SI-01, Dec 2026): Undo and
+    // Redo carry the chart references made since across it by name, so a
+    // list reordered after the rename keeps the renamed item.
+    try { DATA_UNDO[DATA_UNDO.length - 1].renames = [[oldName, next]]; } catch (eRn) {}
     var idx = t.order.indexOf(oldName);
     t.order[idx] = next;
     t.raw[next] = t.raw[oldName]; delete t.raw[oldName];
@@ -17629,6 +17789,7 @@
       }
     }
     renameInChartItemSettings(oldName, next);
+    renameInRolesSetAside(oldName, next);
     INSPECTOR_VAR = next;
     t.edited = true;
     retype(t);
@@ -19864,8 +20025,36 @@
       try { entry.rolesAfter = JSON.stringify(chartRolesList()); } catch (e) {}
     }, 0);
   }
-  function restoreHistoryRoles(saved, afterJson) {
+  // nameMap (state audit SI-01): the renames this Undo or Redo takes back or
+  // makes again. A role changed since the step is kept, as before, but its
+  // names follow the rename instead of naming a column that no longer
+  // exists (validateRoles then dropped it: Q2 renamed to Reverse, the items
+  // reordered, and Undo left Q3 and Q1, alpha .774406 becoming .316832).
+  // Charts made after the step are carried across the same way.
+  function historyNameMapper(nameMap) {
+    var mapName = function (v) {
+      return (nameMap && typeof v === "string" &&
+              Object.prototype.hasOwnProperty.call(nameMap, v)) ? nameMap[v] : v;
+    };
+    return function (v) { return Array.isArray(v) ? v.map(mapName) : mapName(v); };
+  }
+  function restoreHistoryRoles(saved, afterJson, nameMap) {
     if (!Array.isArray(saved)) return;
+    var mapVal = historyNameMapper(nameMap);
+    if (nameMap) {
+      var savedIds = {};
+      for (var si = 0; si < saved.length; si++) if (saved[si]) savedIds[saved[si].id] = 1;
+      for (var ni = 0; ni < PROJECT.charts.length; ni++) {
+        var nc = PROJECT.charts[ni];
+        if (!nc || savedIds[nc.id] || !nc.roles) continue;
+        for (var nmod in nc.roles) {
+          if (!Object.prototype.hasOwnProperty.call(nc.roles, nmod) || !nc.roles[nmod]) continue;
+          for (var nkey in nc.roles[nmod])
+            if (Object.prototype.hasOwnProperty.call(nc.roles[nmod], nkey))
+              nc.roles[nmod][nkey] = mapVal(nc.roles[nmod][nkey]);
+        }
+      }
+    }
     var after = null;
     if (afterJson) {
       try {
@@ -19900,7 +20089,13 @@
         var slots = keysOf(wm, tm, cur), touched = false;
         for (var q = 0; q < slots.length; q++) {
           var key = slots[q];
-          if (!same(cur[key], tm[key])) continue;   // changed since: keep
+          if (!same(cur[key], tm[key])) {          // changed since: keep,
+            if (nameMap && cur[key] != null) {      // under the names it now has
+              var mv = mapVal(cur[key]);
+              if (!same(mv, cur[key])) { cur[key] = mv; touched = true; }
+            }
+            continue;
+          }
           if (Object.prototype.hasOwnProperty.call(wm, key))
             cur[key] = JSON.parse(JSON.stringify(wm[key]));
           else delete cur[key];
@@ -19909,6 +20104,18 @@
         if (touched || chart.roles[mod]) chart.roles[mod] = cur;
       }
     }
+  }
+  // A step's renames as the map Undo (back: new -> old) or Redo (old -> new)
+  // applies. Null when the step renamed nothing.
+  function historyRenameMap(renames, back) {
+    if (!Array.isArray(renames) || !renames.length) return null;
+    var m = {};
+    for (var i = 0; i < renames.length; i++) {
+      var r = renames[i];
+      if (!Array.isArray(r) || r.length !== 2) continue;
+      if (back) m[r[1]] = r[0]; else m[r[0]] = r[1];
+    }
+    return Object.keys(m).length ? m : null;
   }
   function dataSnapshot() {
     var t = PROJECT.table;
@@ -19960,7 +20167,7 @@
     } catch (e) {}
     if (document.getElementById("ps-data-undo")) syncDataCommandBar();
   }
-  function dataApplyPatch(p, rolesAfter) {
+  function dataApplyPatch(p, rolesAfter, nameMap) {
     var t = PROJECT.table;
     if (!t || !t.raw[p.col] || p.row >= nRows(t)) return;
     bigDirtyCol(p.col);
@@ -19971,9 +20178,11 @@
     // undoing that value has to take the type back with it, and redo has to
     // bring it forward again.
     if (p.type && t.types && (p.col in t.types)) t.types[p.col] = p.type;
-    try { restoreHistoryRoles(JSON.parse(p.roles), rolesAfter); } catch (e) {}
+    var setAsideFrom = rolesForSetAside();
+    try { restoreHistoryRoles(JSON.parse(p.roles), rolesAfter, nameMap); } catch (e) {}
     retype(t, false, [p.col]);
     validateRoles();
+    setAsideDroppedRoles(setAsideFrom, null);
     persist();
     syncAll();
     render();
@@ -20001,8 +20210,9 @@
     DATA_UNDO.length = 0; DATA_REDO.length = 0; DATA_ACTION_SEQ++;
     if (document.getElementById("ps-data-undo")) syncDataCommandBar();
   }
-  function dataApply(snapStr, rolesAfter) {
+  function dataApply(snapStr, rolesAfter, nameMap) {
     BIG_DIRTY_ALL = true;
+    var setAsideFrom = rolesForSetAside();
     var t = PROJECT.table, s = JSON.parse(snapStr);
     if (Array.isArray(s.order)) t.order = s.order;
     t.raw = s.raw; t.types = s.types; t.excluded = s.excluded;
@@ -20029,9 +20239,20 @@
     t.missingTokensByCol = (s.missingTokensByCol &&
       typeof s.missingTokensByCol === "object") ? s.missingTokensByCol : {};
     t.edited = s.edited;
-    restoreHistoryRoles(s.chartRoles, rolesAfter);
+    restoreHistoryRoles(s.chartRoles, rolesAfter, nameMap);
+    if (nameMap) {
+      // Item settings kept by name (reverse scoring and its list, order,
+      // relabels, styles) are not part of the data step: carry them too.
+      for (var nmFrom in nameMap)
+        if (Object.prototype.hasOwnProperty.call(nameMap, nmFrom)) {
+          renameInChartItemSettings(nmFrom, nameMap[nmFrom]);
+          renameInRolesSetAside(nmFrom, nameMap[nmFrom]);
+          if (INSPECTOR_VAR === nmFrom) INSPECTOR_VAR = nameMap[nmFrom];
+        }
+    }
     retype(t);
     validateRoles();
+    setAsideDroppedRoles(setAsideFrom, null);
     persist();
     syncAll();
     render();
@@ -20049,12 +20270,14 @@
     var back = entry.patch
       ? { patch: dataCellPatch(entry.patch.col, entry.patch.row), label: entry.label }
       : { snap: dataSnapshot(), label: entry.label };
+    if (entry.renames) back.renames = entry.renames;
     DATA_REDO.push(back);
     dataHistTrim(DATA_REDO);
     DATA_ACTION_SEQ++;
     DATA_UNDO.pop();
-    if (entry.patch) dataApplyPatch(entry.patch, entry.rolesAfter);
-    else dataApply(entry.snap, entry.rolesAfter);
+    var undoMap = historyRenameMap(entry.renames, true);
+    if (entry.patch) dataApplyPatch(entry.patch, entry.rolesAfter, undoMap);
+    else dataApply(entry.snap, entry.rolesAfter, undoMap);
     noteRolesAfter(back);   // PP-06: the roles as this undo left them
     showToast(entry.label
       ? "Undid " + entry.label
@@ -20068,12 +20291,14 @@
     var fwd = entry.patch
       ? { patch: dataCellPatch(entry.patch.col, entry.patch.row), label: entry.label }
       : { snap: dataSnapshot(), label: entry.label };
+    if (entry.renames) fwd.renames = entry.renames;
     DATA_UNDO.push(fwd);
     dataHistTrim(DATA_UNDO);
     DATA_ACTION_SEQ++;
     DATA_REDO.pop();
-    if (entry.patch) dataApplyPatch(entry.patch, entry.rolesAfter);
-    else dataApply(entry.snap, entry.rolesAfter);
+    var redoMap = historyRenameMap(entry.renames, false);
+    if (entry.patch) dataApplyPatch(entry.patch, entry.rolesAfter, redoMap);
+    else dataApply(entry.snap, entry.rolesAfter, redoMap);
     noteRolesAfter(fwd);
     showToast(entry.label
       ? "Redid " + entry.label
@@ -24718,6 +24943,7 @@
   }
   function installDerivedTable(res) {
     var t = PROJECT.table;
+    clearRolesSetAside();   // a different table: nothing is waiting for it
     PROJECT.table = buildTable(t.name, res.header, res.rows, res.types,
                                res.declaredLevels, res.excluded,
                                res.missingTokens);

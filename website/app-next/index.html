@@ -20,7 +20,7 @@ if (window.navigator.standalone === true) {
      and website/build.sh from scripts/build-stamp.sh (commit date + sha of
      the last commit that touched the shipped sources). ps-shell reads it
      into APP_BUILD for exports, saved projects, and the About dialog. -->
-<meta name="pandion-build" content="2026-12-15T03:05Z 02a4e9f">
+<meta name="pandion-build" content="2026-12-15T04:43Z 5a64046">
 <title>Pandion Plots (next build)</title>
 <!-- PREVIEW COPY. The work queued for the next release, shown here before
      it ships (Dec 15 2026): the Sphericity choice on the Repeated Measures Omnibus
@@ -70,7 +70,12 @@ if (window.navigator.standalone === true) {
      brackets and reverse scoring follow the data through label swaps and
      item replacements, a study being recalculated shows a placeholder
      instead of its saved chart, and a long bracket label stays inside the
-     plot).
+     plot); and the state, sample and root-cause audits' fixes (undoing or
+     redoing a rename carries the name through every chart, a
+     variable that cannot fill a role after its type changes is set aside
+     and goes back in place when it can, and in jamovi: a chart calculated
+     on older rows or values than another analysis, or marked out of date
+     by jamovi, is kept out of copies and exports and recalculated).
      Projects saved here are format 5,
      which the released app cannot open until this ships.
      Not linked from the site, not indexed, refreshed or removed as the
@@ -9050,7 +9055,7 @@ if (window.navigator.standalone === true) {
 <div id="ps-toast" role="status" aria-live="polite"></div>
 <p class="ps-print-note">Printed from Pandion Plots. For a publication-quality figure use Export (Cmd/Ctrl+P), which writes vector PDF and SVG.</p>
 
-<script src="lib/templates.9febed2d2a.js"></script>
+<script src="lib/templates.9e75339a3d.js"></script>
 <script src="lib/ps-stat.5fbad4d461.js"></script>
 <script src="lib/ps-omv.256436d110.js"></script>
 <script src="lib/ps-xlsx.05e7b3e7be.js"></script>
@@ -9058,8 +9063,8 @@ if (window.navigator.standalone === true) {
 <script src="lib/ps-data.0e6dbfa463.js"></script>
 <script src="lib/jspdf.umd.min.979a2ef514.js"></script>
 <script src="lib/svg2pdf.umd.min.4ada250f50.js"></script>
-<script src="lib/graphbuilder2.min.7bdcf6701e.js"></script>
+<script src="lib/graphbuilder2.min.da00dced64.js"></script>
 <script src="lib/ps-tours.9fc7ad2e97.js"></script>
-<script src="lib/ps-shell.86b15bb48b.js"></script>
+<script src="lib/ps-shell.fcb3088160.js"></script>
 </body>
 </html>
