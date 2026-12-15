@@ -3049,10 +3049,11 @@
         tableWord + " and is removed" + tail);
     plan.dropped.forEach(function (d) {
       if (d.col != null) return;
-      notes.push("the filter " + d.formula + (d.lost.length
-        ? " reads " + hmcNameList(d.lost) + ", which the " + tableWord +
-          (d.lost.length > 1 ? " does not have," : " does not have,") + " and is removed"
-        : " cannot run on the " + tableWord + " and is removed") + tail);
+      // Say "cannot run" first: the rule is gone, not merely moved.
+      var lostCols = d.lost.length === 1 ? d.lost[0] + " column"
+        : d.lost.slice(0, -1).join(", ") + " or " + d.lost[d.lost.length - 1] + " columns";
+      notes.push("the filter " + d.formula + " cannot run on the " + tableWord +
+        (d.lost.length ? ", which has no " + lostCols + "," : "") + " and is removed" + tail);
     });
     return notes;
   }
