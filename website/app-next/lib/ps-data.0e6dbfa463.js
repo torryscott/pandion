@@ -21,6 +21,26 @@ window.PSData = (function () {
            (typeof x === "number" && !isFinite(x));
   }
   function isFiniteNum(x) { return typeof x === "number" && isFinite(x); }
+  // A short key for one item's answers in row order (post-fix audit F3);
+  // the twin of gb_item_keys in R/utils.R.
+  function itemKey(obs) {
+    var n = obs.length, codes = {}, s1 = 0, s2 = 0, i, j;
+    if (!n) return "0";
+    for (i = 0; i < n; i++) {
+      var v = obs[i];
+      if (v == null) continue;
+      var k = "~" + v, c = codes[k];
+      if (c == null) {
+        var t = unescape(encodeURIComponent(String(v))), h = 0;
+        for (j = 0; j < t.length; j++) h += t.charCodeAt(j) * ((j + 1) * 7 + 3);
+        c = codes[k] = (t.length ? h % 1000003 + 1 : 1);
+      }
+      var r = i + 1;
+      s1 += c * (((r * 2654435761) % 4294967296) / 4294967296);
+      s2 += c * ((r * 40503) % 65521 + 1);
+    }
+    return n + ":" + s1.toPrecision(12) + ":" + s2.toPrecision(12);
+  }
   function missingNoteFor(nMissing, nTotal) {
     return nMissing > 0
       ? nMissing + " of " + nTotal + " cases not shown (missing values)"
@@ -1537,6 +1557,11 @@ window.PSData = (function () {
     }
     var ch = {
       likertItems: items.slice(),
+      // Each item's answers as a short key (post-fix audit F3): a renamed
+      // item keeps its key, a different column put in its place does not,
+      // so a reverse mark follows only a genuine rename. Same sums as
+      // gb_item_keys in R/utils.R; keys are only compared within a host.
+      likertItemKeys: items.map(function (x) { return itemKey(cols[x]); }),
       likertLevels: continuous ? [] : lvAll,
       likertCells: continuous ? [] : cells,
       likertMeans: means,

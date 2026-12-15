@@ -20,7 +20,7 @@ if (window.navigator.standalone === true) {
      and website/build.sh from scripts/build-stamp.sh (commit date + sha of
      the last commit that touched the shipped sources). ps-shell reads it
      into APP_BUILD for exports, saved projects, and the About dialog. -->
-<meta name="pandion-build" content="2026-12-15T00:52Z a8f6a79">
+<meta name="pandion-build" content="2026-12-15T03:05Z 02a4e9f">
 <title>Pandion Plots (next build)</title>
 <!-- PREVIEW COPY. The work queued for the next release, shown here before
      it ships (Dec 15 2026): the Sphericity choice on the Repeated Measures Omnibus
@@ -65,7 +65,12 @@ if (window.navigator.standalone === true) {
      nominal numbers are scored by value, and saved results are
      recalculated when a study opens); and the regression suite's wording
      (a reshape filter that cannot run says so, and a jamovi chart engine of
-     a different version is named as one).
+     a different version is named as one); and the post-fix review's fixes
+     (a text outcome withdraws a jamovi chart before jamovi's own error,
+     brackets and reverse scoring follow the data through label swaps and
+     item replacements, a study being recalculated shows a placeholder
+     instead of its saved chart, and a long bracket label stays inside the
+     plot).
      Projects saved here are format 5,
      which the released app cannot open until this ships.
      Not linked from the site, not indexed, refreshed or removed as the
@@ -9045,15 +9050,15 @@ if (window.navigator.standalone === true) {
 <div id="ps-toast" role="status" aria-live="polite"></div>
 <p class="ps-print-note">Printed from Pandion Plots. For a publication-quality figure use Export (Cmd/Ctrl+P), which writes vector PDF and SVG.</p>
 
-<script src="lib/templates.ff5a0206a6.js"></script>
+<script src="lib/templates.9febed2d2a.js"></script>
 <script src="lib/ps-stat.5fbad4d461.js"></script>
 <script src="lib/ps-omv.256436d110.js"></script>
 <script src="lib/ps-xlsx.05e7b3e7be.js"></script>
 <script src="lib/ps-formula.34c9c73600.js"></script>
-<script src="lib/ps-data.d1db760c86.js"></script>
+<script src="lib/ps-data.0e6dbfa463.js"></script>
 <script src="lib/jspdf.umd.min.979a2ef514.js"></script>
 <script src="lib/svg2pdf.umd.min.4ada250f50.js"></script>
-<script src="lib/graphbuilder2.min.594c8f0184.js"></script>
+<script src="lib/graphbuilder2.min.7bdcf6701e.js"></script>
 <script src="lib/ps-tours.9fc7ad2e97.js"></script>
 <script src="lib/ps-shell.86b15bb48b.js"></script>
 </body>
