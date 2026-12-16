@@ -13,6 +13,44 @@ window.PSData = (function () {
   var S = window.PSStat;
   var FACET_SEP = " \u00a6 ";
 
+  // PF11 (performance audit, Dec 2026): a LOESS curve is reused while its
+  // inputs are unchanged. Every redraw rebuilt the payload, and the status
+  // line rebuilt it again, so one 100,000-row chart ran the same fit three
+  // times on a role change and twice more for a new title (1.6 s each).
+  // The key is the inputs themselves: a 64-bit fingerprint of the exact x
+  // and y bits in order, their count, the span, the level and the x grid,
+  // so any change of data, filter, exclusion, grouping or setting misses.
+  // A few entries are kept and the oldest goes first.
+  var LOESS_MEMO = [], LOESS_MEMO_MAX = 8;
+  var _fpF = new Float64Array(1), _fpU = new Uint32Array(_fpF.buffer);
+  function bitsFingerprint(arrs) {
+    var h1 = 0x811c9dc5 | 0, h2 = 0x01000193 | 0;
+    for (var a = 0; a < arrs.length; a++) {
+      var v = arrs[a];
+      h1 = Math.imul(h1 ^ v.length, 0x01000193); h2 = Math.imul(h2 ^ (v.length + 0x9e3779b9), 0x85ebca6b);
+      for (var i = 0; i < v.length; i++) {
+        _fpF[0] = v[i];
+        h1 = Math.imul(h1 ^ _fpU[0], 0x01000193); h1 = Math.imul(h1 ^ _fpU[1], 0x01000193);
+        h2 = Math.imul(h2 ^ _fpU[1], 0xc2b2ae35); h2 = Math.imul(h2 ^ _fpU[0], 0x27d4eb2f);
+        h2 ^= h2 >>> 15;
+      }
+    }
+    return (h1 >>> 0).toString(36) + "." + (h2 >>> 0).toString(36);
+  }
+  function loessFitMemo(xs, ys, span, level, xseq) {
+    var key = bitsFingerprint([xs, ys, xseq]) + "|" + xs.length + "|" +
+      String(span) + "|" + String(level);
+    for (var k = 0; k < LOESS_MEMO.length; k++) if (LOESS_MEMO[k].key === key) {
+      var hit = LOESS_MEMO.splice(k, 1)[0];
+      LOESS_MEMO.push(hit);
+      return hit.out ? { xs: hit.out.xs.slice(), ys: hit.out.ys.slice() } : null;
+    }
+    var out = S.loessFit(xs, ys, span, level, xseq);
+    LOESS_MEMO.push({ key: key, out: out ? { xs: out.xs.slice(), ys: out.ys.slice() } : null });
+    if (LOESS_MEMO.length > LOESS_MEMO_MAX) LOESS_MEMO.shift();
+    return out;
+  }
+
   function esc(s) {
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
@@ -697,14 +735,21 @@ window.PSData = (function () {
     var pool = [];
     for (var pf = 0; pf < poolFacets.length; pf++) for (var pg = 0; pg < poolGroups.length; pg++) {
       var key = poolGroups[pg], facet = poolFacets[pf], px = [], py = [], pidx = [];
+      // PF05 (performance audit, Dec 2026): the range is kept in the loop
+      // that collects the pool. Math.min.apply passed every x as an argument
+      // and ran out of call stack on one tall series (150,000 points), so a
+      // valid scatterplot failed before drawing unless it was grouped.
+      var pxLo = Infinity, pxHi = -Infinity;
       for (i = 0; i < N; i++) {
         if (hasGroup && groups[i] !== key) continue;
         if (hasFacet && facets[i] !== facet) continue;
         px.push(xs[i]); py.push(ys2[i]); pidx.push(i);
+        if (xs[i] < pxLo) pxLo = xs[i];   // every x here is finite (complete rows only)
+        if (xs[i] > pxHi) pxHi = xs[i];
       }
       if (!px.length) continue;
       pool.push({ group: key, facet: facet, x: px, y: py, idx: pidx, n: px.length,
-                  xLo: Math.min.apply(null, px), xHi: Math.max.apply(null, px), fit: S.linReg(px, py) });
+                  xLo: pxLo, xHi: pxHi, fit: S.linReg(px, py) });
     }
     var residualStds = new Array(N);
     for (i = 0; i < N; i++) residualStds[i] = null;
@@ -803,7 +848,7 @@ window.PSData = (function () {
         for (var sP = 0; sP < 100; sP++)
           xseq.push(fe.xLo + (fe.xHi - fe.xLo) * sP / 99);
         var pts = null;
-        if (fitType === "loess") pts = S.loessFit(fe.x, fe.y, loessSpan, ciLevel, xseq);
+        if (fitType === "loess") pts = loessFitMemo(fe.x, fe.y, loessSpan, ciLevel, xseq);
         else {
           var deg = fitType === "poly3" ? 3 : fitType === "poly2" ? 2 : 1;
           pts = S.olsFit(fe.x, fe.y, deg, ciLevel, xseq);

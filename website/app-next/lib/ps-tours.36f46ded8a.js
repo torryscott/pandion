@@ -87,6 +87,62 @@
     }
     return out;
   }
+  // UX08 (app-next usability audit, Dec 2026). In a narrow window the chart
+  // toolbar scrolls sideways, and a button scrolled out of its row still has
+  // a box: at 820 px "Add to the chart" put the spotlight on Compare Groups
+  // in the setup panel, where the hidden Add button would have been. The
+  // landmark is now scrolled into its row before the card is placed, and
+  // the spotlight is clipped to what its scrolling ancestors actually show,
+  // so it can only ever sit on the control it names.
+  function clipAncestors(el) {
+    var out = [];
+    for (var a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+      var cs;
+      try { cs = window.getComputedStyle(a); } catch (e) { continue; }
+      var clipsX = /(auto|scroll|hidden|clip)/.test(cs.overflowX);
+      var clipsY = /(auto|scroll|hidden|clip)/.test(cs.overflowY);
+      if (clipsX || clipsY) out.push({ el: a, x: clipsX, y: clipsY });
+    }
+    return out;
+  }
+  function revealIn(els) {
+    if (!els.length) return;
+    var u = unionRect(els), anc = clipAncestors(els[0]);
+    for (var i = 0; i < anc.length; i++) {
+      var a = anc[i].el, ar = a.getBoundingClientRect();
+      if (anc[i].x && a.scrollWidth > a.clientWidth + 1) {
+        var dx = 0;
+        if (u.width > ar.width || u.left < ar.left) dx = u.left - ar.left - 4;
+        else if (u.right > ar.right) dx = u.right - ar.right + 4;
+        if (dx) { a.scrollLeft += dx; u = unionRect(els); }
+      }
+      if (anc[i].y && a.scrollHeight > a.clientHeight + 1) {
+        var dy = 0;
+        if (u.height > ar.height || u.top < ar.top) dy = u.top - ar.top - 4;
+        else if (u.bottom > ar.bottom) dy = u.bottom - ar.bottom + 4;
+        if (dy) { a.scrollTop += dy; u = unionRect(els); }
+      }
+    }
+  }
+  // The part of each landmark its scrolling ancestors show; a landmark that
+  // shows no part of itself is not on screen and drops out.
+  function shownParts(els) {
+    var out = [];
+    for (var i = 0; i < els.length; i++) {
+      var r = els[i].getBoundingClientRect();
+      var l = r.left, t = r.top, rr = r.right, b = r.bottom;
+      var anc = clipAncestors(els[i]);
+      for (var k = 0; k < anc.length; k++) {
+        var ar = anc[k].el.getBoundingClientRect();
+        if (anc[k].x) { l = Math.max(l, ar.left); rr = Math.min(rr, ar.right); }
+        if (anc[k].y) { t = Math.max(t, ar.top); b = Math.min(b, ar.bottom); }
+      }
+      if (rr - l > 1 && b - t > 1) out.push({ getBoundingClientRect: (function (L, T, R, B) {
+        return function () { return { left: L, top: T, right: R, bottom: B, width: R - L, height: B - T }; };
+      })(l, t, rr, b) });
+    }
+    return out;
+  }
   function unionRect(els) {
     var l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
     for (var i = 0; i < els.length; i++) {
@@ -172,6 +228,13 @@
     if (!live || !ui) return;
     var step = live.tour.steps[live.i];
     var els = resolveTargets(step);
+    // UX08: keep the landmark in its scrolling row (a resize or a toolbar
+    // rebuild can push it out again), then spotlight only what shows.
+    if (els.length) {
+      var shown = shownParts(els);
+      if (shown.length < els.length) { revealIn(els); shown = shownParts(els); }
+      els = shown;
+    }
     var r = els.length ? unionRect(els) : null;
     // Mid-rebuild (the engine re-renders its toolbar on every echo) the
     // target can be absent for a frame: hold the last known spot rather
@@ -240,6 +303,7 @@
     if (i < 0) i = 0;
     if (i >= n) i = n - 1;
     live.i = i; live.rect = null; live.posKey = "";
+    revealIn(resolveTargets(steps[i]));   // UX08: before the card is placed
     var step = stepOf(steps[i]);
     step = { title: touchWords(step.title), body: touchWords(step.body) };
     ui.eyebrow.textContent = live.tour.title + " \u00b7 " + (i + 1) + " of " + n;
@@ -307,7 +371,12 @@
     if (!tour) return false;
     if (live) exit(false);
     var opener = document.activeElement;
-    var go = function (note) { begin(id, tour, opener, note); };
+    // A prepare step may hand over a shorter tour that fits what is on
+    // screen (UX07: the chart setup tour before a chart can draw).
+    var go = function (note, other) {
+      if (other && TOURS[other]) begin(other, TOURS[other], opener, note);
+      else begin(id, tour, opener, note);
+    };
     if (tour.prepare) {
       tour.prepare(go, function (msg) {
         if (msg && S().toast) S().toast(msg);
@@ -323,6 +392,9 @@
     if (was.raf) window.cancelAnimationFrame(was.raf);
     window.removeEventListener("keydown", onKey, true);
     if (ui) { ui.root.hidden = true; ui.root.classList.remove("ps-tour-anim"); }
+    // UX05: whatever the tour set up for itself is undone on every way out
+    // (Done, the close button, Escape, another tour starting, a save).
+    if (was.tour.onExit) { try { was.tour.onExit(!!done); } catch (eX) {} }
     var back = was.opener && was.opener.isConnected && visible(was.opener)
       ? was.opener : firstVisible("#psroot svg");
     if (back) { try { back.focus({ preventScroll: true }); } catch (e) {} }
@@ -475,29 +547,47 @@
     // Before the first card: be on the Charts workspace with a chart drawn.
     // No data at all means the built-in example is opened (the same thing
     // the empty state offers), so a brand-new user can take the tour from
-    // a bare app. Data but no drawn chart is the one case the tour refuses:
-    // the landmarks it points at do not exist yet, and pointing at nothing
-    // would be the misleading tour this player exists to avoid.
+    // a bare app; for the tour only when the project has work in it (UX05).
+    // Data but no drawn chart takes the chart setup tour instead (UX07):
+    // this tour's landmarks do not exist yet, and pointing at nothing would
+    // be the misleading tour this player exists to avoid.
     prepare: function (go, fail) {
       var s = S();
+      var before = s.workspace ? s.workspace() : "chart";
       if (s.workspace && s.setWorkspace && s.workspace() !== "chart") s.setWorkspace("chart");
       var state = s.chartHelpState ? s.chartHelpState() : "ready";
-      var settle = function (note) {
+      var settle = function (note, other) {
         if (s.coachDismiss) s.coachDismiss();   // the first card says what the coach says
-        window.setTimeout(function () { go(note); }, 40);
+        window.setTimeout(function () { go(note, other); }, 40);
       };
       if (state === "ready") { settle(); return; }
       var hasData = s.tableHasData ? s.tableHasData() : true;
-      if (!hasData && s.openExample) {
-        s.openExample("dose");
+      if (!hasData && (s.openExampleForTour || s.openExample)) {
+        // UX05: a project with work in it is set aside for the tour and
+        // comes back on every way out (onExit below), not replaced.
+        var temporary = s.openExampleForTour
+          ? s.openExampleForTour("dose", before) : (s.openExample("dose"), false);
+        if (temporary === null) { fail("The tour could not set your project aside, so it did not open the example."); return; }
         waitUntil(function () { return s.chartHelpState() === "ready"; }, 5000, function (ok) {
-          if (ok) settle("The Dose response example is open so there is a chart to point at.");
-          else fail("The example chart did not draw. Try the tour again in a moment.");
+          if (ok) settle(temporary
+            ? "The Dose response example is open for this tour only. Your project comes back when the tour ends."
+            : "The Dose response example is open so there is a chart to point at.");
+          else {
+            if (temporary && s.endTourExample) s.endTourExample();
+            fail("The example chart did not draw. Try the tour again in a moment.");
+          }
         });
         return;
       }
-      fail(state === "none" ? "Create a chart first, then take the tour."
-                            : "Assign variables so this chart draws, then take the tour.");
+      // UX07: data but no chart drawn yet. The landmarks of the full tour do
+      // not exist, so the short setup tour runs instead: where the roles
+      // are, the button that fills them, and where the full tour waits.
+      if (state === "empty") { settle("", "chartSetup"); return; }
+      fail("Create a chart first, then take the tour.");
+    },
+    onExit: function () {
+      var s = S();
+      if (s.tourExampleOpen && s.tourExampleOpen() && s.endTourExample) s.endTourExample();
     },
     // The stops follow the Sep 19 2026 write-up in the Craft item, in its
     // order: the setup rail, the chart, the toolbar left to right, the
@@ -542,6 +632,33 @@
                  body: "Not sure which chart fits your data? Which graph should I use? lives in Help, under Menu, with Check my chart, the glossary, and these tours." },
         title: "Which graph?",
         body: "Not sure which chart fits your data? Which graph should I use? lives in the Help menu, with Check my chart, the glossary, and these tours." }
+    ]
+  };
+
+  // UX07 (app-next usability audit, Dec 2026). "New here? Tour this
+  // workspace" sat on the empty chart a new user sees right after importing
+  // data, and refused: "Assign variables so this chart draws, then take the
+  // tour." This is the tour for that moment. It never assigns anything; it
+  // shows where the roles are and hands over to the full tour once the
+  // chart draws.
+  TOURS.chartSetup = {
+    title: "Chart setup tour",
+    steps: [
+      { target: "#ps-slots", optional: true,
+        phone: { target: "#ps-phone-setup",
+                 body: "Setup holds this chart's Analysis and its roles. Choose a variable for each role and the chart draws." },
+        title: "Your chart's roles",
+        body: "Chart setup holds the Analysis and its roles, named by what they do: Category axis, Value axis. Drop a variable on each role and the chart draws." },
+      { target: ["#ps-empty-choose", "#ps-empty-example", "#ps-empty-module"], optional: true,
+        title: "Fill them from here",
+        body: "This button opens the first empty role with the variables that can fill it. Pick one for each role." },
+      { target: "#ps-empty-hmc", optional: true,
+        title: "Not sure which chart?",
+        body: "Help me choose asks a few questions about your data and sets up a chart that fits." },
+      { target: '[data-ps-menu="help"]', optional: true,
+        phone: { target: "#ps-narrow-menu" },
+        title: "The full tour",
+        body: "Once your chart draws, Help, then Tour the Charts workspace, shows the toolbar, the statistics, the checks and Export." }
     ]
   };
 

@@ -915,6 +915,7 @@
     req.onsuccess = function () { cb(req.result); };
   }
   function bigPersist() {
+    if (AUTOSAVE_DISPLACED || VIEW_ONLY) { updateDocumentState(); return; }   // PS07, PS14
     BIG_ACTIVE = true;
     if (PROJECT.table !== BIG_TABLE_REF) {
       BIG_TABLE_REF = PROJECT.table;
@@ -1003,7 +1004,8 @@
     LAST_PROJECT_BYTES = bigEstimateChars();
     try {
       window.localStorage.setItem(PS_BIG_KEY, JSON.stringify(
-        { id: meta.id, name: meta.name, savedAt: meta.savedAt, cells: meta.cells }));
+        { id: meta.id, name: meta.name, savedAt: meta.savedAt, cells: meta.cells,
+          writer: { tab: TAB_ID, rev: PROJECT_REV } }));
     } catch (e0) {}
     // The autosave slot is the larger store now. A reload must not bring
     // back whatever small project the ordinary slot still held.
@@ -1158,6 +1160,7 @@
   // Open by link: the source of the data the app was pointed at, set once
   // the fetched file is adopted (see linkRequestFromLocation).
   var PENDING_LINK_SOURCE = null;
+  var PENDING_LINK_LOCKED = false;   // PS15: that source opened only with a key
   var PS_FLUSH_PENDING_OPTS = null;   // B12: set by wireHeader
   var BOOT_SAVED_AT = null;   // B14: age of the snapshot Continue would open
   var MODULES = window.PSData.MODULES;
@@ -1538,8 +1541,8 @@
     var want = pref === "beside" ? true
              : pref === "below" ? false
              : (STATS_WIDE != null ? DOCK_BESIDE : dockAutoBeside(DOCK_BESIDE));
-    // The dock's home is the settings column, and below 760px that column
-    // is a drawer: display none until its button is pressed. A panel docked
+    // The dock's home is the settings column, and in the drawer frame
+    // (below 760px, or 1024px with a mouse) that column is a drawer: display none until its button is pressed. A panel docked
     // there opens where nobody can see it. A phone held sideways is both
     // narrow and short, so the automatic rule chose the column and a tap on
     // a bar showed nothing at all (found by mobile-check, Nov 2026). The
@@ -1573,7 +1576,9 @@
   // clauses because iOS reports the screen as held upright whichever way
   // it is turned (the short side is the device WIDTH) and Android reports
   // it as it is held (sideways, the short side is the device HEIGHT).
-  var NARROW_MQ = "(max-width: 760px), (pointer: coarse) and (orientation: portrait), (pointer: coarse) and (max-device-width: 480px), (pointer: coarse) and (max-device-height: 480px)";
+  // VD05 (visual audit, Dec 15 2026): a mouse window keeps the drawers up
+  // to 1024px (the second clause); see the stylesheet's twin of this query.
+  var NARROW_MQ = "(max-width: 760px), (max-width: 1024px) and (hover: hover) and (pointer: fine), (pointer: coarse) and (orientation: portrait), (pointer: coarse) and (max-device-width: 480px), (pointer: coarse) and (max-device-height: 480px)";
   function narrowFrame() {
     try {
       if (window.matchMedia) return !!window.matchMedia(NARROW_MQ).matches;
@@ -2173,15 +2178,20 @@
     // The body of ordinary data excludes EVERY candidate, not just the one
     // under test. A column coded -99 for refused and -88 for not applicable
     // otherwise hides each code behind the other, and both walk through.
-    var rest = [], distinct = Object.create(null), d = 0;
+    // PF03 (performance audit, Dec 2026): the extremes are kept in the same
+    // pass. Math.min.apply over every ordinary value passed each one as an
+    // argument, which runs out of call stack on a tall column (about 125,000
+    // values in Chromium) and left Load data open on a correct preview.
+    var rest = [], distinct = Object.create(null), d = 0, lo = Infinity, hi = -Infinity;
     for (i = 0; i < nums.length; i++) if (cand[nums[i]] === undefined) {
-      rest.push(nums[i]);
-      if (distinct[nums[i]] === undefined) { distinct[nums[i]] = 1; d++; }
+      v = nums[i]; rest.push(v);
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+      if (distinct[v] === undefined) { distinct[v] = 1; d++; }
     }
     // Without a body of ordinary data to compare against there is no evidence
     // either way, and guessing is exactly what this must not do.
     if (rest.length < MISSING_CODE_MIN_N || d < 3) return null;
-    var lo = Math.min.apply(null, rest), hi = Math.max.apply(null, rest);
     var span = hi - lo;
     var found = [], keys = Object.keys(cand);
     for (var k = 0; k < keys.length; k++) {
@@ -5661,6 +5671,9 @@
       ui: PROJECT.ui,
       table: { name: t.name, order: t.order, raw: t.raw, types: t.types,
                declaredLevels: t.declaredLevels, edited: !!t.edited,
+               // PS01: values or rows changed in Data, which a chart setup
+               // cannot carry (it reopens the source file as it is).
+               valuesEdited: !!t.valuesEdited,
                levelOrderDefaults: t.levelOrderDefaults || {},
                excluded: t.excluded || {},
                caseIds: t.caseIds || [],
@@ -5868,8 +5881,41 @@
     } else persistSchedule();
     updateDocumentState();
   }
+  // PS07 (sharing audit, Dec 2026): two tabs share one autosave slot. Once
+  // another tab has saved over this one's, this tab stops writing (so it
+  // cannot silently put its older copy back over the other tab's work) and
+  // says, until the user decides, that its own changes are not autosaved.
+  var TAB_ID = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  // PS14 (sharing audit, Dec 2026): a project opened from a link with
+  // "Don't keep a copy on this device" is never autosaved or listed in
+  // Recent projects; the autosave already on the device is left as it was,
+  // so closing the tab (or Close it) leaves nothing of the shared project.
+  var VIEW_ONLY = null;            // {at} while such a project is open
+  var VIEW_ONLY_PENDING = false;   // set by the card's Open, taken by the next adoption
+  var VIEW_ONLY_CARRIED = false;   // a carried link has no source address to mark it
+  function viewOnlyTake(fromLink) {
+    var want = VIEW_ONLY_PENDING && fromLink;
+    VIEW_ONLY_PENDING = false;
+    VIEW_ONLY = want ? { at: Date.now() } : null;
+    if (!want) return;
+    window.setTimeout(function () {
+      showActionToast("Viewing without keeping a copy: nothing from this project is saved on this device, and the project " +
+        "you had before is still the one a reload brings back. Save it to a file to keep it, or keep it here.",
+        "Keep it on this device", function () {
+          VIEW_ONLY = null;
+          persist(false);
+          showToast("Kept: this project autosaves on this device like any other.");
+        }, { sticky: true, dismissLabel: "OK" });
+    }, 400);
+  }
+  var AUTOSAVE_DISPLACED = null;   // {at, same} after another tab's save
   function persistWrite(housekeeping) {
     var snap, json;
+    // UX05: the example a tour shows is never written over the project it
+    // stands in for, so a reload mid-tour still opens the user's own work.
+    if (TOUR_EXAMPLE) return;
+    if (VIEW_ONLY) { updateDocumentState(); return; }
+    if (AUTOSAVE_DISPLACED) { updateDocumentState(); return; }
     // Known not to fit localStorage: the larger store, or, where the browser
     // will not open one, the warning (see AUTOSAVE_TOO_BIG).
     if (autosaveTooBigNow() || bigCertainlyTooBig()) {
@@ -5891,6 +5937,7 @@
     }
     try {
       snap = projectSnapshot();
+      snap.writer = { tab: TAB_ID, rev: PROJECT_REV };
       json = JSON.stringify(snap);
       LAST_PROJECT_BYTES = json.length;
       var previous = window.localStorage.getItem(PS_SAVE_KEY);
@@ -6136,6 +6183,7 @@
          typeof s.table.missingTokensByCol === "object")
           ? s.table.missingTokensByCol : {};
       preparedTable.edited = !!s.table.edited;
+      preparedTable.valuesEdited = !!s.table.valuesEdited;
       preparedTable.filters = Array.isArray(s.table.filters)
         ? s.table.filters : [];
       preparedTable.computed = (s.table.computed &&
@@ -6327,13 +6375,12 @@
       // NUMERICAL_CHANGES). Both additive; old readers ignore them.
       appBuild: APP_BUILD,
       numericalChanges: _numericalChangeIds(),
-      // Machine-library snapshot so saved styles/palettes travel with
-      // the project; on open, names missing from the recipient's
-      // library import (existing names are never clobbered).
-      libraries: {
-        palettes: PS_LIBS.palette.palettes,
-        styles: PS_LIBS.style.styles
-      },
+      // PS11 (sharing audit, Dec 2026): the saved palettes this
+      // project's charts use, not the whole machine library, whose names
+      // can describe other work. The share dialog can add the rest when
+      // asked (SHARE_ALL_LIBS). On open, a used palette the recipient lacks
+      // is added; anything else is offered first (importLibraries).
+      libraries: libsForWriting(body.charts),
       project: body
     }, null, 1);
   }
@@ -6357,6 +6404,22 @@
     // copy is current a broken autosave is not alarming, so that case reads
     // "Saved to file" rather than shouting.
     var autosaveFailing = AUTOSAVE_HEALTH === "error";
+    if (VIEW_ONLY) {
+      if (saveState) saveState.textContent = FILE_SAVED_REV != null && !dirty ? "Saved to file" : "Not kept on this device";
+      if (statusDoc) statusDoc.textContent = "Viewing without keeping a copy: no autosave and no Recent projects entry. Save it to a file to keep it.";
+      return;
+    }
+    // PS07: displaced by another tab's save is never "Autosaved locally".
+    if (AUTOSAVE_DISPLACED) {
+      if (saveState) saveState.textContent = dirty || FILE_SAVED_REV == null ? "Not autosaved \u00b7 another tab" : "Saved to file";
+      if (statusDoc) statusDoc.textContent = "Another tab saved " + (AUTOSAVE_DISPLACED.same ? "this project" : "a different project") +
+        " over this tab's autosave, so this tab has stopped autosaving: its changes are only on this screen. " +
+        "Use File > Save project to keep a copy, or Keep this tab's version.";
+      if (detail) detail.textContent = FILE_LABEL ||
+        (PROJECT.charts.length + (PROJECT.charts.length === 1 ? " document \u00b7 " : " documents \u00b7 ") +
+         (PROJECT.sourceUrl ? "from " + linkHost(PROJECT.sourceUrl) : "local project"));
+      return;
+    }
     var state = autosaveFailing
       ? (FILE_SAVED_REV == null ? "Autosave unavailable"
          : (dirty ? "Modified \u00b7 not autosaved" : "Saved to file"))
@@ -6451,7 +6514,35 @@
     try { if (PS_FLUSH_PENDING_OPTS) PS_FLUSH_PENDING_OPTS(); } catch (e) {}
     bankPendingColor();
   }
+  // UX01 (app-next usability audit, Dec 2026). Cmd/Ctrl+S is caught at the
+  // window in the CAPTURE phase, so it ran before the open editor heard the
+  // key: a cell still being typed in, an F2 tab rename or a layout text
+  // field kept its draft on screen while the file took the old value, and
+  // the status said "Saved just now". Every inline editor here commits on
+  // blur (that is how a click elsewhere finishes one), so a save ends the
+  // edit the same way before it takes the snapshot: one commit, one undo
+  // step, and Escape still cancels because it never reaches this. A field
+  // that stays in the page (a settings box) gets its focus back.
+  function commitOpenEditors() {
+    var a = document.activeElement;
+    if (!a || a === document.body || a === document.documentElement) return;
+    var tag = String(a.tagName || "").toUpperCase();
+    var typed = tag === "TEXTAREA" || !!a.isContentEditable ||
+      (tag === "INPUT" && /^(text|search|number|email|url|tel|)$/i
+        .test(String(a.getAttribute("type") || "")));
+    if (!typed) return;
+    if (GRID_EDIT && GRID_EDIT.input === a) { gridCommitEdit(null); return; }
+    try { a.blur(); } catch (e) { return; }
+    if (a.isConnected && (document.activeElement === document.body ||
+                          !document.activeElement)) {
+      try { a.focus({ preventScroll: true }); } catch (e2) {}
+    }
+  }
   function saveProjectFile() {
+    // UX05: Save during a tour's stand-in example saves the user's project.
+    if (TOUR_EXAMPLE && window.PS_TOURS && window.PS_TOURS.exit) window.PS_TOURS.exit();
+    if (TOUR_EXAMPLE) endTourExample();
+    commitOpenEditors();
     var text = projectFileText();
     var ticket = saveTicket();   // PP-08: what this text is, and whose
     var framed = false;
@@ -6777,7 +6868,24 @@
     try {
       if (host && typeof host.__gb2_chartSize === "function") {
         var s = host.__gb2_chartSize();
-        if (s && s.w > 0 && s.h > 0) return { w: s.w, h: s.h };
+        // The engine measures its svg on screen, and a view zoom (Fit
+        // window, 75%) scales what is on screen, not the figure: the
+        // Export dialog said 525 x 357 for a 720 x 490 figure whenever the
+        // view was zoomed (visual audit VD06, Dec 15 2026, which asks that
+        // export dimensions hold through a resize). Undo the view zoom.
+        var vz = parseFloat(host.style.zoom) || 1;
+        // The engine rounds the on-screen size before the zoom is undone,
+        // which at half zoom wobbles the figure's size by a pixel as the
+        // window changes (the Fit scale moves in thousandths since RZ07).
+        // Read the chart's own svg unrounded where it can be found.
+        try {
+          var csv = host.querySelector('svg[data-role="gb2-chart-svg"]');
+          var cr = csv && csv.getBoundingClientRect();
+          if (cr && cr.width > 0 && cr.height > 0)
+            s = { w: Math.max(200, cr.width), h: Math.max(150, cr.height) };
+        } catch (eCs) {}
+        if (s && s.w > 0 && s.h > 0)
+          return { w: Math.round(s.w / vz), h: Math.round(s.h / vz) };
       }
     } catch (e) {}
     var svgs = host ? host.querySelectorAll("svg") : [];
@@ -6818,9 +6926,11 @@
     host.setAttribute("aria-live", anyError ? "assertive" : "polite");
     host.setAttribute("role", anyError ? "alert" : "status");
     host.innerHTML = "";
-    var hasAction = false;
+    var hasAction = false, shown = 0;
     for (var i = 0; i < TOASTS.length; i++) {
       (function (entry) {
+        if (entry.held) return;   // VD03: waiting behind a dialog
+        shown++;
         var row = mkEl("div", "ps-toast-item" +
           (entry.error ? " ps-toast-error" : "") +
           (entry.undo ? " ps-toast-action" : ""));
@@ -6845,8 +6955,9 @@
         host.appendChild(row);
       })(TOASTS[i]);
     }
-    host.className = TOASTS.length
+    host.className = shown
       ? ("ps-toast-show" + (hasAction ? " ps-toast-action" : "")) : "";
+    try { toastPlaceClear(); } catch (ePc) {}
   }
   function dismissToast(id) {
     for (var i = 0; i < TOASTS.length; i++)
@@ -6866,7 +6977,17 @@
                   // prompt asked "Read it anyway" and then left after six
                   // seconds, taking the only way forward with it.
                   sticky: !!opts.sticky,
-                  dismissLabel: opts.dismissLabel || null };
+                  dismissLabel: opts.dismissLabel || null,
+                  // VD03: an offer that a workspace fulfils (Kept ... Open
+                  // the Notebook) goes when the user gets there by any route.
+                  doneIn: opts.doneIn || null,
+                  due: 0, left: 0, held: false,
+                  // raised in the task that is running now: if that task
+                  // also opens a dialog, the notice is ABOUT the dialog
+                  // ("too large to keep a copy; open its file", then the
+                  // file dialog) and stays in front of it
+                  fresh: true };
+    window.setTimeout(function () { entry.fresh = false; }, 0);
     TOASTS.push(entry);
     // Over the cap, drop the oldest ANNOUNCEMENT; an offer is only dropped
     // when the pile is nothing but offers, which is the same bug in
@@ -6881,11 +7002,106 @@
     // An error gets longer than a confirmation and longer than an offer,
     // because reading it is the whole point; an offer gets its six seconds;
     // a confirmation is the only one that should be quick.
-    if (!entry.sticky)
-      entry.timer = window.setTimeout(function () { dismissToast(entry.id); },
-        entry.error ? 8000 : (opts.undo ? 6000 : 2800));
+    if (!entry.sticky) {
+      var life = entry.error ? 8000 : (opts.undo ? 6000 : 2800);
+      entry.due = Date.now() + life;
+      entry.timer = window.setTimeout(function () { dismissToast(entry.id); }, life);
+    }
     renderToasts();
     return entry.id;
+  }
+  // VD03 (visual audit, Dec 15 2026). A dialog opened over a notice that
+  // was already showing (Keep, then Export at once) put the notice ON the
+  // dialog: at 320 px the first tap on the caption went to it. Notices
+  // that were up before a dialog opens now wait behind it with their
+  // clocks stopped, and come back with the time they had left (an offer
+  // gets at least three seconds) when the last dialog closes, so a
+  // pending Undo or Open is never lost to a dialog. A notice raised while
+  // the dialog is open, or by the very action that opens it, is about the
+  // dialog and shows as before.
+  var TOAST_HELD = false;
+  function toastModalSync(on) {
+    on = !!on;
+    if (on === TOAST_HELD) return;
+    TOAST_HELD = on;
+    var now = Date.now();
+    for (var i = 0; i < TOASTS.length; i++) {
+      (function (entry) {
+        if (on) {
+          if (entry.fresh) return;
+          if (entry.timer) {
+            window.clearTimeout(entry.timer);
+            entry.timer = null;
+            entry.left = Math.max(0, entry.due - now);
+          }
+          entry.held = true;
+        } else if (entry.held) {
+          entry.held = false;
+          if (!entry.sticky) {
+            var ms = Math.max(entry.left || 0, entry.undo ? 3000 : 1500);
+            entry.due = now + ms;
+            entry.timer = window.setTimeout(function () { dismissToast(entry.id); }, ms);
+          }
+        }
+      })(TOASTS[i]);
+    }
+    renderToasts();
+  }
+  // VD03: an offer to go somewhere is done once the user is there.
+  function toastWorkspaceArrive(mode) {
+    var gone = false;
+    for (var i = TOASTS.length - 1; i >= 0; i--)
+      if (TOASTS[i].doneIn && TOASTS[i].doneIn === mode) {
+        if (TOASTS[i].timer) window.clearTimeout(TOASTS[i].timer);
+        TOASTS.splice(i, 1);
+        gone = true;
+      }
+    if (gone) renderToasts();
+  }
+  // VD03: in the Notebook a notice keeps clear of the page buttons (Send
+  // to layout, Copy image, Export, Delete). Its usual place, low in the
+  // middle, sat on a phone page's buttons; it moves to the top of the
+  // Notebook when the low place would cover one, and back when it would
+  // not. Re-checked as the pages scroll.
+  function toastPlaceClear() {
+    var host = document.getElementById("ps-toast");
+    if (!host) return;
+    host.classList.remove("ps-toast-top");
+    host.style.top = "";
+    if (!TOASTS.length || appWorkspace() !== "pinboard") return;
+    var pane = document.getElementById("ps-pinpane");
+    if (!pane || !pane.getBoundingClientRect) return;
+    if (!pane.__psToastWired) {
+      pane.__psToastWired = true;
+      // Scroll does not bubble; a capturing listener hears the page list.
+      pane.addEventListener("scroll", function () {
+        if (TOASTS.length) toastPlaceClear();
+      }, { capture: true, passive: true });
+      window.addEventListener("resize", function () {
+        if (TOASTS.length) toastPlaceClear();
+      });
+    }
+    var btns = pane.querySelectorAll(".ps-pinpage-actions button");
+    function hits(rect) {
+      var n = 0;
+      for (var i = 0; i < btns.length; i++) {
+        var b = btns[i].getBoundingClientRect();
+        if (!b.width || !b.height) continue;
+        if (b.right > rect.left && b.left < rect.right &&
+            b.bottom > rect.top && b.top < rect.bottom) n++;
+      }
+      return n;
+    }
+    var low = host.getBoundingClientRect();
+    if (!low.height || !hits(low)) return;
+    var pr = pane.getBoundingClientRect();
+    var tools = document.getElementById("ps-pintools");
+    var tb = tools && tools.getBoundingClientRect();
+    var topY = Math.max(8, (tb && tb.height ? tb.bottom : pr.top) + 8);
+    var hiRect = { left: low.left, right: low.right, top: topY, bottom: topY + low.height };
+    if (hits(hiRect) >= hits(low)) return;
+    host.classList.add("ps-toast-top");
+    host.style.top = Math.round(topY) + "px";
   }
   // ---- item 9: saying so when the app is busy ----
   // Torry's constraint: NEVER flash on work that is already instant. Measured
@@ -6976,6 +7192,29 @@
       dataUndo();
     });
   }
+  // RZ03 (resize audit, Dec 2026): the size the dialog states is the size
+  // of the file. The size line and its too-large guard read the chart's
+  // measured size, while the writer grows the figure to take in anything
+  // drawn outside it (a legend moved past the edge) and adds the caption,
+  // so a dialog promising 485 x 400 saved a 597 x 400 PNG. The dialog now
+  // asks the writer's own source for its size, the one rasterizeExport
+  // scales and rounds, and keeps the chart's own size to say why the file
+  // is bigger. Refreshed when the dialog opens and when the caption
+  // changes (format, DPI and background do not change it).
+  var EXPORT_DIALOG_SIZE = null;   // {w, h, canvasW, canvasH} for the chart on show
+  function exportDialogSizeRefresh() {
+    EXPORT_DIALOG_SIZE = null;
+    if (EXPORT_PIN_SCOPE || isLayoutTab(activeChart())) return;
+    try {
+      // The same settled chart the export itself will read.
+      settleChartForOutput();
+      var src = chartExportSource("shown");
+      if (src && src.w > 0 && src.h > 0)
+        EXPORT_DIALOG_SIZE = { w: src.w, h: src.h,
+          canvasW: src.canvasW || src.w,
+          canvasH: (src.canvasH || src.h) + (src.captionH || 0) };
+    } catch (eSz) {}
+  }
   function updateExportUI() {
     var fmt = selectedExportFormat();
     var dpi = Number(el("ps-export-dpi").value) || 300;
@@ -6989,7 +7228,8 @@
         mh = Math.max(mh, pinPins[pi].h || 480);
       }
       base = { w: mw || 720, h: mh || 480 };
-    } else base = currentExportSize();
+    } else base = (!isLayoutTab(activeChart()) && EXPORT_DIALOG_SIZE) ||
+      currentExportSize();
     var raster = fmt === "png" || fmt === "jpg" || fmt === "tif";
     var scale = raster ? dpi / 96 : 1;
     // Every layout as one PDF: offered on a layout when the project has
@@ -7024,7 +7264,7 @@
     var note;
     var pinN = pinPins ? pinPins.length : 0;
     if (fmt === "svg") {
-      note = base.w + " x " + base.h +
+      note = Math.round(base.w) + " x " + Math.round(base.h) +
         " coordinate canvas - vector output stays sharp at any size.";
       if (pinN > 1)
         note = pinN + " pages, one SVG file per page, zipped. Vector " +
@@ -7042,6 +7282,14 @@
           pxH + " pixels)."
         : pxW + " x " + pxH + " pixels at " + dpi + " DPI.";
       if (fmt === "jpg") note += " JPG uses a white background.";
+    }
+    // RZ03: a file bigger than its chart says why (the caption's own
+    // height is counted as the chart's, since its box is right there).
+    if (base === EXPORT_DIALOG_SIZE && base && pinN <= 1 &&
+        // a few px of axis title past the chart's left edge is ordinary
+        (base.w > base.canvasW + 12 || base.h > base.canvasH + 12)) {
+      note += " The file is larger than the chart so that a part placed " +
+        "outside it, such as a moved legend, is kept.";
     }
     if (pinPins && fmt === "svg") {
       var bm = 0;
@@ -7118,6 +7366,7 @@
     EXPORT_LAST_FOCUS = document.activeElement;
     el("ps-exporter").style.display = "flex";
     shellSetPageModal(true);
+    exportDialogSizeRefresh();
     updateExportUI();
     window.setTimeout(function () {
       try { el("ps-export-name").focus(); el("ps-export-name").select(); }
@@ -7512,13 +7761,34 @@
       return chartExportSourceLive(mode);
     });
   }
+  // PF01 (performance audit, Dec 2026): above 4,000 points the engine
+  // paints a scatter's points on a canvas, and every copy turns that canvas
+  // into a picture (graphbuilder2 _gb2MaterializeFastLayers). When it cannot,
+  // it removes the layer and marks the copy, and the copy is refused here
+  // instead of being kept, placed or exported with its points gone.
+  var MARKS_MISSING_TEXT = "The chart's points could not be copied, so nothing was made. " +
+    "Wait for the chart to finish drawing and try again.";
+  function marksMissingIn(svgText) {
+    return typeof svgText === "string" && svgText.indexOf("data-gb2-marks-missing") !== -1;
+  }
   function chartExportSourceLive(mode) {
     var host = hostEl();
     if (!host || typeof host.__gb2_serializeSvg !== "function")
       throw new Error("Assign the required variables and draw the chart before exporting.");
     var text = host.__gb2_serializeSvg();
+    if (marksMissingIn(text)) throw new Error(MARKS_MISSING_TEXT);
     var doc = parseExportSvg(text);
     var size = svgRootSize(doc.documentElement, currentExportSize());
+    // RZ03: the chart's own size (what Sizing set; the engine stamps it on
+    // the svg, which a legend dragged past an edge grows beyond; an older
+    // engine without the stamp falls back to the svg's size), so the
+    // Export dialog can say why a file is bigger than its chart.
+    var canvas = { w: size.w, h: size.h };
+    try {
+      var liveSv = liveChartSvg();
+      if (liveSv && liveSv.__gb2_chartW > 0 && liveSv.__gb2_chartH > 0)
+        canvas = { w: liveSv.__gb2_chartW, h: liveSv.__gb2_chartH };
+    } catch (_eCv) {}
     // Grow the figure to whatever is actually drawn. Measured on the LIVE
     // svg (the parsed export doc has no layout, so getBBox is unavailable
     // there) and unioned with the serialized root's own viewBox - the two
@@ -7548,7 +7818,7 @@
     if (!caption) {
       return {
         svg: serializeExportSvg(doc.documentElement),
-        w: size.w, h: size.h
+        w: size.w, h: size.h, canvasW: canvas.w, canvasH: canvas.h
       };
     }
     // Caption rides EXPORTS only (Tier 2): the figure grows downward
@@ -7596,7 +7866,8 @@
     applySvgAccessibility(outer, accessibleTitle, accessibleDescription);
     return {
       svg: serializeExportSvg(root),
-      w: size.w, h: size.h + capH
+      w: size.w, h: size.h + capH, canvasW: canvas.w, canvasH: canvas.h,
+      captionH: capH
     };
   }
   function wrapCaptionLines(textStr, maxW, fontSize, font) {
@@ -8085,7 +8356,7 @@
             }
             resolve(layoutExportSource(mode));
           } catch (e) { reject(e); }
-        });
+        }, null, reject);
       } catch (e) { reject(e); }
     });
   }
@@ -8640,6 +8911,51 @@
       });
     };
   }
+  // PF02 (performance audit, Dec 2026): svg2pdf skips a picture it cannot
+  // load with nothing but a console warning, so a PDF could come out looking
+  // finished with a large scatterplot's points gone (WebKit: the library's
+  // data-address pattern gave up past about a million characters; patched in
+  // standalone/vendor, see PATCHES.txt). Every conversion now counts the
+  // raster pictures it hands over and the ones the PDF received, and a short
+  // file is refused with a way out instead of being saved.
+  var PDF_PICTURE_MISSING_TEXT = "This PDF would leave out part of the figure: a picture in it " +
+    "(such as the points of a large scatterplot) could not be embedded. " +
+    "Export it as PNG, or as SVG, instead.";
+  function pdfRasterImageCount(root) {
+    var imgs = root.querySelectorAll("image"), n = 0;
+    for (var i = 0; i < imgs.length; i++) {
+      var im = imgs[i];
+      var href = im.getAttribute("href") ||
+        im.getAttributeNS("http://www.w3.org/1999/xlink", "href") || "";
+      if (!/^\s*data:image\/(?!svg)/i.test(href)) continue;
+      if (!(parseFloat(im.getAttribute("width")) > 0) ||
+          !(parseFloat(im.getAttribute("height")) > 0)) continue;
+      if (im.closest && im.closest("defs, clipPath, mask, pattern, symbol, marker")) continue;
+      var hidden = false;
+      for (var a = im; a && a.nodeType === 1; a = a.parentNode)
+        if (a.getAttribute("display") === "none" ||
+            /display\s*:\s*none/i.test(a.getAttribute("style") || "")) { hidden = true; break; }
+      if (!hidden) n++;
+    }
+    return n;
+  }
+  function pdfSvgChecked(pdf, root, opts) {
+    var expected = pdfRasterImageCount(root), added = 0, orig = pdf.addImage;
+    if (expected) pdf.addImage = function () { added++; return orig.apply(this, arguments); };
+    function restore() { if (expected) pdf.addImage = orig; }
+    var run;
+    try { run = Promise.resolve(pdf.svg(root, opts)); }
+    catch (e) { restore(); return Promise.reject(e); }
+    return run.then(function (r) {
+      restore();
+      if (added < expected) {
+        var err = new Error(PDF_PICTURE_MISSING_TEXT);
+        err.pdfPictureMissing = true;
+        throw err;
+      }
+      return r;
+    }, function (e) { restore(); throw e; });
+  }
   function vectorPdfBlob(source) {
     return new Promise(function (resolve, reject) {
       var JsPDF = window.jspdf && window.jspdf.jsPDF;
@@ -8695,7 +9011,7 @@
         return;
       }
       tagPdfFigures(pdf)(pdfDescription, function () {
-        return pdf.svg(svgDoc.documentElement, {
+        return pdfSvgChecked(pdf, svgDoc.documentElement, {
           x: 0, y: 0, width: pageW, height: pageH,
           loadExternalStyleSheets: false
         });
@@ -8708,6 +9024,7 @@
       }).catch(function (e) {
         try { console.warn("Pandion Plots vector PDF conversion failed", e); }
         catch (ignore) {}
+        if (e && e.pdfPictureMissing) { reject(e); return; }
         reject(new Error(
           "This figure contains SVG content the vector PDF exporter could not convert. " +
           "SVG export will preserve it exactly."
@@ -8876,15 +9193,19 @@
               } else pdf.addPage([pageW, pageH], orient);
             } catch (e) { reject(new Error("The vector PDF document could not be created.")); return; }
             drawFigure(page.desc, function () {
-              return pdf.svg(svgDoc.documentElement, { x: 0, y: 0, width: pageW,
+              return pdfSvgChecked(pdf, svgDoc.documentElement, { x: 0, y: 0, width: pageW,
                 height: pageH, loadExternalStyleSheets: false });
             }).then(resolve, function (e) {
               try { console.warn("Pandion Plots vector PDF conversion failed", e); } catch (ignore) {}
+              if (e && e.pdfPictureMissing) {
+                reject(new Error((doc.name || "A layout") + ": " + PDF_PICTURE_MISSING_TEXT));
+                return;
+              }
               reject(new Error((doc.name || "A layout") +
                 " contains SVG content the vector PDF exporter could not convert. " +
                 "SVG export will preserve it exactly."));
             });
-          }, doc);
+          }, doc, reject);
         });
       });
     });
@@ -9995,11 +10316,17 @@
     syncAll();
     if (appWorkspace() === "pinboard") renderPinboard();
     window.__psKeepLast = { pins: pins.length, board: board.name };
-    showActionToast("Kept " + what + " to " + board.name, "Open",
-      function () { setAppWorkspace("pinboard"); });
+    // VD03: already in the Notebook, there is nothing to open; elsewhere
+    // the offer goes once the user arrives there by any route.
+    if (appWorkspace() === "pinboard")
+      showToast("Kept " + what + " to " + board.name);
+    else
+      showActionToast("Kept " + what + " to " + board.name, "Open",
+        function () { setAppWorkspace("pinboard"); }, { doneIn: "pinboard" });
   }
   function keepMomentMade(made, what) {
     if (typeof made === "string") return Promise.resolve(made);
+    if (marksMissingIn(made.svg)) { showToast(MARKS_MISSING_TEXT); return Promise.resolve("marks-missing"); }
     pushPin(made.svg, made.w, made.h, what, null, made.prov,
       { momEyebrow: made.text.eyebrow, momTitle: made.text.title,
         momText: made.text.body });
@@ -10037,7 +10364,9 @@
     if (!clone.getAttribute("viewBox"))
       clone.setAttribute("viewBox", "0 0 " + w + " " + h);
     stampPinFonts(clone, chart);
-    pushPin(serializeExportSvg(clone), w, h, "the chart",
+    var pinSvg = serializeExportSvg(clone);
+    if (marksMissingIn(pinSvg)) { showToast(MARKS_MISSING_TEXT); return; }
+    pushPin(pinSvg, w, h, "the chart",
             boardId, pinProvenance(chart));
   }
   // Inject the button whenever a focus card exists without one: the card
@@ -10263,7 +10592,7 @@
     var blobPromise = new Promise(function (resolve, reject) {
       ensureSnapshotsThen(function () {
         try { resolve(layoutExportSource("shown", ids)); } catch (e) { reject(e); }
-      });
+      }, null, reject);
     }).then(function (source) { return exportBlobFor("png", source, COPY_IMAGE_DPI); });
     function done() {
       showToast((ids.length === 1 ? "The item" : ids.length + " items") +
@@ -10568,6 +10897,9 @@
       if (doc && !isLayoutTab(doc)) {
         doc.caption = this.value;
         persist();
+        // RZ03: the caption's lines are part of the file's height.
+        exportDialogSizeRefresh();
+        updateExportUI();
       }
     });
     el("ps-export-description").addEventListener("input", function () {
@@ -10699,9 +11031,13 @@
     }
     PROJECT_CHOSEN = true;
     var fromLink = !!PENDING_LINK_SOURCE;
+    viewOnlyTake(fromLink || VIEW_ONLY_CARRIED);
+    VIEW_ONLY_CARRIED = false;
+    PROJECT.sourceLocked = fromLink && PENDING_LINK_LOCKED;
+    PENDING_LINK_LOCKED = false;
     PROJECT.sourceUrl = takeLinkSource() || parsed.snapshot.sourceUrl || "";
     dataHistoryClear();
-    importLibraries(parsed.libraries);
+    importLibraries(parsed.libraries, parsed.snapshot && parsed.snapshot.charts);
     var numChanges = _numericalChangesFor(parsed.fileAppVersion, APP_VERSION,
                                           parsed.fileNumericalChanges,
                                           { "rm-sphericity-automatic": 1 });
@@ -10750,7 +11086,7 @@
     nbHistoryClear();
     chartHistoryClear();
     PROJECT.name = ex.name;
-    PROJECT_REV = 0; PROJECT_GEN++;
+    PROJECT_REV = 0; PROJECT_GEN++; viewOnlyTake(false);
     FILE_SAVED_REV = null;
     FILE_LABEL = null;
     FILE_HANDLE = null;
@@ -11606,6 +11942,84 @@
     loadSample(id);
     persist(); syncAll(); render();
     offerReplacedProjectBack(prev, "the " + exampleById(id).name + " example");
+  }
+  // UX05 (app-next usability audit, Dec 2026). With no values in the table
+  // the Charts tour opened the Dose response example to have a chart to
+  // point at, and that REPLACED the project: someone who had drawn a study
+  // diagram on a blank sheet asked for help and found the sample in its
+  // place, with the way back in a six-second toast the tour's own card sat
+  // on. An empty table is not an empty project. When there is anything to
+  // lose, the example is now open for the tour only: the project is set
+  // aside whole (its file, revision and every undo history), nothing about
+  // the example is autosaved over it, and every way out of the tour brings
+  // it back as it was. A pristine project still just becomes the example.
+  var TOUR_EXAMPLE = null;
+  function projectWorthKeepingForTour() {
+    if (projectHasWork()) return true;
+    if (FILE_SAVED_REV != null) return true;
+    if (PROJECT.pins && PROJECT.pins.length) return true;
+    return PROJECT.charts.some(function (c) {
+      if (isLayoutTab(c)) return !!(c.items && c.items.length);
+      var rr = (c.roles && c.roles[c.module]) || {};
+      return Object.keys(rr).some(function (k) {
+        return Array.isArray(rr[k]) ? rr[k].length > 0 : !!rr[k];
+      });
+    });
+  }
+  function openExampleForTour(id, workspaceBefore) {
+    if (TOUR_EXAMPLE) return true;
+    if (!projectWorthKeepingForTour()) {
+      openExampleFromEmptyState(id);
+      return false;
+    }
+    settlePendingEdits();
+    var snapJson;
+    try { snapJson = JSON.stringify(projectSnapshot()); }
+    catch (e) { return null; }
+    TOUR_EXAMPLE = {
+      json: snapJson, name: PROJECT.name || "your project",
+      workspace: workspaceBefore || appWorkspace(),
+      rev: PROJECT_REV, gen: PROJECT_GEN, savedRev: FILE_SAVED_REV,
+      label: FILE_LABEL, handle: FILE_HANDLE, chosen: PROJECT_CHOSEN,
+      dataUndo: DATA_UNDO.slice(), dataRedo: DATA_REDO.slice(),
+      nbUndo: NB_UNDO.slice(), nbRedo: NB_REDO.slice(),
+      chartUndo: CHART_OPS_UNDO.slice(), chartRedo: CHART_OPS_REDO.slice(),
+      closed: CLOSED_DOCS.slice(), hwm: DOC_ID_HWM, layHist: LAYOUT_HIST
+    };
+    DATA_UNDO.length = 0; DATA_REDO.length = 0; DATA_ACTION_SEQ++;
+    loadSample(id);
+    syncAll(); render();
+    return true;
+  }
+  function endTourExample() {
+    var st = TOUR_EXAMPLE;
+    if (!st) return false;
+    TOUR_EXAMPLE = null;
+    var snap = null;
+    try { snap = JSON.parse(st.json); } catch (e) { snap = null; }
+    if (!snap || !applySnapshot(snap)) {
+      persist();
+      showToast("Your project could not be brought back after the tour", true);
+      return false;
+    }
+    PROJECT_REV = st.rev; PROJECT_GEN = st.gen; FILE_SAVED_REV = st.savedRev;
+    FILE_LABEL = st.label; FILE_HANDLE = st.handle; PROJECT_CHOSEN = st.chosen;
+    DATA_UNDO.length = 0; DATA_REDO.length = 0;
+    Array.prototype.push.apply(DATA_UNDO, st.dataUndo);
+    Array.prototype.push.apply(DATA_REDO, st.dataRedo);
+    DATA_ACTION_SEQ++;
+    Array.prototype.push.apply(NB_UNDO, st.nbUndo);
+    Array.prototype.push.apply(NB_REDO, st.nbRedo);
+    Array.prototype.push.apply(CHART_OPS_UNDO, st.chartUndo);
+    Array.prototype.push.apply(CHART_OPS_REDO, st.chartRedo);
+    Array.prototype.push.apply(CLOSED_DOCS, st.closed);
+    DOC_ID_HWM = st.hwm; LAYOUT_HIST = st.layHist || {};
+    validateRoles();
+    persist(false);
+    if (st.workspace && st.workspace !== appWorkspace()) setAppWorkspace(st.workspace);
+    syncAll(); render();
+    showToast("Back in " + st.name + ". The example was open for the tour only.");
+    return true;
   }
   function setModuleFromEmptyState(mod) {
     activeChart().module = mod;
@@ -12708,7 +13122,7 @@
             normalizePdfFonts(sdoc.documentElement);
             pdfSplitSymbolRuns(sdoc.documentElement, "Notebook page " + (i + 1) +
               (pin.srcName ? " (\u201c" + pin.srcName + "\u201d)" : ""));
-            return pdf.svg(sdoc.documentElement,
+            return pdfSvgChecked(pdf, sdoc.documentElement,
               { x: 0, y: 0, width: d.w, height: d.h,
                 loadExternalStyleSheets: false });
           }
@@ -13254,8 +13668,43 @@
       }
     }
   }
+  // VD04 (visual audit, Dec 15 2026): a drawer or sheet over the chart
+  // (Setup on a phone, the navigator, a role's variable list) is where the
+  // user is working, and the tip drawn under it showed a fragment, with
+  // Got it behind a role card. The tip waits until those close, and a tip
+  // already up steps aside while one is open (not dismissed: it comes back
+  // when the drawer closes).
+  function coachBlocked() {
+    if (NARROW_OPEN) return true;
+    if (ROLE_PICKER_OPEN) return true;
+    var sh = document.getElementById("ps-phone-sheet");
+    if (sh && sh.classList.contains("ps-open")) return true;
+    return false;
+  }
+  var COACH_WAIT_T = null;
+  function coachAfterDrawer() {
+    if (COACH_WAIT_T) window.clearTimeout(COACH_WAIT_T);
+    // after the drawer's own slide (about 200 ms), so the anchor is where
+    // the chart settles, not where it was while the sheet was up
+    COACH_WAIT_T = window.setTimeout(function () {
+      COACH_WAIT_T = null;
+      var c = document.getElementById("ps-coach");
+      if (coachBlocked()) {
+        if (c && !c.hidden) { c.hidden = true; c.__psStepAside = true; }
+        return;
+      }
+      if (c && c.__psStepAside && !coachSeen()) {
+        c.__psStepAside = false;
+        c.hidden = false;
+        coachPlace();
+        return;
+      }
+      maybeShowCoach();
+    }, 260);
+  }
   function maybeShowCoach() {
     if (COACH_SHOWN || coachSeen()) return;
+    if (coachBlocked()) return;
     var welcome = document.getElementById("ps-welcome");
     // window.getComputedStyle rather than the bare global, and guarded: the
     // shell is also evaluated in the hardening harness's minimal DOM, where
@@ -13498,7 +13947,9 @@
       setTip(status, "Last render " +
         (LAST_RENDER_MS < 10 ? LAST_RENDER_MS.toFixed(1) :
           Math.round(LAST_RENDER_MS)) + " ms");
-      el("ps-status-selection").textContent = chartCaseText(ready);
+      // PF11: the count comes from the payload this render just drew.
+      el("ps-status-selection").textContent = chartCaseText(ready,
+        ready && ready.id === PROJECT.activeChart ? built : null);
     }
     var c = activeChartTab();
     // B24. activeChartTab() deliberately falls back to LAST_CHART_ID so a
@@ -13818,6 +14269,9 @@
         if (Math.abs(best.clientWidth - authSz.w * 96) > 12) return;
       }
       var snap = svgSelfContainedClone(best, "snap-" + chartId + "-");
+      // PF01: a capture whose point layer could not be copied is not kept,
+      // so the layout pass draws the chart again rather than placing axes.
+      if (marksMissingIn(snap.html)) return;
       var fontStyle = hostEl().querySelector('style[data-role="gb2-font-style"]');
       CHART_SNAPS[chartId] = { svg: snap.html, w: snap.w, h: snap.h,
                                fontFamily: getComputedStyle(best).fontFamily,
@@ -13827,7 +14281,7 @@
   }
   // Render any placed-but-unsnapshotted charts through the offscreen
   // host, one per tick, then draw the layout.
-  function ensureSnapshotsThen(done, forDoc) {
+  function ensureSnapshotsThen(done, forDoc, onStale) {
     var layTab = forDoc || activeChart();
     var need = [];
     var items = (layTab.items || []);
@@ -13843,7 +14297,8 @@
     }
     if (!need.length) { UNCAPTURABLE = {}; done(); return; }
     var layId = PROJECT.activeChart;
-    SNAPSHOT_PASS = true;            // B24: these renders are not the user
+    // B24: the pass's own renders are not the user. Raised only around each
+    // render (PF08): between ticks the user may be drawing their own chart.
     // Item 9: this pass renders one chart per tick, so a figure with several
     // panels genuinely takes time. It IS async, so the delay gate works here
     // as intended: a one- or two-panel layout finishes well inside the
@@ -13859,7 +14314,30 @@
     // forever. Worse, B2's export refusal then said "open its tab once, then
     // export again", which is a dead end when the ensure pass just did that.
     var tried = {};
+    // PF08 (performance audit, Dec 2026): the pass belongs to the layout it
+    // started on. It used to put that layout back as the active document on
+    // every later tick, so a user who went back to Charts while the panels
+    // drew saw the chart tab selected over a layout, and Export chart said
+    // "Create a chart first". Each tick now checks that the user is still on
+    // that layout, in the same workspace and project; if not, it stops
+    // without touching their document, and the layout finishes the pass the
+    // next time it is shown.
+    var passProject = PROJECT, passGen = PROJECT_GEN, passWs = appWorkspace();
+    var PASS_STALE_TEXT = "Stopped: the view changed while the layout's panels were drawing. Try again.";
+    function passStale() {
+      return PROJECT !== passProject || PROJECT_GEN !== passGen ||
+        PROJECT.activeChart !== layId || appWorkspace() !== passWs;
+    }
     function step() {
+      if (passStale()) {
+        SNAPSHOT_PASS = false;
+        busyDisarm();
+        // An export waiting on the pass is told, rather than left waiting.
+        if (typeof onStale === "function") {
+          try { onStale(new Error(PASS_STALE_TEXT)); } catch (eSt) {}
+        }
+        return;
+      }
       var id = need.shift();
       if (!id) {
         PROJECT.activeChart = layId;
@@ -13869,8 +14347,9 @@
         return;
       }
       PROJECT.activeChart = id;
-      renderChartIntoHost();
-      PROJECT.activeChart = layId;
+      SNAPSHOT_PASS = true;
+      try { renderChartIntoHost(); }
+      finally { SNAPSHOT_PASS = false; PROJECT.activeChart = layId; }
       if (validSnap(id)) delete UNCAPTURABLE[id];
       else if (!tried[id]) {
         // One retry: the commonest miss is a chart whose host had not laid
@@ -14401,16 +14880,38 @@
   }
   // .pand carry-along: missing names import, existing names are never
   // clobbered (the local library wins).
-  function importLibraries(bundle) {
+  // The saved palettes a set of charts names ("saved:<name>" in their
+  // options). Styles are applied by copying their settings, so no chart
+  // names one.
+  function libsReferencedNames(charts) {
+    var json = "", names = {}, m;
+    try { json = JSON.stringify(charts || []); } catch (e) { return names; }
+    var re = /"saved:([^"\\]+)"/g;
+    while ((m = re.exec(json))) names[m[1]] = true;
+    return names;
+  }
+  var SHARE_ALL_LIBS = false;   // the share dialog's "Include my saved palettes and styles"
+  function libsForWriting(charts) {
+    if (SHARE_ALL_LIBS) return { palettes: PS_LIBS.palette.palettes, styles: PS_LIBS.style.styles };
+    var names = libsReferencedNames(charts), pals = {};
+    for (var nm in names)
+      if (Object.prototype.hasOwnProperty.call(PS_LIBS.palette.palettes, nm)) pals[nm] = PS_LIBS.palette.palettes[nm];
+    return { palettes: pals, styles: {} };
+  }
+  function importLibraries(bundle, charts) {
     if (!bundle || typeof bundle !== "object") return;
-    var changed = false;
+    var changed = false, used = libsReferencedNames(charts), offer = { palettes: {}, styles: {} }, offered = [];
     var pals = bundle.palettes, sts = bundle.styles;
     if (pals && typeof pals === "object" && !Array.isArray(pals)) {
       for (var nm in pals) {
         if (!Object.prototype.hasOwnProperty.call(pals, nm) || !nm) continue;
         if (PS_LIBS.palette.palettes[nm]) continue;
         var cols = libColorList(pals[nm]);
-        if (cols.length) { PS_LIBS.palette.palettes[nm] = cols; changed = true; }
+        if (!cols.length) continue;
+        // A palette the charts use comes in (they draw with it); one they
+        // do not use is someone else's library, offered first.
+        if (used[nm]) { PS_LIBS.palette.palettes[nm] = cols; changed = true; }
+        else { offer.palettes[nm] = cols; offered.push(nm); }
       }
     }
     if (sts && typeof sts === "object" && !Array.isArray(sts)) {
@@ -14420,11 +14921,22 @@
         var st = sts[sn];
         if (st && typeof st === "object" && st.opts &&
             typeof st.opts === "object" && !Array.isArray(st.opts)) {
-          PS_LIBS.style.styles[sn] = st; changed = true;
+          offer.styles[sn] = st; offered.push(sn);
         }
       }
     }
     if (changed) saveLibrariesNow();
+    if (!offered.length) return;
+    var list = offered.slice(0, 4).join(", ") + (offered.length > 4 ? " and " + (offered.length - 4) + " more" : "");
+    window.setTimeout(function () {
+      showActionToast("This project came with saved palettes or styles its charts do not use (" + list +
+        "). They are not in your library unless you add them.", "Add them", function () {
+          var any = false, k;
+          for (k in offer.palettes) if (!PS_LIBS.palette.palettes[k]) { PS_LIBS.palette.palettes[k] = offer.palettes[k]; any = true; }
+          for (k in offer.styles) if (!PS_LIBS.style.styles[k]) { PS_LIBS.style.styles[k] = offer.styles[k]; any = true; }
+          if (any) saveLibrariesNow();
+        }, { dismissLabel: "Not now" });
+    }, 600);
   }
 
   // jamovi-only option traffic is dropped. Sticky client-computed overlay
@@ -15252,6 +15764,52 @@
           ? "" : String(Math.round(S * 1000) / 1000);
       }
     }
+    if (mode === "fit" && !panelDockWanted() && !phoneSheetFit() &&
+        !document.body.classList.contains("ps-phone")) {
+      // VD06 (visual audit, Dec 15 2026): Fit window fits the window's
+      // HEIGHT as well as its width. Without the panel beside, Fit was
+      // width-only, so at 760 x 600 the category labels and axis title
+      // were 112 px below the pane and on a phone held sideways even the
+      // zero line was out of the first view, while 1366 x 600 (panel
+      // beside, both axes) fitted. Shrink-only, as before (the huge-
+      // monitor rule), and measured on the drawing itself in the pane's
+      // content coordinates: a panel open under the chart is not what
+      // has to fit, and the pane is never scrolled to measure (a user
+      // scrolled down to that panel stays there through a re-render).
+      //   Never below readable text, though: the height fit stops where
+      // the chart's smallest text would drop under 9 px on screen (the
+      // phone check's floor), so a very short window keeps a chart that
+      // can be read and scrolls the rest, as Fit width did. Phones are
+      // left out for the same reason: sideways, a whole 720 x 490 figure
+      // in ~170 px of pane is 5 px text.
+      var vPane = document.querySelector(".ps-main-workspace");
+      var vSvg = host.querySelector('svg[data-role="gb2-chart-svg"]');
+      var vH = chartLogicalHeightPx();
+      var vFloor = 0.35;
+      try {
+        var vMin = 0;
+        var vTexts = vSvg ? vSvg.querySelectorAll("text") : [];
+        for (var vt = 0; vt < vTexts.length; vt++) {
+          if (!(vTexts[vt].textContent || "").trim()) continue;
+          var vM = vTexts[vt].getScreenCTM && vTexts[vt].getScreenCTM();
+          if (!vM) continue;
+          var vPx = parseFloat(getComputedStyle(vTexts[vt]).fontSize) * Math.hypot(vM.a, vM.b);
+          if (vPx > 0 && (!vMin || vPx < vMin)) vMin = vPx;
+        }
+        if (vMin > 0) vFloor = Math.max(vFloor, Math.min(S, 9 * S / vMin));
+      } catch (eRd) {}
+      for (var vp = 0; vPane && vSvg && vH > 0 && vp < 5 && S > vFloor; vp++) {
+        var pr = vPane.getBoundingClientRect();
+        var vBottom = vSvg.getBoundingClientRect().bottom - pr.top + vPane.scrollTop;
+        var vOver = vBottom - (vPane.clientHeight - 8);
+        if (vOver <= 1) break;
+        var vNext = Math.max(vFloor, S - (vOver + 2) / vH);
+        if (vNext >= S) break;
+        S = vNext;
+        host.style.zoom = Math.abs(S - 1) < 0.005
+          ? "" : String(Math.round(S * 1000) / 1000);
+      }
+    }
     if (mode === "fit" && panelDockWanted() && !dockPanelBelow()) {
       // Beside the panel the whole chart has to stay on screen, and the
       // chart's chrome (tab strip, toolbar, note) is not in the logical
@@ -15303,19 +15861,27 @@
       FIT_HOLD = { key: fitKey, S: S };
       fitGrew = S > 1;
     } else FIT_HOLD = null;
-    if (mode === "fit" && S < 1) {
+    if (mode === "fit" && S <= 1) {
       // The engine wrap carries chrome (margins, padding) the width math
       // cannot see from the svg alone. Rather than model it, measure it:
       // one synchronous feedback step reads the real overflow the applied
       // zoom produced and corrects for it, which absorbs any chrome the
       // engine ever grows. Layout reads after a style write are synchronous.
+      //   RZ07 (resize audit, Dec 2026): at 100% too. The step used to run
+      // only below 100%, so a window 1 px wider than where the first
+      // estimate dipped under 1 kept the chart at 100% with 20 px running
+      // past the pane, and 1 px narrower took all 20 px out at once (the
+      // legend stepped 22 px). The corrected scale is the pane's width over
+      // the width the chart really needs at either side of that point, so
+      // a one-pixel change moves it by about a pixel. Rounded down, so the
+      // rounding can never add the pixel back.
       var paneEl = document.querySelector(".ps-main-workspace");
       if (paneEl) {
         var over = paneEl.scrollWidth - paneEl.clientWidth;
         if (over > 1) {
-          S = Math.max(0.35, S * (paneEl.clientWidth /
-            (paneEl.clientWidth + over)) - 0.004);
-          host.style.zoom = String(Math.round(S * 1000) / 1000);
+          S = Math.max(0.35, Math.floor(S * (paneEl.clientWidth /
+            (paneEl.clientWidth + over)) * 1000) / 1000);
+          host.style.zoom = String(S);
         }
       }
     }
@@ -15520,13 +16086,43 @@
       }, e.deltaY);
     }
   }, { passive: false, capture: true });
+  // RZ06 (resize audit, Dec 2026): the pane's size is followed on
+  // animation frames while it changes. The 60 ms settle timer alone
+  // restarted on every resize, so a quick divider drag or window sweep kept
+  // the old scale until the hand paused, and the chart ran under the
+  // settings panel (a 720 px chart in a 595 px pane, its legend 75 px past
+  // the edge). A frame only rescales the view (applyViewZoom measures and
+  // sets a zoom; nothing is analysed, drawn or saved); the settle step
+  // still runs once the stream stops, with the dock check, as before.
+  var FIT_FRAME = null;
   function fitSchedule() {
+    if (!FIT_FRAME && typeof window.requestAnimationFrame === "function") {
+      FIT_FRAME = window.requestAnimationFrame(function () {
+        FIT_FRAME = null;
+        try { applyViewZoom(); } catch (eFr) {}
+      });
+    }
     if (FIT_TIMER) window.clearTimeout(FIT_TIMER);
     FIT_TIMER = window.setTimeout(function () {
       FIT_TIMER = null;
       try { dockResizeCheck(); } catch (eDk) {}
       applyViewZoom();
     }, 60);
+  }
+  // RZ05 (resize audit, Dec 2026): the corner grip draws the new size live,
+  // at the zoom the drag began with, and the engine commits it 1.5 s after
+  // the release; Fit only caught up when that commit redrew, so the view
+  // changed a second time, by up to 9 percentage points and 69 px, well
+  // after the hand had let go. The view is fitted on the next frame after
+  // the release instead, from the size on screen (view only: the commit and
+  // the save stay where they were), and the commit's own refit then finds
+  // the same scale and changes nothing.
+  function fitAfterGripRelease() {
+    if (appWorkspace() !== "chart") return;
+    var go = function () { try { applyViewZoom(); } catch (eGr) {} };
+    if (typeof window.requestAnimationFrame === "function")
+      window.requestAnimationFrame(go);
+    else window.setTimeout(go, 0);
   }
   function wireFitToPane() {
     var pane = document.querySelector(".ps-main-workspace");
@@ -15655,8 +16251,33 @@
     try { window.setTimeout(syncPaneScrollCue, 420); } catch (e3) {}
     return by;
   }
+  // RZ02 (resize audit, Dec 2026): where each press began. Pressing the
+  // corner grip opens Sizing, and the release that ended a resize (or a
+  // plain click on the grip) used to count as a click on the chart: the
+  // reveal scrolled the workspace by up to 230 px to show that panel, and
+  // the top of the figure being resized went off the screen. A gesture
+  // that began on the grip is a resize, not a request for a panel, so it
+  // never reveals one, wherever the pointer is released. A click on a
+  // chart part still does.
+  var PANEL_REVEAL_GESTURE = null;   // {id, grip} of the press in progress
+  function pointerOnResizeGrip(t) {
+    return !!(t && t.closest && t.closest("[data-gb2-resize-grip]"));
+  }
+  document.addEventListener("pointerdown", function (e) {
+    PANEL_REVEAL_GESTURE = { id: e.pointerId, grip: pointerOnResizeGrip(e.target) };
+  }, true);
   document.addEventListener("pointerup", function (e) {
     if (!e.isTrusted) return;
+    var gesture = PANEL_REVEAL_GESTURE;
+    PANEL_REVEAL_GESTURE = null;
+    if ((gesture && gesture.id === e.pointerId && gesture.grip) ||
+        pointerOnResizeGrip(e.target)) {
+      PANEL_REVEAL_STAMP = null;     // and any reveal still settling stops
+      // RZ05: the figure has its final size now; fit the view to it at
+      // once rather than when the engine's commit redraws 1.5 s later.
+      fitAfterGripRelease();
+      return;
+    }
     if (appWorkspace() !== "chart") return;
     var host = e.target && e.target.closest &&
       e.target.closest(".graphbuilder2-host");
@@ -16590,10 +17211,17 @@
         var row = mkEl("button", "ps-role-pick" + (cur ? " ps-role-pick-cur" : ""));
         row.type = "button";
         row.setAttribute("data-col", col);
+        // VD01 (visual audit, Dec 15 2026): the name has a line of its
+        // own and wraps, with the type under it. On one line three visit
+        // measures sharing a long prefix ("Total response time (ms) -
+        // baseline / follow-up / retention") all read as the same prefix
+        // and an ellipsis, at 1440 px as on a phone, and hover is no help
+        // to a finger.
         row.innerHTML = psTypeIcon(t.types[col]) +
+          '<span class="ps-role-pick-text">' +
           '<span class="ps-role-pick-name">' + escHtml(col) + "</span>" +
           '<span class="ps-role-pick-kind">' +
-          escHtml(typeLabel(t.types[col])) + "</span>" +
+          escHtml(typeLabel(t.types[col])) + "</span></span>" +
           (cur ? '<span class="ps-role-pick-check">\u2713</span>' : "");
         row.addEventListener("click", function (e) {
           e.stopPropagation();
@@ -17321,8 +17949,6 @@
                     vars: "MATRIX", items: "ITEMS" };
   var GRID_WINDOW_ROWS = 140;
   var GRID_WINDOW_OVERSCAN = 24;
-  var GRID_VIRTUAL_ROW_LIMIT = 1000;
-  var GRID_VIRTUAL_CELL_LIMIT = 20000;
   var GRID_ROW_HEIGHT = 25;   // corrected from the RENDERED pitch per sync
   var GRID_PITCH_RESYNCING = false;
   var GRID_WINDOW_START = 0;
@@ -17426,9 +18052,11 @@
   // move, column select, the type badge, measured widths) is untouched; only
   // the body rows are windowed, each with one spacer cell either side whose
   // colspan covers the columns not built. A fixed-layout table gives those
-  // spacers exactly the width of the columns they stand for. Tables under
-  // GRID_COL_WINDOW_MIN visible columns render whole, exactly as before.
-  var GRID_COL_WINDOW_MIN = 60;
+  // spacers exactly the width of the columns they stand for. A table whose
+  // columns all fall inside the view and its overscan renders whole, as
+  // before. (PF10, performance audit, Dec 2026: the window used to start at
+  // 61 columns, so 60 columns built 8,400 cells and 61 built 3,360; it is
+  // now chosen from the visible width alone, whatever the column count.)
   var GRID_COL_OVERSCAN_PX = 900;
   var GRID_COL_EDGE_PX = 260;       // re-window this close to a built edge
   var GRID_COL_WINDOWED = false;
@@ -17515,12 +18143,14 @@
       : Math.max(0, edge.right - grid.clientWidth);
     syncDataGrid();
   }
+  // PF10 (performance audit, Dec 2026): any table taller than the window
+  // builds only the window. The old rule built every row up to 1,000 rows
+  // or 20,000 cells, so a 1,000 x 20 table drew 20,000 cells (554 ms to open
+  // Data) and one more row drew 2,800 (104 ms). The window is what the screen
+  // shows plus overscan, so adjacent sizes now build the same rows.
   function gridShouldVirtualize(t) {
     if (!t) return false;
-    var rows = nRows(t), cols = t.order ? t.order.length : 0;
-    return rows > GRID_WINDOW_ROWS &&
-      (rows > GRID_VIRTUAL_ROW_LIMIT ||
-       rows * Math.max(1, cols) > GRID_VIRTUAL_CELL_LIMIT);
+    return nRows(t) > GRID_WINDOW_ROWS;
   }
   function gridResetColumnView() {
     GRID_HIDDEN_COLUMNS = dataMap();
@@ -17669,10 +18299,12 @@
   function selectInspectorVariable(col) {
     var t = PROJECT.table;
     INSPECTOR_VAR = t && t.order.indexOf(col) !== -1 ? col : null;
-    syncContextInspector();
+    // PF04: the heading first, so the panel can never name the previous
+    // column above this one's properties.
     if (appWorkspace() === "data")
       el("ps-inspector-subtitle").textContent = INSPECTOR_VAR
         ? "Inspecting " + INSPECTOR_VAR : "Select a variable";
+    syncContextInspector();
     var heads = document.querySelectorAll("th[data-grid-col]");
     for (var i = 0; i < heads.length; i++)
       heads[i].classList.toggle("ps-grid-col-active",
@@ -18122,7 +18754,7 @@
       n++;
     }
     if (!n) { showToast("Those cells already hold that value"); return; }
-    t.edited = true;
+    t.edited = true; t.valuesEdited = true;
     retype(t); validateRoles();
     persist(); syncAll(); render();
     showToast("Filled " + n + " cell" + (n === 1 ? "" : "s") + " down " + col +
@@ -18155,7 +18787,7 @@
       }
     }
     t.caseIds = order.map(function (row) { return t.caseIds[row]; });
-    t.edited = true;
+    t.edited = true; t.valuesEdited = true;
     gridClearSelection(false);
     retype(t);
     persist(); syncAll(); render();
@@ -18579,7 +19211,7 @@
         t.raw[visCols[r.c0 + x]][r.r0 + y] = String(value);
       }
     }
-    t.edited = true;
+    t.edited = true; t.valuesEdited = true;
     for (var fdt = 0; fdt < firstDataCols.length; fdt++)
       typeFromFirstData(t, firstDataCols[fdt]);
     retype(t); validateRoles();
@@ -18647,7 +19279,7 @@
     for (cw in clearRows)
       if (firstDataWatch(t, cw, clearRows[cw])) clearWatch.push(cw);
     for (var i = 0; i < cells.length; i++) t.raw[cells[i].col][cells[i].row] = "";
-    t.edited = true;
+    t.edited = true; t.valuesEdited = true;
     for (cw = 0; cw < clearWatch.length; cw++) typeFromFirstData(t, clearWatch[cw]);
     retype(t); validateRoles();
     persist(); syncAll(); render();
@@ -19024,7 +19656,7 @@
     for (var e = 0; e < edits.length; e++)
       t.raw[edits[e].col][edits[e].row] = edits[e].value;
     var changed = edits.length;
-    t.edited = true;
+    t.edited = true; t.valuesEdited = true;
     retype(t); validateRoles();
     gridRefreshFindResults();
     persist(); syncAll(); render();
@@ -19544,14 +20176,15 @@
            ' role="columnheader" aria-colindex="1" aria-label="Select all cells"' +
            ' data-grid-all data-tip="Select all cells"></th>');
     var j, col;
-    // Which columns the body builds (see GRID_COL_WINDOW_MIN). Only a sized
-    // table can window, because the spacers take their width from the
+    // Which columns the body builds (see the column windowing note). Only a
+    // sized table can window, because the spacers take their width from the
     // colgroup; widths[] was filled and clamped for every column just above.
     var colViewW = gridColViewWidth(grid);
-    var colWin = (sized && colViewW > 0 &&
-                  visibleCols.length > GRID_COL_WINDOW_MIN)
+    var colWin = (sized && colViewW > 0)
       ? gridColumnWindowFor(visibleCols, widths, priorScrollLeft, colViewW)
       : null;
+    if (colWin && colWin.start === 0 && colWin.end >= visibleCols.length)
+      colWin = null;      // every column is in reach: build them all
     GRID_COL_WINDOWED = !!colWin;
     GRID_COL_COUNT = visibleCols.length;
     GRID_COL_START = colWin ? colWin.start : 0;
@@ -20516,13 +21149,14 @@
       }
       gridAnnounceEdit("No change to " + gridEditTarget(ge.col, ge.row) + "." +
         gridNextEditAnnouncement(next));
+      gridScrollCatchUp();
       return;
     }
     // Asked before the mark and the write, answered after them.
     var firstData = firstDataWatch(t, ge.col, [ge.row]);
     dataMarkCell(ge.col, ge.row, "the cell edit");
     t.raw[ge.col][ge.row] = newRaw;
-    t.edited = true;
+    t.edited = true; t.valuesEdited = true;
     var typedAs = firstData ? typeFromFirstData(t, ge.col) : "";
     var previousFilterMask = t.filterMask;
     retype(t, false, [ge.col]);
@@ -20564,6 +21198,17 @@
     if (voided)
       showToast(gridEditTarget(ge.col, ge.row) + " is missing \u00b7 " +
         voided + " \u00b7 Cmd/Ctrl+Z puts it back");
+    gridScrollCatchUp();
+  }
+  // PF09: the rebuild a scroll asked for while an editor was open, run as
+  // the editor closes by any route (Escape, Enter, Tab, a click away).
+  // GRID_SCROLL_RECONCILE is the grid wiring's own scroll step (it reads the
+  // header-gesture state that lives there).
+  var GRID_SCROLL_DEFERRED = false, GRID_SCROLL_RECONCILE = null;
+  function gridScrollCatchUp() {
+    if (!GRID_SCROLL_DEFERRED || GRID_EDIT) return;
+    GRID_SCROLL_DEFERRED = false;
+    if (GRID_SCROLL_RECONCILE) GRID_SCROLL_RECONCILE();
   }
   function gridCancelEdit() {
     var ge = GRID_EDIT;
@@ -20581,6 +21226,7 @@
     gridSetSelection(ge.col, ge.row, ge.col, ge.row);
     gridFocusSelf();
     gridAnnounceEdit("Edit canceled. " + gridEditTarget(ge.col, ge.row) + ".");
+    gridScrollCatchUp();
   }
   function gridFocusSelf() {
     var g = document.getElementById("ps-datagrid");
@@ -20763,7 +21409,7 @@
     dataMark("adding the row");
     for (var j = 0; j < t.order.length; j++) t.raw[t.order[j]].push("");
     t.caseIds.push(newCaseId());
-    t.edited = true;
+    t.edited = true; t.valuesEdited = true;
     retype(t);
     persist();
     syncDataRow();
@@ -20805,7 +21451,7 @@
     for (var j = 0; j < t.order.length; j++)
       t.raw[t.order[j]].splice(at, 0, "");
     t.caseIds.splice(at, 0, newCaseId());
-    t.edited = true;
+    t.edited = true; t.valuesEdited = true;
     retype(t);
     persist();
     syncAll();
@@ -20827,7 +21473,7 @@
       t.raw[col].splice(at, 0, t.raw[col][row]);
     }
     t.caseIds.splice(at, 0, newCaseId());
-    t.edited = true;
+    t.edited = true; t.valuesEdited = true;
     retype(t);
     persist();
     syncAll();
@@ -20868,7 +21514,7 @@
       if (t.excludedRows && removedId) delete t.excludedRows[removedId];
       gridRemapValueExclusions(t, row, "delete");
     }
-    t.edited = true;
+    t.edited = true; t.valuesEdited = true;
     retype(t);
     validateRoles();
     persist();
@@ -21061,15 +21707,40 @@
     FILTER_OUT_OPEN = false;
     renderFilterMenu();
     var m = el("ps-filtermenu");
-    var r = el("ps-data-filter-btn").getBoundingClientRect();
     m.style.display = "block";
-    m.style.left = Math.max(8, Math.min(r.left,
-      window.innerWidth - m.offsetWidth - 8)) + "px";
-    m.style.top = Math.max(8, Math.min(r.bottom + 4,
-      window.innerHeight - m.offsetHeight - 8)) + "px";
+    placeFilterMenu();
+    watchFilterMenuSize(m);
     el("ps-data-filter-btn").setAttribute("aria-expanded", "true");
     var first = m.querySelector("select, input, button");
     if (first) first.focus();
+  }
+  // UX04 (app-next usability audit, Dec 2026). The popover was placed once,
+  // under the Filter button, and then grew under that same anchor as rows,
+  // checks and the excluded-row list were added. Its height cap was the
+  // window's, not the room below the anchor, so in a 480 px window Apply
+  // filters ended up under the bottom edge with nothing left to scroll. It
+  // is re-placed whenever its size or the window changes: capped to the
+  // window, moved up when it would run off the bottom, and its action row
+  // sticks to the bottom edge of the scrolling card (see the stylesheet).
+  var FILTER_MENU_RO = null;
+  function placeFilterMenu() {
+    var m = el("ps-filtermenu");
+    if (!m || m.style.display !== "block") return;
+    var btn = el("ps-data-filter-btn");
+    var r = btn && btn.getBoundingClientRect();
+    var vw = window.innerWidth, vh = window.innerHeight;
+    m.style.maxHeight = Math.max(120, vh - 16) + "px";
+    var anchorLeft = r && r.width ? r.left : 8;
+    var anchorTop = r && r.height ? r.bottom + 4 : 8;
+    m.style.left = Math.max(8, Math.min(anchorLeft, vw - m.offsetWidth - 8)) + "px";
+    m.style.top = Math.max(8, Math.min(anchorTop, vh - m.offsetHeight - 8)) + "px";
+  }
+  function watchFilterMenuSize(m) {
+    if (FILTER_MENU_RO || typeof ResizeObserver !== "function") return;
+    try {
+      FILTER_MENU_RO = new ResizeObserver(function () { placeFilterMenu(); });
+      FILTER_MENU_RO.observe(m);
+    } catch (e) { FILTER_MENU_RO = null; }
   }
   function hideFilterMenu() {
     el("ps-filtermenu").style.display = "none";
@@ -21371,6 +22042,7 @@
     outWrap.setAttribute("data-filter-out", "");
     m.appendChild(outWrap);
     refreshFilterCount();
+    placeFilterMenu();   // UX04
     if (hadFocus && focusTarget) {
       var target = m.querySelector('[data-filter-' + focusTarget.field +
         '="' + focusTarget.row + '"]');
@@ -21879,6 +22551,7 @@
           e.target.closest("#ps-data-filter-btn"))) return;
       hideFilterMenu();
     }, true);
+    window.addEventListener("resize", placeFilterMenu);   // UX04
     el("ps-filtermenu").addEventListener("keydown", function (e) {
       if (e.key === "Escape") {
         e.preventDefault(); e.stopPropagation();
@@ -21951,25 +22624,35 @@
       el("ps-data-find").select();
     }, true);
     grid.addEventListener("scroll", function () {
-      if (GRID_EDIT || GRID_SCROLL_FRAME) return;
+      // PF09 (performance audit, Dec 2026): an open editor still holds the
+      // rows it was opened among, so the rebuild waits; it used to be
+      // skipped outright, and closing the editor left the grid on its empty
+      // spacer until the next scroll. gridScrollCatchUp runs it on close.
+      if (GRID_EDIT) { GRID_SCROLL_DEFERRED = true; return; }
+      if (GRID_SCROLL_FRAME) return;
       GRID_SCROLL_FRAME = window.requestAnimationFrame(function () {
         GRID_SCROLL_FRAME = null;
-        if (appWorkspace() !== "data" || !PROJECT.table) return;
-        // Columns: rebuild when the viewport nears an edge of what is
-        // built. Never under a header gesture: a column being dragged to a
-        // new place or resized holds on to the cells it started with.
-        if (!COL_MOVE && !GRID_COLUMN_DRAG && gridColumnWindowStale(grid)) {
-          syncDataGrid();
-          return;
-        }
-        if (!gridShouldVirtualize(PROJECT.table)) return;
-        var wanted = Math.max(0, Math.floor((Number(grid.scrollTop) || 0) /
-          GRID_ROW_HEIGHT) -
-          GRID_WINDOW_OVERSCAN);
-        if (Math.abs(wanted - GRID_WINDOW_START) >= GRID_WINDOW_OVERSCAN / 2)
-          syncDataGrid();
+        gridScrollReconcile();
       });
     });
+    // The grid's row and column windows brought up to where it is scrolled.
+    function gridScrollReconcile() {
+      if (appWorkspace() !== "data" || !PROJECT.table || GRID_EDIT) return;
+      // Columns: rebuild when the viewport nears an edge of what is
+      // built. Never under a header gesture: a column being dragged to a
+      // new place or resized holds on to the cells it started with.
+      if (!COL_MOVE && !GRID_COLUMN_DRAG && gridColumnWindowStale(grid)) {
+        syncDataGrid();
+        return;
+      }
+      if (!gridShouldVirtualize(PROJECT.table)) return;
+      var wanted = Math.max(0, Math.floor((Number(grid.scrollTop) || 0) /
+        GRID_ROW_HEIGHT) -
+        GRID_WINDOW_OVERSCAN);
+      if (Math.abs(wanted - GRID_WINDOW_START) >= GRID_WINDOW_OVERSCAN / 2)
+        syncDataGrid();
+    }
+    GRID_SCROLL_RECONCILE = gridScrollReconcile;
     window.addEventListener("resize", function () {
       window.requestAnimationFrame(function () {
         // A wider window can show columns that were never built.
@@ -23243,11 +23926,9 @@
     // wrap the bar onto a second row at 1440 px, which was fixed once
     // before, so Box, Arrow and the templates share a drop-down beside
     // Add image.
-    el("ps-laddpart").addEventListener("click", function (e) {
-      e.stopPropagation();
-      if (!isLayoutTab(activeChart())) return;
-      var r = e.currentTarget.getBoundingClientRect();
-      showContextMenu(r.left, r.bottom + 4, [
+    // The figure parts' rows, shared by Add part and (VD07) More.
+    function layPartMenuItems() {
+      return [
         { label: "Box", key: "part-box", action: function () { layAddBox(); } },
         { label: "Arrow", key: "part-arrow", action: function () { layAddArrow(); } },
         { label: "Shape", key: "part-shape", action: function () { layAddShape("ellipse"); } },
@@ -23262,7 +23943,31 @@
         "separator",
         { label: "Templates\u2026", key: "part-templates",
           action: function () { showLayoutGallery(); } }
-      ], null);
+      ];
+    }
+    el("ps-laddpart").addEventListener("click", function (e) {
+      e.stopPropagation();
+      if (!isLayoutTab(activeChart())) return;
+      var r = e.currentTarget.getBoundingClientRect();
+      showContextMenu(r.left, r.bottom + 4, layPartMenuItems(), null);
+    });
+    // VD07: More holds Panel label, Add image and the parts in a short
+    // window (layToolbarFit decides); each row presses the real control,
+    // so nothing is wired twice.
+    el("ps-lmore").addEventListener("click", function (e) {
+      e.stopPropagation();
+      if (!isLayoutTab(activeChart())) return;
+      var r = e.currentTarget.getBoundingClientRect();
+      showContextMenu(r.left, r.bottom + 4, [
+        { label: "Panel label", key: "more-label",
+          action: function () { el("ps-laddlabel").click(); } },
+        { label: "Add image\u2026", key: "more-image",
+          action: function () { el("ps-laddimage").click(); } },
+        "separator"
+      ].concat(layPartMenuItems()), null);
+    });
+    window.addEventListener("resize", function () {
+      if (isLayoutTab(activeChart())) layToolbarFit();
     });
     document.addEventListener("pointerdown", function (e) {
       // The menus ACT ON the selection, so pressing one is not clicking away.
@@ -24956,7 +25661,7 @@
     }
     if (res.filters && res.filters.length) { nt.filters = res.filters; needRetype = true; }
     if (needRetype) retype(nt);
-    PROJECT.table.edited = true;
+    PROJECT.table.edited = true; PROJECT.table.valuesEdited = true;
     GRID_NATURAL_WIDTHS = dataMap();
     gridResetColumnView();
     gridClearSelection(false);
@@ -25409,11 +26114,37 @@
     }
     return box;
   }
+  // UX02 (app-next usability audit, Dec 2026). Each panel's chart, by chart
+  // ID, as the user picked it. The setup was rebuilt from list position on
+  // every orientation toggle or template click, so choosing Portrait after
+  // picking Baseline (Pre) for panel A put Chart 1 (Post) back in A, and the
+  // exported figure showed Post twice. Picks now survive any redraw of the
+  // dialog; a slot with no pick, or whose chart is gone, takes the default.
+  var LAYOUT_TEMPLATE_PICKS = [];
+  function layoutTemplateSummary() {
+    var box = el("ps-layout-template-summary");
+    if (!box) return;
+    var selects = el("ps-layout-template-assignments")
+      .querySelectorAll("select[data-layout-slot]");
+    if (!selects.length) { box.textContent = ""; box.hidden = true; return; }
+    var parts = [];
+    for (var i = 0; i < selects.length; i++) {
+      var opt = selects[i].selectedOptions && selects[i].selectedOptions[0];
+      parts.push(String.fromCharCode(65 + i) + ": " + (opt ? opt.textContent : ""));
+    }
+    box.textContent = parts.join(" \u00b7 ");
+    box.hidden = false;
+  }
   function renderLayoutTemplateSetup() {
     var def = layoutTemplateByKey(LAYOUT_TEMPLATE_KEY);
     var charts = layoutProjectCharts(), root = el("ps-layout-template-assignments");
+    var suffixes = documentNameSuffixes(charts);   // UX06
     el("ps-layout-template-name").textContent = def.name;
     root.innerHTML = "";
+    var taken = {};
+    for (var pi = 0; pi < def.slots; pi++)
+      if (LAYOUT_TEMPLATE_PICKS[pi] && chartById(LAYOUT_TEMPLATE_PICKS[pi]))
+        taken[pi] = LAYOUT_TEMPLATE_PICKS[pi];
     for (var i = 0; i < def.slots; i++) {
       var label = document.createElement("label");
       label.appendChild(mkEl("span", "", "Panel " +
@@ -25422,16 +26153,24 @@
       select.setAttribute("data-layout-slot", String(i));
       select.setAttribute("aria-label", "Chart for panel " +
         String.fromCharCode(65 + i));
+      var want = taken[i] || (charts[i] && charts[i].id);
       for (var j = 0; j < charts.length; j++) {
         var option = document.createElement("option");
         option.value = charts[j].id;
-        option.textContent = charts[j].name;
-        if (j === i) option.selected = true;
+        option.textContent = documentPickLabel(charts[j], suffixes);
+        if (charts[j].id === want) option.selected = true;
         select.appendChild(option);
       }
+      (function (slot, sel) {
+        sel.addEventListener("change", function () {
+          LAYOUT_TEMPLATE_PICKS[slot] = sel.value;
+          layoutTemplateSummary();
+        });
+      })(i, select);
       label.appendChild(select);
       root.appendChild(label);
     }
+    layoutTemplateSummary();
     if (!def.slots)
       root.appendChild(mkEl("span", "ps-slot-empty",
         "Items can be added from the layout toolbar."));
@@ -25504,6 +26243,7 @@
     // The gallery used to preselect "single" whenever charts existed,
     // which auto-placed one - the templates stay one click away.
     LAYOUT_TEMPLATE_KEY = "blank";
+    LAYOUT_TEMPLATE_PICKS = [];   // UX02: a new gallery starts from the defaults
     el("ps-layout-template-labels").__psChosen = false;
     renderLayoutGallery();
     openShellDialog("ps-layout-gallery");
@@ -25664,6 +26404,69 @@
     doc.name = next;
     persist(); syncAll(); render();
   }
+  // UX06 (app-next usability audit, Dec 2026). Every duplicate was named
+  // "<name> copy", so two copies of Chart 1 (one plotting Pre, one Post)
+  // read the same in the tabs, the rail and the layout pickers, and copying
+  // a copy built "copy copy" chains that truncate to the same text. A
+  // duplicate now takes the first unused name in the Finder pattern:
+  // "Chart 1 copy", "Chart 1 copy 2", ...; a copy of a copy counts on from
+  // the same base rather than adding another "copy".
+  function documentCopyName(name) {
+    var base = String(name || "Chart").replace(/ copy(?: \d+)?$/, "") || "Chart";
+    var used = {};
+    for (var i = 0; i < PROJECT.charts.length; i++)
+      used[String(PROJECT.charts[i].name)] = 1;
+    var candidate = base + " copy";
+    for (var n = 2; used[candidate]; n++) candidate = base + " copy " + n;
+    return candidate;
+  }
+  // UX06, second half: names that are already the same (an older project,
+  // or a user's own choice, which is kept as typed) are told apart where a
+  // chart is picked or found, by the variables the chart uses, then its
+  // analysis, then its place in the project. Unique names are left as they
+  // are. Returns { id: suffix } for the documents that need one.
+  function chartRoleVarsText(c) {
+    if (!c || isLayoutTab(c)) return "";
+    var defs = MODULES[c.module] ? MODULES[c.module].roles : [];
+    var rr = (c.roles && c.roles[c.module]) || {}, out = [];
+    for (var i = 0; i < defs.length; i++) {
+      var v = rr[defs[i].key];
+      if (Array.isArray(v)) { if (v.length) out.push(v.join(", ")); }
+      else if (v) out.push(String(v));
+    }
+    return out.join(", ");
+  }
+  function documentNameSuffixes(docs) {
+    var byName = {}, out = {};
+    docs.forEach(function (d) {
+      (byName[d.name] = byName[d.name] || []).push(d);
+    });
+    Object.keys(byName).forEach(function (name) {
+      var same = byName[name];
+      if (same.length < 2) return;
+      var parts = same.map(function (d) {
+        var vars = chartRoleVarsText(d);
+        return vars ? [vars] : [];
+      });
+      var collide = function () {
+        var seen = {}, dup = false;
+        parts.forEach(function (p) { var k = p.join(" \u00b7 "); if (seen[k]) dup = true; seen[k] = 1; });
+        return dup;
+      };
+      if (collide()) parts.forEach(function (p, k) {
+        var d = same[k];
+        p.push(isLayoutTab(d) ? "Layout"
+          : (MODULES[d.module] ? MODULES[d.module].label : String(d.module || "")));
+      });
+      if (collide()) parts.forEach(function (p, k) { p.push("#" + (k + 1)); });
+      same.forEach(function (d, k) { out[d.id] = parts[k].join(" \u00b7 "); });
+    });
+    return out;
+  }
+  function documentPickLabel(doc, suffixes) {
+    var s = suffixes && suffixes[doc.id];
+    return s ? doc.name + " (" + s + ")" : doc.name;
+  }
   function duplicateDocument(id) {
     var source = chartById(id);
     if (!source) return;
@@ -25673,7 +26476,7 @@
     settlePendingEdits();
     var copy = JSON.parse(JSON.stringify(source));
     copy.id = (isLayoutTab(source) ? newLayout() : newChart()).id;
-    copy.name = source.name + " copy";
+    copy.name = documentCopyName(source.name);
     PROJECT.charts.splice(PROJECT.charts.indexOf(source) + 1, 0, copy);
     PROJECT.activeChart = copy.id;
     PROJECT.ui.workspace = isLayoutTab(copy) ? "layout" : "chart";
@@ -26142,6 +26945,9 @@
     }
     bar.appendChild(tablist);
     if (ws === "pinboard") { renderBoardTabs(tablist, bar); return; }
+    var tabSuffixes = documentNameSuffixes(PROJECT.charts.filter(function (d) {
+      return isLayoutTab(d) === wantLayout;
+    }));
     for (var i = 0; i < PROJECT.charts.length; i++) {
       if (ws === "data" || ws === "pinboard" ||
           isLayoutTab(PROJECT.charts[i]) !== wantLayout) continue;
@@ -26151,7 +26957,8 @@
           (c.id === PROJECT.activeChart ? " ps-tab-active" : ""));
         tab.setAttribute("data-chart-id", c.id);
         tab.setAttribute("role", "presentation");
-        setTip(tab, c.name + " - " +
+        var sameName = tabSuffixes[c.id] || "";   // UX06
+        setTip(tab, c.name + (sameName ? " (" + sameName + ")" : "") + " - " +
           (isLayoutTab(c) ? "Layout"
            : (MODULES[c.module] ? MODULES[c.module].label : c.module)) +
           " (double-click to rename)");
@@ -26174,6 +26981,11 @@
           select.appendChild(lg);
         }
         select.appendChild(mkEl("span", "ps-tab-name", c.name));
+        if (sameName) {
+          // Shown, not only spoken: the user is the one choosing.
+          select.appendChild(mkEl("span", "ps-tab-name-note", sameName));
+          select.setAttribute("aria-label", c.name + ", " + sameName);
+        }
         tab.appendChild(select);
         select.addEventListener("click", function () {
           if (tab.querySelector(".ps-tab-rename")) return;
@@ -27101,14 +27913,61 @@
     if (nb.right > vb.right - pad) vp.scrollLeft += nb.right - vb.right + pad;
     else if (nb.left < vb.left + pad) vp.scrollLeft -= vb.left + pad - nb.left;
   }
+  // VD07 (visual audit, Dec 15 2026): the page viewport is no taller than
+  // the room the workspace has left under the tabs and toolbar. Its CSS
+  // height has a 360 px floor, so on a phone held sideways (844 x 390) it
+  // was 360 px tall inside a 296 px workspace and Fit page fitted the page
+  // to the hidden part: 111 of its 312 px showed. Measured in the
+  // workspace's content coordinates, so a scrolled workspace measures the
+  // same; shrink-only, so a desktop window keeps its 72% rule.
+  // VD07: in a short window (600px or less) a bar that wraps onto a second
+  // row hands its three least used inserts to More. Measured with all of
+  // them shown, so a window that grows gets them back.
+  function layToolbarFit() {
+    var bar = el("ps-ltoolbar"), more = el("ps-lmore");
+    if (!bar || !more) return;
+    var row = bar.querySelector(".ps-ltoolbar-row");
+    bar.classList.remove("ps-ltoolbar-compact");
+    more.hidden = true;
+    if (!row || window.innerHeight > 600) return;
+    var first = el("ps-laddchart");
+    var h1 = first ? first.offsetHeight : 0;
+    if (!h1 || row.offsetHeight < h1 * 1.6) return;
+    bar.classList.add("ps-ltoolbar-compact");
+    more.hidden = false;
+  }
+  function laySizeViewport() {
+    var vp = el("ps-lviewport");
+    if (!vp || !vp.getBoundingClientRect) return;
+    vp.style.height = "";
+    var pane = (vp.closest && vp.closest(".ps-main-workspace")) ||
+      document.querySelector(".ps-main-workspace");
+    if (!pane || !pane.clientHeight) return;
+    var pr = pane.getBoundingClientRect(), vr = vp.getBoundingClientRect();
+    if (!vr.height) return;
+    var top = vr.top - pr.top + pane.scrollTop;
+    var room = Math.floor(pane.clientHeight - top - 10);
+    if (room > 0 && room < vp.offsetHeight)
+      vp.style.height = Math.max(120, room) + "px";
+  }
   function layZoom() {
     var v = layView();
     if (v.zoom !== "fit") return layClamp(Number(v.zoom), 0.25, 2);
     var vp = el("ps-lviewport"), p = layPage();
     if (!vp || !vp.clientWidth || !vp.clientHeight) return 1;
-    var zw = Math.max(180, vp.clientWidth - 46) / p.w;
-    var zh = Math.max(180, vp.clientHeight - 46) / p.h;
-    return layClamp(Math.min(zw, zh, 1), 0.25, 1);
+    // VD07: a short viewport has a slimmer inset (the stylesheet's
+    // max-height rule), and Fit page means the whole page shows, so its
+    // floor is 10%, not the 25% the zoom menu stops at.
+    var inset = 46, floor = 180;
+    if (vp.clientHeight < 320) {
+      var cs = window.getComputedStyle ? window.getComputedStyle(vp) : null;
+      var pad = cs ? parseFloat(cs.paddingTop) || 0 : 22;
+      inset = Math.min(46, 2 * pad + 6);
+      floor = 60;
+    }
+    var zw = Math.max(floor, vp.clientWidth - inset) / p.w;
+    var zh = Math.max(floor, vp.clientHeight - inset) / p.h;
+    return layClamp(Math.min(zw, zh, 1), 0.1, 1);
   }
   function layTextColor(item) {
     return /^#[0-9a-fA-F]{3,8}$/.test(String(item.color || ""))
@@ -27288,22 +28147,60 @@
     var host = document.getElementById("psroot");
     if (!ct || !host) return;
     var bar = host.querySelector('[data-role="chart-toolbar"]');
-    if (bar && !bar.contains(ct)) bar.appendChild(ct);
+    // A zoom parked on the tab row (VD05, below) stays there until
+    // syncToolbarTight finds the bar has room for it again.
+    if (bar && !bar.contains(ct) && !ct.__psParked) ctMove(ct, bar);
     try { phoneDockMore(bar); } catch (eMore) {}
     syncToolbarTight();
+  }
+  // Moving the zoom keeps the focus in it (a select moved in the DOM
+  // loses focus), and our own moves are not news to the observer below,
+  // which would otherwise re-dock it and start the decision over.
+  var CT_OBSERVER = null;
+  function ctMove(ct, into) {
+    var had = document.activeElement && ct.contains(document.activeElement)
+      ? document.activeElement : null;
+    into.appendChild(ct);
+    if (had) { try { had.focus({ preventScroll: true }); } catch (eF) {} }
+    if (CT_OBSERVER) { try { CT_OBSERVER.takeRecords(); } catch (eT) {} }
   }
   // Narrow bars COMPRESS the labels back to icons (Torry, Aug 6 2026):
   // self-measuring - show everything, and if the bar overflows, the
   // word labels go first (button words + the Zoom micro-label). Re-runs
   // on every resize and render; settles hidden while narrow, returns
   // when room does.
+  //   VD05 (visual audit, Dec 15 2026): when icons alone still do not
+  // fit (rails beside a 1025-1175 px window: the pane is 480-630 px), the
+  // Zoom select was past the bar's right edge with nothing to say so. It
+  // goes back to its own home on the tab row instead, the place it had
+  // before Aug 6 and still has when no toolbar exists, so Find, Add and
+  // Zoom are all in sight; it rejoins the bar when the bar has room.
+  // Measured with the node in the bar each time (synchronous, nothing is
+  // painted in between), except while the select itself has the focus.
+  // Not on a phone, whose zoom lives in the More sheet.
   function syncToolbarTight() {
     var host = document.getElementById("psroot");
     var bar = host && host.querySelector('[data-role="chart-toolbar"]');
     if (!bar) return;
+    var ct = chartZoomNode();
+    var row = document.getElementById("ps-tabrow");
+    var phone = document.body.classList.contains("ps-phone");
+    var busy = ct && document.activeElement && ct.contains(document.activeElement);
+    if (ct && ct.__psParked && (phone || !busy)) {
+      ct.__psParked = false;
+      ctMove(ct, bar);
+    }
     bar.classList.remove("ps-tb-tight");
     if (bar.scrollWidth > bar.clientWidth + 2)
       bar.classList.add("ps-tb-tight");
+    if (ct && row && !phone && bar.contains(ct) &&
+        bar.scrollWidth > bar.clientWidth + 2) {
+      ct.__psParked = true;
+      ctMove(ct, row);
+      bar.classList.remove("ps-tb-tight");
+      if (bar.scrollWidth > bar.clientWidth + 2)
+        bar.classList.add("ps-tb-tight");
+    }
     syncToolbarEdgeCue(bar);
   }
   // When compressing the labels is not enough. The bar is deliberately ONE
@@ -27350,14 +28247,15 @@
     // observer in this file carries.
     if (!host || typeof MutationObserver !== "function") return;
     var pending = false;
-    new MutationObserver(function () {
+    CT_OBSERVER = new MutationObserver(function () {
       if (pending) return;
       pending = true;
       window.setTimeout(function () {
         pending = false;
         dockChartZoomInToolbar();
       }, 0);
-    }).observe(host, { childList: true, subtree: true });
+    });
+    CT_OBSERVER.observe(host, { childList: true, subtree: true });
   })();
   function wireLayoutTextControls() {
     var host = el("ps-ltx-swatches");
@@ -35442,7 +36340,10 @@
     layTimelineSync();
     laySelectedIds();
     var canvas = el("ps-lcanvas"), stage = el("ps-lstage");
+    try { layToolbarFit(); } catch (eTf) {}     // VD07
+    try { laySizeViewport(); } catch (eVs) {}   // VD07
     var p = layPage(), v = layView(), z = layZoom();
+    var openEditor = layTakeOpenEditor(canvas);   // UX03
     canvas.innerHTML = "";
     canvas.style.width = p.w + "px";
     canvas.style.height = p.h + "px";
@@ -35496,6 +36397,7 @@
     laySyncToolbar();
     laySyncInspector();
     syncContextInspector();
+    if (openEditor) layResumeOpenEditor(openEditor);
   }
   // Why is a chart panel empty? The old copy always said "open the tab
   // once to capture it", which misled when the REAL cause was an
@@ -38267,6 +39169,18 @@
     if (e.button !== 0) return;
     var grip = e.target && e.target.closest ? e.target.closest("[data-edge]") : null;
     if (!grip) return;
+    // The grips sit just outside the page, and a browser hands a touch to
+    // the nearest grip within a finger's width while leaving the point
+    // where the finger was. On a small page (Fit page on a phone held
+    // sideways is ~140 x 90 px since VD07) that reached most of an edge,
+    // so a swipe begun on the page resized it. A touch that landed well
+    // inside the page was meant for the page.
+    if (e.pointerType === "touch") {
+      var gcv = el("ps-lcanvas");
+      var gr = gcv && gcv.getBoundingClientRect ? gcv.getBoundingClientRect() : null;
+      if (gr && gr.width > 0 && e.clientX > gr.left + 4 && e.clientX < gr.right - 4 &&
+          e.clientY > gr.top + 4 && e.clientY < gr.bottom - 4) return;
+    }
     var c = activeChart();
     if (!isLayoutTab(c) || LAY_DRAG) return;
     // preventDefault keeps the press from focusing the viewport, whose
@@ -39494,12 +40408,15 @@
       else opts.removeAttribute("aria-hidden");
     }
   }
-  function layEditText(id) {
+  function layEditText(id, resume) {
     var item = layItemById(id);
     if (!item || (item.kind !== "text" && item.kind !== "box")) return;
-    laySetSelection([id]);
+    // A redraw that carries the editor over leaves the selection as the
+    // redraw found it (UX03): only opening an editor selects its item.
+    if (!resume) laySetSelection([id]);
     var canvas = el("ps-lcanvas");
-    var returnFocus = document.activeElement === el("ps-lviewport");
+    var returnFocus = resume ? !!resume.returnFocus
+      : document.activeElement === el("ps-lviewport");
     var itemEl = canvas.querySelector('.ps-litem[data-item-id="' + id + '"]');
     if (!itemEl) return;
     var ta = document.createElement("textarea");
@@ -39532,11 +40449,23 @@
     // detail: an option list whose children are not options is not
     // navigable. It goes back to a listbox when the edit ends.
     layComposeEditingAria(true);
-    ta.focus(); ta.select();
+    // UX03: what renderLayout needs to carry this editor through a redraw.
+    var edit = { id: id, doc: activeChart().id, returnFocus: returnFocus,
+                 done: false, detached: false };
+    ta.__layEdit = edit;
+    if (resume) {
+      ta.value = resume.draft;
+      if (resume.focused) {
+        try { ta.focus({ preventScroll: true }); } catch (eF) { ta.focus(); }
+      }
+      try { ta.setSelectionRange(resume.selStart, resume.selEnd,
+                                 resume.selDir || "none"); } catch (eS) {}
+    } else { ta.focus(); ta.select(); }
     var done = false;
     function commit(cancel) {
-      if (done) return;
+      if (done || edit.detached) return;
       done = true;
+      edit.done = true;
       if (!cancel) {
         var value = laySymbolize(ta.value);
         if (value.trim() && value !== item.text) {
@@ -39562,7 +40491,38 @@
       if (e.key === "Escape") commit(true);
       e.stopPropagation();
     });
-    ta.addEventListener("blur", function () { commit(false); });
+    ta.addEventListener("blur", function () {
+      // A redraw that carries the editor over removes this node; Chromium
+      // reports that as a blur and must not commit the half-typed text.
+      if (edit.detached) return;
+      commit(false);
+    });
+  }
+  // UX03 (app-next usability audit, Dec 2026). renderLayout rebuilds the
+  // canvas from the document, and an open text editor is not in the
+  // document yet: a Fit page resize (or a chart picture arriving) wiped the
+  // field mid-word. WebKit never told the editor it was gone, so the label
+  // went back to "Text" and a later save kept that; Chromium committed it
+  // early and dropped the caret. The draft, caret and focus now ride
+  // through the redraw and the same edit goes on.
+  function layTakeOpenEditor(canvas) {
+    var ta = canvas && canvas.querySelector("textarea.ps-ltext-edit");
+    var edit = ta && ta.__layEdit;
+    if (!edit || edit.done || edit.detached) return null;
+    edit.detached = true;
+    return { id: edit.id, doc: edit.doc, returnFocus: edit.returnFocus,
+             draft: ta.value, selStart: ta.selectionStart,
+             selEnd: ta.selectionEnd, selDir: ta.selectionDirection,
+             focused: document.activeElement === ta };
+  }
+  function layResumeOpenEditor(state) {
+    if (!state || state.doc !== activeChart().id) return;
+    var item = layItemById(state.id);
+    if (!item || item.hidden || (item.kind !== "text" && item.kind !== "box")) {
+      layComposeEditingAria(false);
+      return;
+    }
+    layEditText(state.id, state);
   }
   // The same flyout serves "Add chart" and "Show a different chart here".
   // Non-null while the next pick REPLACES the panel it names.
@@ -39591,12 +40551,13 @@
     var h = ['<div class="ps-tm-head">' +
       (replaceItemId ? "Show a different chart here" : "Add a chart") +
       '</div>'];
+    var pickSuffixes = documentNameSuffixes(chartTabs);   // UX06
     for (var i = 0; i < chartTabs.length; i++) {
       var c = chartTabs[i];
       var shown = layItemById(replaceItemId || "");
       h.push('<button type="button" data-chart="' + escHtml(c.id) + '"' +
         (shown && shown.chartId === c.id ? " disabled" : "") + ">" +
-        "<span>" + escHtml(c.name) + "</span>" +
+        "<span>" + escHtml(documentPickLabel(c, pickSuffixes)) + "</span>" +
         '<span style="margin-left:auto;color:#98a0a8;font-size:11px;">' +
         escHtml(MODULES[c.module] ? MODULES[c.module].label : "") + "</span></button>");
     }
@@ -39683,6 +40644,7 @@
   }
   function setAppWorkspace(mode) {
     if (["data", "chart", "pinboard", "layout"].indexOf(mode) === -1) return;
+    try { toastWorkspaceArrive(mode); } catch (eTw) {}
     hideTip();   // the whole surface changes; no tip may ride across
     narrowCloseAfterNavigation();   // punch list 17
     if (mode === "data") {
@@ -40006,6 +40968,7 @@
   function syncProjectNavigator() {
     var root = el("ps-project-nav");
     root.innerHTML = "";
+    var navSuffixes = documentNameSuffixes(PROJECT.charts);
     function docRow(doc, wantLayout, icon, indent) {
       var b = mkEl("button", "ps-project-item" +
         (doc.id === PROJECT.activeChart && appWorkspace() !== "data"
@@ -40013,7 +40976,8 @@
         (indent ? " ps-project-item-grouped" : ""));
       b.type = "button";
       b.setAttribute("data-project-chart-id", doc.id);
-      setTip(b, doc.name);
+      var navNote = navSuffixes[doc.id] || "";   // UX06
+      setTip(b, documentPickLabel(doc, navSuffixes));
       // innerHTML, not mkEl's textContent: the icon is markup now, and
       // it is a static constant above - never data. Chart rows draw
       // their ANALYSIS's own glyph (Torry, Jul 28 2026), so the rail
@@ -40022,7 +40986,12 @@
       ico.innerHTML = wantLayout ? icon
         : (MODULE_RAIL_ICONS[doc.module] || icon);
       b.appendChild(ico);
-      b.appendChild(mkEl("span", "", doc.name));
+      var navName = mkEl("span", "", doc.name);
+      if (navNote) {
+        navName.appendChild(mkEl("span", "ps-project-item-note", " " + navNote));
+        b.setAttribute("aria-label", doc.name + ", " + navNote);
+      }
+      b.appendChild(navName);
       b.addEventListener("click", function () {
         narrowCloseAfterNavigation();   // punch list 17
         switchChart(doc.id);
@@ -40580,9 +41549,17 @@
     // nothing. Kept as a statement of intent, and because it stops the loop
     // running at all on a large text column.
     if (!colStoresNumbers(t, col)) return "";
-    var vals = [], src = t.columns[col] || [];
+    // PF04 (performance audit, Dec 2026): the extremes are kept in the same
+    // pass. Math.min.apply spread every value as an argument and threw on a
+    // tall column, which stopped the panel halfway: the name and type of the
+    // new column above the heading and categories of the old one.
+    var vals = [], src = t.columns[col] || [], lo = Infinity, hi = -Infinity;
     for (var i = 0; i < src.length; i++)
-      if (typeof src[i] === "number" && isFinite(src[i])) vals.push(src[i]);
+      if (typeof src[i] === "number" && isFinite(src[i])) {
+        vals.push(src[i]);
+        if (src[i] < lo) lo = src[i];
+        if (src[i] > hi) hi = src[i];
+      }
     if (vals.length < 2) return "";
     var fmt = fmtStatValue;
     var S = window.PSStat;
@@ -40596,8 +41573,8 @@
       inspectorStat("SD", fmt(S.sdSample(vals))) +
       inspectorStat("Median", fmt(S.median(vals))) +
       inspectorStat("Mode", modeText) +
-      inspectorStat("Min", fmt(Math.min.apply(null, vals))) +
-      inspectorStat("Max", fmt(Math.max.apply(null, vals)));
+      inspectorStat("Min", fmt(lo)) +
+      inspectorStat("Max", fmt(hi));
   }
   // A column jamovi derived showed a name, a measure type and summary
   // statistics, and nothing at all about where the numbers came from. The
@@ -40793,6 +41770,15 @@
     var excluded = variableExcludedCount(col);
     var uses = variableRoleUseCount(col);
     var filterOn = validFilters(t).length > 0;
+    // PF04: the numbers are worked out before anything is written, and a
+    // failure leaves them out rather than stopping the panel partway with
+    // one column's heading over another column's summary and categories.
+    var numericStats = "";
+    try { numericStats = variableNumericStats(t, col); }
+    catch (eNum) {
+      numericStats = "";
+      try { console.error("variable summary statistics failed; left out", eNum); } catch (eLog) {}
+    }
     el("ps-variable-stats").innerHTML =
       inspectorStat("Rows", String(values.length)) +
       inspectorStat("Valid", String(nonmissing)) +
@@ -40809,7 +41795,7 @@
       // t3-47. Only for columns where they MEAN something: a mean of a
       // nominal variable's codes is the classic way to mislead yourself, and
       // the app refuses to compute one rather than printing it small.
-      variableNumericStats(t, col);
+      numericStats;
     // Said once, under the numbers, rather than on every tile.
     var basis = el("ps-variable-basis");
     if (basis) {
@@ -41961,9 +42947,11 @@
     }
     return { cases: names.length, complete: complete, measurements: measurements };
   }
-  function chartCaseText(c) {
+  // PF11 (performance audit, Dec 2026): a render passes the payload it drew
+  // (built), so the status line does not build the whole payload again.
+  function chartCaseText(c, drawn) {
     try {
-      var built = buildPayload();
+      var built = (drawn && drawn.payload) ? drawn : buildPayload();
       var p = built && built.payload;
       if (!p) return "Not drawn yet";
       var cells = Array.isArray(p.bars) ? p.bars.length : 0;
@@ -42432,6 +43420,7 @@
     dataHistoryClear();
     PROJECT.id = newProjectId();
     PROJECT.name = name || "Untitled project";
+    viewOnlyTake(!!PENDING_LINK_SOURCE);   // PS14
     PROJECT.sourceUrl = takeLinkSource();
     PROJECT.setupUrl = "";
     PROJECT_REV = 0; PROJECT_GEN++;
@@ -42464,6 +43453,7 @@
     dataHistoryClear();
     PROJECT.id = newProjectId();
     PROJECT.name = parsed.name || "Untitled project";
+    viewOnlyTake(!!PENDING_LINK_SOURCE);   // PS14
     PROJECT.sourceUrl = takeLinkSource();
     PROJECT.setupUrl = "";
     PROJECT_REV = 0; PROJECT_GEN++;
@@ -43161,7 +44151,7 @@
     PROJECT.id = newProjectId();
     PROJECT.name = "Untitled project";
     PROJECT.sourceUrl = ""; PROJECT.setupUrl = "";
-    PROJECT_REV = 0; PROJECT_GEN++;
+    PROJECT_REV = 0; PROJECT_GEN++; viewOnlyTake(false);
     FILE_SAVED_REV = null;
     FILE_LABEL = null;
     FILE_HANDLE = null;
@@ -43706,7 +44696,7 @@
           return;
         }
         dataHistoryClear();
-        PROJECT_REV = 0; PROJECT_GEN++;
+        PROJECT_REV = 0; PROJECT_GEN++; viewOnlyTake(false);
         FILE_SAVED_REV = null;
         FILE_LABEL = null;
         FILE_HANDLE = null;
@@ -43746,7 +44736,7 @@
       return;
     }
     dataHistoryClear();
-    PROJECT_REV = 0; PROJECT_GEN++;
+    PROJECT_REV = 0; PROJECT_GEN++; viewOnlyTake(false);
     FILE_SAVED_REV = null;
     FILE_LABEL = null;
     FILE_HANDLE = null;
@@ -44035,6 +45025,22 @@
     var linkReq = linkRequestFromLocation();
     if (linkReq) offerOpenLink(linkReq);
     else showWelcome(false);
+    // PS17 (sharing audit, Dec 2026): following a carried link in a tab
+    // that already shows the app changes only the part after the #, which
+    // loads nothing, so the old project stayed on screen with no offer. A
+    // fragment that now names something to open gets the same card as a
+    // fresh arrival; Not now leaves the open project as it was. The app's
+    // own address cleanup uses replaceState, which fires no hashchange.
+    window.addEventListener("hashchange", function () {
+      var req = linkRequestFromLocation();
+      if (!req || req.kind === "example") return;
+      var cur = OPEN_LINK_REQ;
+      if (cur && el("ps-openlink-dialog").style.display === "flex" &&
+          cur.kind === req.kind && (cur.blob || cur.inline || cur.url) === (req.blob || req.inline || req.url)) return;
+      linkOpCancel("ps-openlink");
+      req.inSession = true;
+      offerOpenLink(req);
+    });
   }
   // ---- Open by link (Sep 21 2026, Torry's "pipeline into the program") ----
   // The app can be pointed at data: ?data=<url> (CSV, TSV, Excel, .omv),
@@ -44066,18 +45072,21 @@
     if (pand) return { kind: "carried", blob: pand };
     // Chart setups: ?config=<setup>&data=<file>, or a setup carried after
     // the # as #setup=<packed> beside ?data=<file>.
-    var setupHash = hashParams.get("setup"), cfg = params.get("config");
+    // PS12: an address may ride after the # (links made from Dec 2026 on)
+    // or after the ? (older links, course pages); either is read.
+    function either(k) { return hashParams.get(k) || params.get(k); }
+    var setupHash = hashParams.get("setup"), cfg = either("config");
     if (setupHash || cfg) {
-      var dataU = safeLinkUrl(params.get("data"));
+      var dataU = safeLinkUrl(either("data"));
       if (setupHash) return { kind: "setup", inline: setupHash, dataUrl: dataU };
       var cfgU = safeLinkUrl(cfg);
       if (cfgU) return { kind: "setup", setupUrl: cfgU, dataUrl: dataU };
     }
-    var ex = params.get("example");
+    var ex = either("example");
     if (ex && exampleById(ex) && exampleById(ex).id === ex) return { kind: "example", id: ex };
     var kinds = ["project", "data"];
     for (var i = 0; i < kinds.length; i++) {
-      var raw = params.get(kinds[i]);
+      var raw = either(kinds[i]);
       if (!raw) continue;
       var u = null;
       try { u = new URL(raw, base); } catch (e2) { u = null; }
@@ -44100,12 +45109,36 @@
   function cleanLinkFromAddress() {
     try {
       var hp = new URLSearchParams(String(window.location.hash || "").replace(/^#/, ""));
-      hp.delete("pand"); hp.delete("key"); hp.delete("setup");
+      ["pand", "key", "setup", "data", "project", "config", "example"].forEach(function (k) { hp.delete(k); });
       var rest = hp.toString();
       window.history.replaceState(null, "", window.location.pathname + (rest ? "#" + rest : ""));
     } catch (e) {}
   }
   var OPEN_LINK_REQ = null;
+  // PS04 (sharing audit, Dec 2026): Not now, Escape or another project
+  // used to leave the fetch running, and its late answer took over the
+  // workspace (and the autosave) anyway. Each dialog's open action now has
+  // an identity: closing the dialog cancels it and aborts its request, and
+  // every step after a wait checks that it is still the live action and
+  // that no other project has opened since (PROJECT_GEN).
+  var LINK_OPS = {};
+  var LINK_STALE = { linkStale: true };
+  function linkOpStart(prefix) {
+    linkOpCancel(prefix);
+    var op = { gen: PROJECT_GEN, ctrl: typeof AbortController === "function" ? new AbortController() : null };
+    LINK_OPS[prefix] = op;
+    return op;
+  }
+  function linkOpLive(prefix, op) { return LINK_OPS[prefix] === op && op.gen === PROJECT_GEN; }
+  function linkOpCancel(prefix) {
+    var op = LINK_OPS[prefix];
+    LINK_OPS[prefix] = null;
+    if (op && op.ctrl) { try { op.ctrl.abort(); } catch (e) {} }
+  }
+  function linkOpDone(prefix, op) { if (LINK_OPS[prefix] === op) LINK_OPS[prefix] = null; }
+  function linkOpGone(prefix, op, e) {
+    return e === LINK_STALE || !linkOpLive(prefix, op) || !!(e && e.name === "AbortError");
+  }
   function offerOpenLink(req) {
     if (req.kind === "example") {
       cleanLinkFromAddress();
@@ -44149,8 +45182,12 @@
       : "Your browser fetches the file and it stays on this machine; nothing is uploaded anywhere.";
     }
     el("ps-openlink-replace").hidden = !projectHasWork();
+    // PS14: "stays on this machine" also means this browser keeps a copy.
+    el("ps-openlink-privacy").textContent += " This browser then keeps a copy, as it does of any project it opens, unless you choose not to below.";
+    if (el("ps-openlink-temp")) el("ps-openlink-temp").checked = false;
     el("ps-openlink-status").textContent = "";
     el("ps-openlink-open").disabled = false;
+    el("ps-openlink-open").textContent = "Open";
     try { window.sessionStorage.setItem(PS_WELCOME_SESSION_KEY, "1"); } catch (e) {}
     openShellDialog("ps-openlink-dialog");
   }
@@ -44158,10 +45195,13 @@
     var dlg = el("ps-openlink-dialog");
     if (!dlg) return;
     function dismiss() {
+      linkOpCancel("ps-openlink");
+      VIEW_ONLY_PENDING = false;
+      var inSession = !!(OPEN_LINK_REQ && OPEN_LINK_REQ.inSession);
       closeShellDialog("ps-openlink-dialog");
       OPEN_LINK_REQ = null;
       cleanLinkFromAddress();
-      showWelcome(true);
+      if (!inSession) showWelcome(true);
     }
     el("ps-openlink-cancel").addEventListener("click", dismiss);
     dlg.addEventListener("pointerdown", function (e) { if (e.target === this) dismiss(); });
@@ -44171,6 +45211,7 @@
     });
     el("ps-openlink-open").addEventListener("click", function () {
       if (!OPEN_LINK_REQ) return;
+      VIEW_ONLY_PENDING = !!(el("ps-openlink-temp") && el("ps-openlink-temp").checked);
       if (OPEN_LINK_REQ.kind === "carried") openCarriedLink(OPEN_LINK_REQ, "ps-openlink");
       else if (OPEN_LINK_REQ.kind === "setup") openSetupLink(OPEN_LINK_REQ, "ps-openlink");
       else openFromLink(OPEN_LINK_REQ, "ps-openlink");
@@ -44192,7 +45233,9 @@
       if (typeof req.onFail === "function") req.onFail(msg);
     }
     var host = linkHost(req.url);
-    fetch(req.url, { mode: "cors", cache: "no-store" }).then(function (r) {
+    var op = linkOpStart(prefix);
+    fetch(req.url, { mode: "cors", cache: "no-store", signal: op.ctrl ? op.ctrl.signal : undefined }).then(function (r) {
+      if (!linkOpLive(prefix, op)) throw LINK_STALE;
       if (!r.ok) throw new Error("The server at " + host + " answered " + r.status + ".");
       var len = Number(r.headers.get("content-length") || 0);
       if (len > DATA_REFUSE_BYTES)
@@ -44203,14 +45246,20 @@
         throw new Error("That file is " + Math.round(blob.size / 1048576) + " MB, too large to read in a browser tab. Save a smaller extract and link to that.");
       // A locked file (Share a link, Locked with the link) is text that
       // opens only with the key riding after the # in the link.
+      if (!linkOpLive(prefix, op)) throw LINK_STALE;
       if (req.key || /\.locked$/i.test(String(req.url).split(/[?#]/)[0]))
         return blob.text().then(function (text) {
           if (!isLockedText(text)) return blob;
           if (!req.key) throw new Error("This file is locked, and the link carries no key. Ask for the link that was made when the file was locked.");
-          return unlockText(text, req.key).then(function (plain) { return new Blob([plain], { type: "application/json" }); });
+          return unlockText(text, req.key).then(function (plain) {
+            PENDING_LINK_LOCKED = true;
+            return new Blob([plain], { type: "application/json" });
+          });
         });
       return blob;
     }).then(function (blob) {
+      if (!linkOpLive(prefix, op)) throw LINK_STALE;
+      linkOpDone(prefix, op);
       var name = "";
       try { name = decodeURIComponent(new URL(req.url).pathname.split("/").pop() || ""); } catch (e) {}
       // A collection knows the file's real name where the link does not
@@ -44229,6 +45278,9 @@
       cleanLinkFromAddress();
       readPickedFile(file);
     }).catch(function (e) {
+      if (linkOpGone(prefix, op, e)) { PENDING_LINK_LOCKED = false; return; }
+      linkOpDone(prefix, op);
+      PENDING_LINK_LOCKED = false;
       var msg = String(e && e.message || e);
       if (/Failed to fetch|NetworkError|Load failed|TypeError/i.test(msg))
         msg = "Could not fetch it from " + host + ". The site may not allow other pages to read the file (no CORS header), or the link may be wrong.";
@@ -44670,6 +45722,7 @@
     if (!dlg) return;
     function dismiss() {
       FIND_SEQ++;
+      linkOpCancel("ps-finddata");
       closeShellDialog("ps-finddata-dialog");
       showWelcome(true);
     }
@@ -44737,6 +45790,14 @@
   var SHARE_LOCK = null;          // {text, key, name} of the last locked copy made here
   var SHARE_GH_CHECKED = null;    // the last address that passed Check
   var SHARE_FREEZE_SHA = null;    // {url, sha} from the commits API
+  // PS05/PS16 (sharing audit, Dec 2026): every Check, Create and freeze
+  // lookup belongs to one generation. Editing the address, changing the
+  // visibility or the selection, or starting another request moves the
+  // generation on, so an answer that arrives late can no longer put an
+  // older file's link back in the box or the clipboard.
+  var SHARE_GH_GEN = 0;
+  var SHARE_ADDR_CHECKING = "";   // the address a Check is reading
+  var SHARE_STALE = { stale: true };
   var SHARE_LONG_CHARS = 10000;
   var LOCK_MAGIC = "PANDION-LOCKED 1";
   // The address a shared link opens (Torry, Nov 4 2026). The page's own
@@ -44755,9 +45816,20 @@
   function appLinkBase() {
     return appIsHosted() ? String(window.location.href).split(/[?#]/)[0] : HOSTED_APP;
   }
-  function appLinkFor(kind, url) {
-    return appLinkBase() + "?" + kind + "=" +
-      encodeURIComponent(url).replace(/%2F/gi, "/").replace(/%3A/gi, ":");
+  // PS12 (sharing audit, Dec 2026): a ?data= link put the file's address,
+  // query and all, in the request for the app page, so the app's own host
+  // saw a study name or an access parameter before the reader chose to
+  // fetch anything. New links carry it after the #, which browsers never
+  // send; ?data=, ?project= and ?config= links still open as before.
+  // `more` adds key=value pairs to the same fragment (key, setup, data).
+  function linkParam(url) {
+    return encodeURIComponent(url).replace(/%2F/gi, "/").replace(/%3A/gi, ":");
+  }
+  function appLinkFor(kind, url, more) {
+    var parts = [kind + "=" + linkParam(url)];
+    if (more) for (var k in more)
+      if (Object.prototype.hasOwnProperty.call(more, k) && more[k]) parts.push(k + "=" + (k === "data" || k === "config" ? linkParam(more[k]) : more[k]));
+    return appLinkBase() + "#" + parts.join("&");
   }
   function bytesToB64u(bytes) {
     var s = "", chunk = 8192;
@@ -44849,18 +45921,115 @@
   }
   // The snapshot a share carries: the whole project, or just the active
   // chart with the table (no Notebook, no other documents).
-  function shareSnapshot(chartOnly) {
+  function shareSnapshot(chartOnly, noNotebook) {
     settlePendingEdits();   // PP-02: a link carries the settings on screen
     var snap = projectSnapshot();
-    if (!chartOnly) return snap;
     var ch = activeChart();
-    if (isLayoutTab(ch)) return snap;
+    var one = !!chartOnly && !isLayoutTab(ch);
+    if (!one && !noNotebook) return snap;
     var out = {};
     for (var k in snap) if (Object.prototype.hasOwnProperty.call(snap, k)) out[k] = snap[k];
-    out.charts = [ch];
+    if (one) { out.charts = [ch]; out.activeChart = ch.id; }
     out.pinboards = [];
-    out.activeChart = ch.id;
+    if (out.ui && out.ui.workspace === "pinboard")
+      out.ui = Object.assign({}, out.ui, { workspace: "chart" });
     return out;
+  }
+  // PS09: the Notebook can be left out whatever the number of charts. Its
+  // pages are the kept pins of every section; a renamed or added section is
+  // content too.
+  function shareNotebookPageCount() {
+    var n = 0, boards = Array.isArray(PROJECT.pinboards) ? PROJECT.pinboards : [];
+    for (var i = 0; i < boards.length; i++)
+      n += boards[i] && Array.isArray(boards[i].pins) ? boards[i].pins.length : 0;
+    if (Array.isArray(PROJECT.pins)) n += PROJECT.pins.length;
+    return n;
+  }
+  function shareNotebookOffered() {
+    var boards = Array.isArray(PROJECT.pinboards) ? PROJECT.pinboards : [];
+    return shareNotebookPageCount() > 0 || boards.length > 1 ||
+      (boards.length === 1 && !!boards[0] && String(boards[0].name || "") !== "Section 1");
+  }
+  // One selection for every destination (PS06): Carry it in the link,
+  // Create a gist and Save the locked copy all send what this says.
+  function shareScope() {
+    var co = el("ps-share-chartonly"), nb = el("ps-share-nonotebook");
+    var chartOnly = !!(co && co.checked) && shareChartOnlyOffered();
+    var noNotebook = chartOnly || (!!(nb && nb.checked) && shareNotebookOffered());
+    return { chartOnly: chartOnly, noNotebook: noNotebook };
+  }
+  // PS11: the share writes only the palettes the charts use unless the
+  // sender adds the rest of their library here.
+  function shareOtherLibNames() {
+    var used = libsReferencedNames(PROJECT.charts), out = [], k;
+    for (k in PS_LIBS.palette.palettes) if (Object.prototype.hasOwnProperty.call(PS_LIBS.palette.palettes, k) && !used[k]) out.push(k);
+    for (k in PS_LIBS.style.styles) if (Object.prototype.hasOwnProperty.call(PS_LIBS.style.styles, k)) out.push(k);
+    return out;
+  }
+  function shareWithLibs(fn) {
+    var box = el("ps-share-libs");
+    SHARE_ALL_LIBS = !!(box && box.checked && shareOtherLibNames().length);
+    try { return fn(); } finally { SHARE_ALL_LIBS = false; }
+  }
+  function shareScopeSnapshot() {
+    var sc = shareScope();
+    return shareSnapshot(sc.chartOnly, sc.noNotebook);
+  }
+  function sharePlural(n, one, many) { return n + " " + (n === 1 ? one : (many || one + "s")); }
+  // PS08: what the selection sends, in numbers, next to the choice. A chart
+  // shared on its own still carries the whole table, so the line says so,
+  // with the rows the charts leave out and the columns this chart does not use.
+  function shareSyncScope() {
+    var sc = shareScope();
+    var nbRow = el("ps-share-nonotebook-row");
+    var pages = shareNotebookPageCount();
+    if (nbRow) {
+      nbRow.hidden = !shareNotebookOffered() || sc.chartOnly;
+      el("ps-share-nonotebook-text").textContent = "Leave out the Notebook (" +
+        sharePlural(pages, "kept page") + ")";
+    }
+    var line = el("ps-share-scope-summary");
+    if (!line) return;
+    var t = PROJECT.table;
+    var setupOnly = SHARE_MODE === "carry" && el("ps-share-setuponly").checked && shareSetupOnlyOffered();
+    var docs = sc.chartOnly ? 1 : PROJECT.charts.length;
+    var parts = [];
+    var what = sharePlural(docs, "document") + ", " +
+      (sc.noNotebook || !shareNotebookOffered() ? "no Notebook" : "the Notebook (" + sharePlural(pages, "kept page") + ")");
+    if (!t || !tableHasData(t)) { line.textContent = "Sends " + what + "."; return; }
+    var n = nRows(t), cols = t.order.length, used = 0, filtered = 0, excl = 0;
+    for (var i = 0; i < n; i++) {
+      if (isRowExcluded(t, i)) excl++;
+      else if (isRowFiltered(t, i)) filtered++;
+      else used++;
+    }
+    if (setupOnly) {
+      parts.push("Sends " + what + " and no rows: whoever opens it fetches the data from " +
+        linkHost(findSafeUrl(PROJECT.sourceUrl)) + ".");
+    } else {
+      parts.push("Sends " + what + ", and the whole data table: " +
+        sharePlural(n, "row") + " × " + sharePlural(cols, "column") + ".");
+      if (filtered || excl) {
+        var out = [];
+        if (filtered) out.push(filtered + " filtered out");
+        if (excl) out.push(excl + " excluded by hand");
+        parts.push("Every row travels, the " + out.join(" and ") + " too; the charts use " + used + ".");
+      }
+      if (sc.chartOnly && !isLayoutTab(activeChart())) {
+        var roles = roleTagsFor(curModule()), usedCols = 0;
+        for (var c = 0; c < t.order.length; c++) if (roles[t.order[c]]) usedCols++;
+        if (usedCols < cols)
+          parts.push("This chart uses " + usedCols + " of the columns; the other " +
+            (cols - usedCols) + " travel as well.");
+      }
+      var hiddenCols = t.order.filter(function (col) { return !!GRID_HIDDEN_COLUMNS[col]; });
+      if (hiddenCols.length)
+        parts.push("Columns hidden in Data travel too: " + hiddenCols.join(", ") + ".");
+      parts.push("For a picture alone, export the chart instead.");
+    }
+    if (SHARE_MODE === "github")
+      parts.push("Create and Save the locked copy send this selection; a file you put on GitHub yourself carries whatever it holds.");
+    line.textContent = parts.join(" ");
   }
   function shareChartOnlyOffered() {
     return PROJECT.charts.length > 1 && !isLayoutTab(activeChart());
@@ -44872,6 +46041,15 @@
     if (!el("ps-share-dialog")) return;
     el("ps-share-chartonly").checked = false;
     el("ps-share-chartonly-row").hidden = !shareChartOnlyOffered();
+    el("ps-share-nonotebook").checked = false;
+    el("ps-share-lockname").checked = false;
+    el("ps-share-libs").checked = false;
+    var others = shareOtherLibNames();
+    el("ps-share-libs-row").hidden = !others.length;
+    el("ps-share-libs-text").textContent = "Include my other saved palettes and styles (" +
+      others.slice(0, 3).join(", ") + (others.length > 3 ? " and " + (others.length - 3) + " more" : "") +
+      "), which these charts do not use";
+    SHARE_GH_GEN++;
     el("ps-share-setuponly").checked = false;
     el("ps-share-setuponly-row").hidden = !shareSetupOnlyOffered();
     if (shareSetupOnlyOffered())
@@ -44888,7 +46066,12 @@
     var src = findSafeUrl(PROJECT.sourceUrl);
     var srcLine = el("ps-share-source");
     var setupSrc = findSafeUrl(PROJECT.setupUrl);
-    if (src) {
+    if (src && shareSourceLocked()) {
+      srcLine.hidden = false;
+      srcLine.textContent = "This project was opened from a locked file on " + linkHost(src) +
+        ". Only the link made when it was locked opens that file, because the key travels in that link alone. " +
+        "Pass on that original link, or make a new link here.";
+    } else if (src) {
       srcLine.hidden = false;
       srcLine.innerHTML = setupSrc
         ? "This project was opened with a chart setup from " + escHtml(linkHost(setupSrc)) +
@@ -44903,6 +46086,12 @@
     if (opens) opens.hidden = appIsHosted();
     shareSetMode(SHARE_MODE);
     openShellDialog("ps-share-dialog");
+  }
+  // PS15: a project opened from a locked file. Its address alone opens
+  // nothing: the key rode only in the link that was made when it was locked.
+  function shareSourceLocked() {
+    var src = findSafeUrl(PROJECT.sourceUrl);
+    return !!src && (!!PROJECT.sourceLocked || /\.locked$/i.test(src.split(/[?#]/)[0]));
   }
   function shareSyncFoot() {
     var foot = el("ps-share-foot");
@@ -44923,6 +46112,7 @@
     if (SHARE_MODE === "carry") shareBuildCarried();
     else shareSyncVisibility();
     shareSyncFoot();
+    shareSyncScope();
   }
   function shareStatus(msg, isError) {
     var s = el("ps-share-gh-status");
@@ -44932,11 +46122,13 @@
   var SHARE_CARRY_SEQ = 0;
   function shareBuildCarried() {
     var seq = ++SHARE_CARRY_SEQ;
-    var chartOnly = el("ps-share-chartonly").checked && shareChartOnlyOffered();
-    var snap = shareSnapshot(chartOnly);
+    var sc = shareScope(), chartOnly = sc.chartOnly;
+    var snap = shareSnapshot(chartOnly, sc.noNotebook);
     var setupOnly = el("ps-share-setuponly").checked && shareSetupOnlyOffered();
     shareSyncFoot();
-    var text = setupOnly ? JSON.stringify(setupForProject(chartOnly)) : projectFileText(snap);
+    shareSyncScope();
+    shareSyncSetupNotes(setupOnly);
+    var text = shareWithLibs(function () { return setupOnly ? JSON.stringify(setupForProject(chartOnly)) : projectFileText(snap); });
     var link = el("ps-share-carry-link"), size = el("ps-share-carry-size"), warn = el("ps-share-carry-warn");
     var copy = el("ps-share-carry-copy");
     link.value = ""; copy.disabled = true; warn.hidden = true;
@@ -44944,7 +46136,7 @@
     deflateText(text).then(function (bytes) {
       if (seq !== SHARE_CARRY_SEQ) return;
       var href = setupOnly
-        ? appLinkFor("data", findSafeUrl(PROJECT.sourceUrl)) + "#setup=" + bytesToB64u(bytes)
+        ? appLinkFor("data", findSafeUrl(PROJECT.sourceUrl), { setup: bytesToB64u(bytes) })
         : appLinkBase() + "#pand=" + bytesToB64u(bytes);
       link.value = href;
       copy.disabled = false;
@@ -44965,6 +46157,66 @@
       size.textContent = String(e && e.message || e);
     });
   }
+  // PS01: what was done to the table here that a setup cannot carry. A setup
+  // reopens the source file as it is, so a row excluded by hand or a value
+  // corrected in Data comes back on the reader's side.
+  function setupNotCarried(t) {
+    if (!t) return null;
+    var rows = rowExclCount(t), cells = 0;
+    if (t.excluded) for (var c in t.excluded) {
+      if (!Object.prototype.hasOwnProperty.call(t.excluded, c) || !t.excluded[c]) continue;
+      for (var i in t.excluded[c]) if (t.excluded[c][i]) cells++;
+    }
+    var edited = !!t.valuesEdited;
+    if (!rows && !cells && !edited) return null;
+    return { excludedRows: rows, excludedCells: cells, edited: edited };
+  }
+  function setupNotCarriedText(nc) {
+    var parts = [];
+    if (nc.excludedRows) parts.push(sharePlural(nc.excludedRows, "row") + " excluded by hand");
+    if (nc.excludedCells) parts.push(sharePlural(nc.excludedCells, "value") + " excluded by hand");
+    if (nc.edited) parts.push("changes made to its values or rows in Data");
+    return parts.join(", ");
+  }
+  // PS10: a setup has no rows, but it does carry what was typed: a filter
+  // that names a person's ID is in it. Name the values it carries.
+  function setupCarriedValues(t) {
+    var out = [];
+    validFilters(t).forEach(function (f) {
+      if (filterIsFormula(f)) { out.push(String(f.formula).trim()); return; }
+      if (!filterNeedsValue(f.op)) return;
+      var op = FILTER_OPS[f.op] ? FILTER_OPS[f.op].label : f.op;
+      out.push(f.col + " " + op + " " + (filterTakesTwo(f.op) ? f.value + " and " + f.value2 : f.value));
+    });
+    return out;
+  }
+  function shareSyncSetupNotes(setupOnly) {
+    var note = el("ps-share-setup-note"), warn = el("ps-share-setup-warn");
+    if (!note || !warn) return;
+    note.hidden = warn.hidden = !setupOnly;
+    if (!setupOnly) return;
+    var t = PROJECT.table, vals = setupCarriedValues(t);
+    note.textContent = "A setup carries no rows, but it does carry what was typed here: filter values, titles and labels, " +
+      "category names, formulas, annotations, and the data file's address." +
+      (vals.length ? " Its filters name: " + vals.join("; ") + ". Remove a filter in Data first if it names a person." : "");
+    var nc = setupNotCarried(t);
+    warn.hidden = !nc;
+    if (nc)
+      warn.textContent = "Not carried: " + setupNotCarriedText(nc) + ". Whoever opens this link gets the file from " +
+        linkHost(findSafeUrl(PROJECT.sourceUrl)) + " as it is, so their sample and results can differ from yours. " +
+        "Share the full project to keep them.";
+  }
+  // PS05/PS16/PS19: the hosted link, its Copy buttons, the freeze box and
+  // the status line describe one checked file, or nothing.
+  function shareInvalidateHosted(msg) {
+    SHARE_GH_GEN++;
+    SHARE_GH_CHECKED = null; SHARE_FREEZE_SHA = null;
+    el("ps-share-gh-link").value = "";
+    el("ps-share-gh-copy").disabled = true;
+    el("ps-share-freeze").checked = false;
+    el("ps-share-freeze-row").hidden = true;
+    shareStatus(msg || "", false);
+  }
   function shareVisibility() {
     var r = document.querySelector('#ps-share-dialog input[name="ps-share-vis"]:checked');
     return r ? r.value : "public";
@@ -44974,17 +46226,14 @@
     var hint = el("ps-share-manual-hint"), dl = el("ps-share-download"), create = el("ps-share-create");
     create.textContent = vis === "public" ? "Create a public gist" : "Create a secret gist";
     dl.hidden = vis !== "locked";
+    el("ps-share-lockname-row").hidden = vis !== "locked";
     if (vis === "locked")
       hint.textContent = "Save the locked copy, upload it to GitHub yourself (a secret gist, or a repository), then paste the file's address here. The key is added to the link, never to the file.";
     else if (vis === "unlisted")
       hint.textContent = "Make a secret gist of the saved project file yourself, click Raw there, and paste that address here.";
     else
       hint.textContent = "Add the saved project file to a public repository or gist yourself, then paste the file's address here; the page address works too.";
-    SHARE_GH_CHECKED = null;
-    el("ps-share-gh-link").value = "";
-    el("ps-share-gh-copy").disabled = true;
-    el("ps-share-freeze-row").hidden = true;
-    shareStatus("", false);
+    shareInvalidateHosted("");
   }
   // github.com/<u>/<r>/blob/<ref>/<path> is a web page, not the file; the
   // raw route serves the bytes and allows a browser on another origin.
@@ -45009,21 +46258,32 @@
   function shareCheckAddress() {
     var url = shareNormalizeAddress(el("ps-share-addr").value);
     var vis = shareVisibility();
-    SHARE_GH_CHECKED = null; SHARE_FREEZE_SHA = null;
-    el("ps-share-gh-link").value = ""; el("ps-share-gh-copy").disabled = true;
-    el("ps-share-freeze-row").hidden = true;
+    shareInvalidateHosted("");
+    var gen = SHARE_GH_GEN;
+    function live() { return gen === SHARE_GH_GEN; }
     if (!url) { shareStatus("Enter a full address that starts with https://", true); return; }
     el("ps-share-addr").value = url;
+    SHARE_ADDR_CHECKING = url;
     shareStatus("Checking\u2026", false);
     var host = linkHost(url);
+    var namedProject = /\.(pand|pnd|pandion)(\.locked)?$/i.test(url.split(/[?#]/)[0]);
     fetch(url, { mode: "cors", cache: "no-store" }).then(function (r) {
+      if (!live()) throw SHARE_STALE;
       if (!r.ok) throw new Error("The server at " + host + " answered " + r.status + ".");
       var len = Number(r.headers.get("content-length") || 0);
       if (len > DATA_REFUSE_BYTES) throw new Error("That file is too large to open in a browser tab.");
       return r.text();
     }).then(function (text) {
+      if (!live()) throw SHARE_STALE;
       var locked = isLockedText(text);
       var proj = locked ? null : parseProjectFile(text);
+      // PS19: a project this app cannot open (a newer format, damaged) is
+      // not a data file, and a file named as a project that does not read
+      // as one is not shareable either. Say why and offer no link.
+      if (proj && proj.error)
+        throw new Error("That is a Pandion Plots project this version cannot open: " + proj.error.replace(/ Your open project has not been changed\.$/, ""));
+      if (!locked && !proj && namedProject)
+        throw new Error("That file is named as a Pandion Plots project, but it does not read as one, so a link to it would not open.");
       var kind = (locked || (proj && !proj.error)) ? "project" : "data";
       if (vis === "locked" && !locked)
         throw new Error("That file is not locked. Save the locked copy above and upload that instead.");
@@ -45033,15 +46293,18 @@
         throw new Error("That file is locked. Choose Locked with the link to share it.");
       var what = locked ? "a locked project"
         : (kind === "project" ? "a Pandion Plots project" : "a data file");
-      var link = appLinkFor(kind, url) + (locked ? "#key=" + SHARE_LOCK.key : "");
+      var link = appLinkFor(kind, url, locked ? { key: SHARE_LOCK.key } : null);
       SHARE_GH_CHECKED = { url: url, kind: kind, locked: locked };
       el("ps-share-gh-link").value = link;
       el("ps-share-gh-copy").disabled = false;
       var parts = shareRawParts(url);
+      el("ps-share-freeze").checked = false;
       el("ps-share-freeze-row").hidden = !parts || parts.pinned;
-      shareStatus("Reachable from a browser: " + what + " on " + host + "." +
-        (parts && !parts.pinned ? " The link follows the file as it changes on " + parts.ref + "." : ""), false);
+      SHARE_GH_CHECKED.status = "Reachable from a browser: " + what + " on " + host + "." +
+        (parts && !parts.pinned ? " The link follows the file as it changes on " + parts.ref + "." : "");
+      shareStatus(SHARE_GH_CHECKED.status, false);
     }).catch(function (e) {
+      if (e === SHARE_STALE || !live()) return;
       var msg = String(e && e.message || e);
       if (/Failed to fetch|NetworkError|Load failed|TypeError/i.test(msg))
         msg = "A browser cannot read that address from another site (" + host + " sends no CORS header). On GitHub, use a repository file, a gist or GitHub Pages; release assets refuse.";
@@ -45050,16 +46313,23 @@
   }
   function shareApplyFreeze() {
     var c = SHARE_GH_CHECKED;
-    if (!c) return;
+    if (!c) { el("ps-share-freeze").checked = false; return; }
     var parts = shareRawParts(c.url);
-    var keyTail = c.locked && SHARE_LOCK ? "#key=" + SHARE_LOCK.key : "";
+    var keyMore = c.locked && SHARE_LOCK ? { key: SHARE_LOCK.key } : null;
+    // PS16: off means the live link and the live description, together.
     if (!el("ps-share-freeze").checked || !parts) {
-      el("ps-share-gh-link").value = appLinkFor(c.kind, c.url) + keyTail;
+      el("ps-share-gh-link").value = appLinkFor(c.kind, c.url, keyMore);
+      el("ps-share-freeze").checked = false;
+      shareStatus(c.status || "", false);
       return;
     }
+    // A lookup still out when the box is cleared or another file is checked
+    // must not freeze anything.
+    function current() { return SHARE_GH_CHECKED === c && el("ps-share-freeze").checked; }
     function apply(sha) {
+      if (!current()) return;
       var pinned = "https://raw.githubusercontent.com/" + parts.user + "/" + parts.repo + "/" + sha + "/" + parts.path;
-      el("ps-share-gh-link").value = appLinkFor(c.kind, pinned) + keyTail;
+      el("ps-share-gh-link").value = appLinkFor(c.kind, pinned, keyMore);
       shareStatus("Frozen at " + sha.slice(0, 7) + ": the link opens this version of the file whatever changes later.", false);
     }
     if (SHARE_FREEZE_SHA && SHARE_FREEZE_SHA.url === c.url) { apply(SHARE_FREEZE_SHA.sha); return; }
@@ -45070,17 +46340,26 @@
       if (!r.ok) throw new Error("GitHub answered " + r.status + " when asked for the file's version.");
       return r.json();
     }).then(function (j) {
+      if (SHARE_GH_CHECKED !== c) return;
       var sha = j && j[0] && j[0].sha;
       if (!/^[0-9a-f]{40}$/i.test(String(sha || ""))) throw new Error("GitHub did not report a version for that file.");
       SHARE_FREEZE_SHA = { url: c.url, sha: sha };
       apply(sha);
     }).catch(function (e) {
+      if (!current()) return;
       el("ps-share-freeze").checked = false;
+      el("ps-share-gh-link").value = appLinkFor(c.kind, c.url, keyMore);
       shareStatus(String(e && e.message || e), true);
     });
   }
+  // PS13: a locked file goes out under a neutral name unless the sender
+  // asks for the project's own; GitHub shows file names and descriptions.
+  function shareLockedNamed() { return !!(el("ps-share-lockname") && el("ps-share-lockname").checked); }
+  function shareLockedBase() {
+    return shareLockedNamed() ? projectFileName().replace(/\.pand$/i, "") : "pandion-project";
+  }
   function shareMakeLocked() {
-    var text = projectFileText(shareSnapshot(false));
+    var text = shareWithLibs(function () { return projectFileText(shareScopeSnapshot()); });
     return lockText(text).then(function (r) {
       SHARE_LOCK = { text: r.text, key: r.key, name: shareProjectName() };
       return SHARE_LOCK;
@@ -45093,18 +46372,21 @@
     var vis = shareVisibility();
     var btn = el("ps-share-create");
     btn.disabled = true;
-    shareStatus("Creating the gist on GitHub\u2026", false);
+    shareInvalidateHosted("Creating the gist on GitHub\u2026");
+    var gen = SHARE_GH_GEN;
     var base = projectFileName().replace(/\.pand$/i, "");
+    var named = vis !== "locked" || shareLockedNamed();
     var prep = vis === "locked"
-      ? shareMakeLocked().then(function (l) { return { name: base + ".pand.locked", content: l.text, key: l.key }; })
-      : Promise.resolve({ name: base + ".pand", content: projectFileText(shareSnapshot(false)), key: "" });
+      ? shareMakeLocked().then(function (l) { return { name: shareLockedBase() + ".pand.locked", content: l.text, key: l.key }; })
+      : Promise.resolve({ name: base + ".pand", content: shareWithLibs(function () { return projectFileText(shareScopeSnapshot()); }), key: "" });
     prep.then(function (f) {
       var files = {}; files[f.name] = { content: f.content };
       return fetch("https://api.github.com/gists", {
         method: "POST", mode: "cors",
         headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json",
                    "Content-Type": "application/json", "X-GitHub-Api-Version": "2022-11-28" },
-        body: JSON.stringify({ description: "Pandion Plots project: " + shareProjectName(),
+        body: JSON.stringify({ description: named ? "Pandion Plots project: " + shareProjectName()
+                                                         : "Pandion Plots locked project",
                                public: vis === "public", files: files })
       }).then(function (r) {
         if (r.status === 401) throw new Error("GitHub refused that token.");
@@ -45112,13 +46394,21 @@
         if (!r.ok) throw new Error("GitHub answered " + r.status + ".");
         return r.json();
       }).then(function (j) {
+        // The selection or the visibility changed while GitHub answered:
+        // this gist is not the one the dialog now describes.
+        if (gen !== SHARE_GH_GEN) {
+          var made = findSafeUrl(j && j.html_url);
+          shareStatus("A gist was created for the earlier choice" + (made ? " (" + made + ")" : "") +
+            ". Create it again for what is selected now.", false);
+          return;
+        }
         var entry = j && j.files && j.files[f.name];
         var raw = findSafeUrl(entry && entry.raw_url);
         if (!raw) throw new Error("GitHub created the gist but reported no file address.");
         // raw_url names the revision; dropping it makes the link follow
         // later edits to the gist, the same as a repository file on a branch.
         var live = raw.replace(/\/raw\/[0-9a-f]{40}\//i, "/raw/");
-        var link = appLinkFor("project", live) + (f.key ? "#key=" + f.key : "");
+        var link = appLinkFor("project", live, f.key ? { key: f.key } : null);
         el("ps-share-gh-link").value = link;
         el("ps-share-gh-copy").disabled = false;
         el("ps-share-freeze-row").hidden = true;
@@ -45127,9 +46417,11 @@
         el("ps-share-gh-status").style.color = "#4a5a6a";
         el("ps-share-gh-status").innerHTML = "Created " + (vis === "public" ? "a public" : "a secret") + " gist" +
           (page ? ' (<a href="' + escHtml(page) + '" target="_blank" rel="noopener">open it on GitHub</a>)' : "") +
-          (f.key ? ". GitHub holds only the locked copy; the key is in the link." : ".");
+          (f.key ? ". GitHub holds only the locked copy, under " + (named ? "the project's name" : "a neutral name") +
+                   "; the key is in the link." : ".");
       });
     }).catch(function (e) {
+      if (gen !== SHARE_GH_GEN) return;
       var msg = String(e && e.message || e);
       if (/Failed to fetch|NetworkError|Load failed|TypeError/i.test(msg)) msg = "Could not reach api.github.com. Check the connection and try again.";
       shareStatus(msg, true);
@@ -45148,15 +46440,24 @@
     var tabs = dlg.querySelectorAll("[data-share-mode]");
     for (var i = 0; i < tabs.length; i++)
       tabs[i].addEventListener("click", function () { shareSetMode(this.getAttribute("data-share-mode")); });
-    el("ps-share-chartonly").addEventListener("change", shareBuildCarried);
+    // A changed selection rebuilds the carried link and withdraws a hosted
+    // link made for the old one.
+    function scopeChanged() {
+      shareBuildCarried();
+      if (SHARE_MODE === "github") { shareInvalidateHosted(""); shareSyncScope(); }
+    }
+    el("ps-share-chartonly").addEventListener("change", scopeChanged);
+    el("ps-share-nonotebook").addEventListener("change", scopeChanged);
+    el("ps-share-libs").addEventListener("change", scopeChanged);
     el("ps-share-setuponly").addEventListener("change", shareBuildCarried);
+    el("ps-share-lockname").addEventListener("change", function () { shareInvalidateHosted(""); });
     el("ps-share-carry-copyhl").addEventListener("click", function () {
       var v = el("ps-share-carry-link").value;
       if (v) copyLinkAsHyperlink(v, shareHyperlinkLabel());
     });
     el("ps-share-gh-copyhl").addEventListener("click", function () {
       var v = el("ps-share-gh-link").value;
-      if (v) copyLinkAsHyperlink(v, shareHyperlinkLabel());
+      if (v && SHARE_GH_CHECKED) copyLinkAsHyperlink(v, shareHyperlinkLabel());
     });
     // The hyperlink buttons follow their Copy link buttons, whichever code
     // path enables or disables those.
@@ -45176,7 +46477,7 @@
     el("ps-share-download").addEventListener("click", function () {
       var btn = this; btn.disabled = true;
       shareMakeLocked().then(function (l) {
-        shareDownloadText(projectFileName().replace(/\.pand$/i, "") + ".pand.locked", l.text);
+        shareDownloadText(shareLockedBase() + ".pand.locked", l.text);
         shareStatus("Saved the locked copy. Upload it to GitHub, then paste its address below and click Check.", false);
       }, function (e) { shareStatus(String(e && e.message || e), true); })
         .then(function () { btn.disabled = false; });
@@ -45185,17 +46486,24 @@
     el("ps-share-addr").addEventListener("keydown", function (e) {
       if (e.key === "Enter") { e.preventDefault(); shareCheckAddress(); }
     });
+    // PS05: an edited address withdraws the link made for the old one.
+    el("ps-share-addr").addEventListener("input", function () {
+      if (SHARE_GH_CHECKED || SHARE_ADDR_CHECKING) {
+        SHARE_ADDR_CHECKING = "";
+        shareInvalidateHosted("The address changed. Click Check to make a link for it.");
+      }
+    });
     el("ps-share-freeze").addEventListener("change", shareApplyFreeze);
     el("ps-share-gh-copy").addEventListener("click", function () {
-      if (el("ps-share-gh-link").value) copyLinkText(el("ps-share-gh-link").value);
+      if (SHARE_GH_CHECKED && el("ps-share-gh-link").value) copyLinkText(el("ps-share-gh-link").value);
     });
     el("ps-share-source").addEventListener("click", function (e) {
       if (!(e.target && e.target.id === "ps-share-source-copy")) return;
       var src = findSafeUrl(PROJECT.sourceUrl);
-      if (!src) return;
+      if (!src || shareSourceLocked()) return;
       var setupSrc = findSafeUrl(PROJECT.setupUrl);
       if (setupSrc) {
-        copyLinkText(appLinkBase() + "?config=" + linkParam(setupSrc) + "&data=" + linkParam(src));
+        copyLinkText(appLinkFor("config", setupSrc, { data: src }));
         return;
       }
       var kind = /\.(pand|pnd|pandion)(\.locked)?$/i.test(src) ? "project" : "data";
@@ -45211,9 +46519,12 @@
     status.textContent = "Unpacking\u2026";
     var bytes;
     try { bytes = b64uToBytes(req.blob); } catch (e) { bytes = null; }
+    var op = linkOpStart(prefix);
     // A cut-short link fails inside the decompression stream, which reports
     // itself as a fetch failure; it is a damaged link either way.
     (bytes ? inflateBytes(bytes).catch(function () { throw new Error("bad"); }) : Promise.reject(new Error("bad"))).then(function (text) {
+      if (!linkOpLive(prefix, op)) throw LINK_STALE;
+      linkOpDone(prefix, op);
       var proj = parseProjectFile(text);
       if (!proj) throw new Error("bad");
       if (proj.error) throw new Error(proj.error);
@@ -45221,8 +46532,11 @@
       OPEN_LINK_REQ = null;
       cleanLinkFromAddress();
       PENDING_LINK_SOURCE = null;
+      VIEW_ONLY_CARRIED = true;
       adoptProject(proj, null);
     }).catch(function (e) {
+      if (linkOpGone(prefix, op, e)) return;
+      linkOpDone(prefix, op);
       var msg = String(e && e.message || e);
       if (msg === "bad") msg = "This link does not hold a readable Pandion Plots project. It may have been cut short when it was copied or sent.";
       status.style.color = "#7a2e2e";
@@ -45246,6 +46560,7 @@
   // need but the file lacks are offered for matching by hand before anything
   // opens, so a renamed column never silently empties a chart.
   var SETUP_KIND = "pandion-plots-setup";
+  var SETUP_FORMAT_VERSION = 2;
   var SETUP_MAX_BYTES = 5 * 1024 * 1024;
   var SETUP_FILTER_OPS = { "=": "eq", "==": "eq", "!=": "ne", "<>": "ne",
     ">": "gt", ">=": "ge", "<": "lt", "<=": "le",
@@ -45255,9 +46570,6 @@
     var u = null;
     try { u = new URL(String(raw), window.location.href); } catch (e) { return ""; }
     return (u.protocol === "https:" || u.protocol === "http:") ? u.href : "";
-  }
-  function linkParam(url) {
-    return encodeURIComponent(url).replace(/%2F/gi, "/").replace(/%3A/gi, ":");
   }
   function setupStrList(v) {
     if (!Array.isArray(v)) return null;
@@ -45355,10 +46667,14 @@
   function parseSetup(o) {
     if (!o || typeof o !== "object" || Array.isArray(o) || o.kind !== SETUP_KIND)
       return { error: "This file is not a Pandion Plots chart setup." };
-    if (typeof o.formatVersion === "number" && o.formatVersion > 1)
+    if (typeof o.formatVersion === "number" && o.formatVersion > SETUP_FORMAT_VERSION)
       return { error: "This chart setup was made by a newer version of Pandion Plots. Update this page to open it." };
-    // PA-01, as for project files. The setup format stays 1: chart setups
-    // travel as gallery links that the released app also opens.
+    // PA-01, as for project files. PS02 (sharing audit, Dec 2026): the
+    // released reader checked only formatVersion > 1, recomputed a newer
+    // setup under its own Automatic sphericity rule and said nothing (p .047
+    // here, .055 there). Setups written here are therefore format 2: that
+    // reader refuses them and asks for an update, as it does a format-5
+    // project, and every reader from this one on judges numericalChanges.
     var newerSetup = _unknownNumericalIds(o.numericalChanges);
     if (newerSetup.length)
       return { error: _newerBuildRefusal("chart setup", o.appVersion, o.appBuild, newerSetup),
@@ -45372,6 +46688,15 @@
                 ? o.libraries : undefined,
               appVersion: typeof o.appVersion === "string" ? o.appVersion : null,
               numericalChanges: Array.isArray(o.numericalChanges) ? o.numericalChanges.map(String) : null };
+    var nc = o.notCarried && typeof o.notCarried === "object" ? o.notCarried : null;
+    if (nc) {
+      var ncText = setupNotCarriedText({ excludedRows: Math.max(0, Math.floor(Number(nc.excludedRows) || 0)),
+                                         excludedCells: Math.max(0, Math.floor(Number(nc.excludedCells) || 0)),
+                                         edited: !!nc.edited });
+      if (ncText)
+        notes.push("Whoever made this setup had " + ncText + " in their copy of the data. A setup does not carry those, " +
+          "so the data here is the file as it is, and the sample and results can differ from theirs.");
+    }
     var rd = (o.read && typeof o.read === "object") ? o.read : {};
     var delims = { ",": ",", ";": ";", "\t": "\t", tab: "\t", comma: ",", semicolon: ";" };
     s.read.delimiter = delims[rd.delimiter] || "auto";
@@ -45516,15 +46841,16 @@
     if (/^(content|download|raw)$/i.test(last) && parts.length > 1) last = parts[parts.length - 2];
     return last || "data";
   }
-  function linkFetchBlob(url, limit, what) {
+  function linkFetchBlob(url, limit, what, signal) {
     var host = linkHost(url);
-    return fetch(url, { mode: "cors", cache: "no-store" }).then(function (r) {
+    return fetch(url, { mode: "cors", cache: "no-store", signal: signal || undefined }).then(function (r) {
       if (!r.ok) throw new Error("The server at " + host + " answered " + r.status + " for the " + what + ".");
       var len = Number(r.headers.get("content-length") || 0);
       if (len > limit)
         throw new Error("The " + what + " is " + Math.round(len / 1048576) + " MB, too large to read in a browser tab.");
       return r.blob();
-    }, function () {
+    }, function (e) {
+      if (e && e.name === "AbortError") throw e;
       throw new Error("Could not fetch the " + what + " from " + host + ". The site may not allow other pages to read the file (no CORS header), or the link may be wrong.");
     }).then(function (blob) {
       if (blob.size > limit)
@@ -45728,10 +47054,27 @@
         fileAppVersion: stated ? s.appVersion : APP_VERSION,
         fileNumericalChanges: stated ? s.numericalChanges : _numericalChangeIds() }, null);
       if (res && res.error) { PENDING_LINK_SOURCE = null; return; }
-      if (s.notes.length) showToast(s.notes.join(" "));
+      var absent = setupAbsentFilterValues(PROJECT.table);
+      var notes = s.notes.slice();
+      if (absent.length)
+        notes.push("The setup's filter " + absent.join("; ") + (absent.length === 1 ? " names a value" : " name values") +
+          " this data does not have, so " + (absent.length === 1 ? "it changes" : "they change") + " nothing here.");
+      if (notes.length) showToast(notes.join(" "));
     }
     if (!plan.missing.length) { finish(plan.map); return; }
     showSetupMapDialog(plan, prepared, finish, ctx.onCancel);
+  }
+  // PS10: an = or \u2260 condition whose value no row of the column holds.
+  function setupAbsentFilterValues(t) {
+    var out = [];
+    if (!t) return out;
+    validFilters(t).forEach(function (f) {
+      if (filterIsFormula(f) || (f.op !== "eq" && f.op !== "ne") || !t.raw[f.col]) return;
+      var want = String(f.value == null ? "" : f.value).trim(), col = t.raw[f.col];
+      for (var i = 0; i < col.length; i++) if (String(col[i]).trim() === want) return;
+      out.push(f.col + " " + FILTER_OPS[f.op].label + " " + want);
+    });
+    return out;
   }
   var SETUP_MAP_PENDING = null;
   function showSetupMapDialog(plan, prepared, finish, onCancel) {
@@ -45834,6 +47177,7 @@
       if (btn) btn.disabled = false;
     }
     say("Reading the chart setup\u2026");
+    var op = linkOpStart(prefix), sig = op.ctrl ? op.ctrl.signal : undefined;
     var got;
     if (req.setupObj) got = Promise.resolve(req.setupObj);
     else if (req.inline) {
@@ -45843,7 +47187,7 @@
         .then(function (t) { return JSON.parse(t); })
         .catch(function () { throw new Error("The chart setup in this link could not be read. It may have been cut short when it was copied or sent."); });
     } else {
-      got = linkFetchBlob(req.setupUrl, SETUP_MAX_BYTES, "chart setup")
+      got = linkFetchBlob(req.setupUrl, SETUP_MAX_BYTES, "chart setup", sig)
         .then(function (b) { return b.text(); })
         .then(function (t) {
           try { return JSON.parse(t); }
@@ -45851,14 +47195,20 @@
         });
     }
     got.then(function (obj) {
+      if (!linkOpLive(prefix, op)) throw LINK_STALE;
       var parsed = parseSetup(obj);
       if (parsed.error) throw new Error(parsed.error);
       var s = parsed.setup;
       var dataUrl = req.dataUrl || s.data;
       if (!dataUrl)
         throw new Error("This chart setup does not name a data file, and the link carries none. Add &data= and the data file's address to the link.");
+      // PS18: the card named the setup's host; a data file on ANOTHER host
+      // is named before anything is asked of it.
+      if (!req.dataUrl && req.setupUrl && !req.dataConfirmed && linkHost(dataUrl) !== linkHost(req.setupUrl))
+        throw { askData: dataUrl, obj: obj };
       say("Fetching the data\u2026");
-      return linkFetchBlob(dataUrl, DATA_REFUSE_BYTES, "data file").then(function (blob) {
+      return linkFetchBlob(dataUrl, DATA_REFUSE_BYTES, "data file", sig).then(function (blob) {
+        if (!linkOpLive(prefix, op)) throw LINK_STALE;
         var name = linkFileName(dataUrl);
         return setupReadData(s, blob, name).then(function (prepared) {
           prepared.name = name.replace(/\.[^.]+$/, "");
@@ -45866,12 +47216,29 @@
         });
       });
     }).then(function (r) {
+      if (!linkOpLive(prefix, op)) throw LINK_STALE;
+      linkOpDone(prefix, op);
       closeShellDialog(prefix + "-dialog");
       OPEN_LINK_REQ = null;
       cleanLinkFromAddress();
       setupRun(r.s, r.prepared, { dataUrl: r.dataUrl, setupUrl: req.setupUrl || "",
                                   onCancel: function () { showWelcome(true); } });
-    }).catch(function (e) { fail(String(e && e.message || e)); });
+    }).catch(function (e) {
+      if (linkOpGone(prefix, op, e)) return;
+      linkOpDone(prefix, op);
+      if (e && e.askData) {
+        req.setupObj = e.obj; req.dataConfirmed = true;
+        var hostLine = el(prefix + "-host"), urlLine = el(prefix + "-url");
+        if (hostLine) hostLine.textContent = linkHost(req.setupUrl) + " and " + linkHost(e.askData);
+        if (urlLine) { urlLine.style.whiteSpace = "pre-line"; urlLine.textContent = "Setup: " + req.setupUrl + "\nData: " + e.askData; }
+        status.style.color = "#4a5a6a";
+        status.textContent = "The setup fetches its data from " + linkHost(e.askData) +
+          ". Nothing has been asked of that site yet. Fetch it, or choose Not now.";
+        if (btn) { btn.disabled = false; btn.textContent = "Fetch the data"; }
+        return;
+      }
+      fail(String(e && e.message || e));
+    });
   }
   // A setup file opened from disk or a typed link: with a data address it
   // goes through the card like a link; without one it is applied to the data
@@ -45930,8 +47297,8 @@
       }
       return e;
     });
-    var out = { kind: SETUP_KIND, formatVersion: 1,
-                app: "pandion-plots-standalone", appVersion: APP_VERSION,
+    var out = { kind: SETUP_KIND, formatVersion: SETUP_FORMAT_VERSION,
+                app: "pandion-plots-standalone", appVersion: APP_VERSION, appBuild: APP_BUILD,
                 numericalChanges: _numericalChangeIds(),
                 savedAt: new Date().toISOString(), name: PROJECT.name || "" };
     if (dataUrl) out.data = dataUrl;
@@ -45945,10 +47312,12 @@
       else if (filterNeedsValue(f.op)) o.value = f.value;
       return o;
     });
+    var nc = setupNotCarried(t);
+    if (nc) out.notCarried = nc;
     out.charts = JSON.parse(JSON.stringify(snap.charts));
     out.activeChart = snap.activeChart;
     out.ui = { workspace: (PROJECT.ui && PROJECT.ui.workspace) || "chart" };
-    out.libraries = { palettes: PS_LIBS.palette.palettes, styles: PS_LIBS.style.styles };
+    out.libraries = libsForWriting(out.charts);
     return out;
   }
   function setupFileName() {
@@ -45974,8 +47343,17 @@
       showToast("Chart setup saved as " + name);
     } catch (e) { showToast("Could not save the chart setup", true); }
   }
-  function saveSetupFile() {
+  function saveSetupFile(confirmed) {
     if (!PROJECT.table) return;
+    // PS01: before the setup is written, say what it will not carry.
+    var nc = setupNotCarried(PROJECT.table);
+    if (nc && confirmed !== true) {
+      showActionToast("A chart setup does not carry " + setupNotCarriedText(nc) + ". Whoever applies it gets the data file " +
+        "as it is, so their sample and results can differ from yours. Save the project instead to keep them.",
+        "Save the setup anyway", function () { saveSetupFile(true); },
+        { sticky: true, dismissLabel: "Cancel" });
+      return;
+    }
     var text = JSON.stringify(setupForProject(false), null, 1);
     var name = setupFileName();
     if (nativeSaveAvailable()) {
@@ -46078,6 +47456,7 @@
     return false;
   }
   function shellSetPageModal(on) {
+    try { toastModalSync(on); } catch (eTm) {}
     var page = document.querySelector(".ps-page");
     if (!page) return;
     if (on) {
@@ -46246,6 +47625,17 @@
       return;
     }
     PREF_CLEAR_ARMED = 0;
+    // PS03 (sharing audit, Dec 2026): a project too large for localStorage
+    // autosaves in IndexedDB (ps-autosave), and the recent-file handles live
+    // in another database; clearing walked localStorage alone, reported "0
+    // items" and left an 8,000-row table on disk. Pending writes stop first,
+    // both databases are deleted, and the toast reports what happened only
+    // once the browser has answered.
+    if (BIG_TIMER) { window.clearTimeout(BIG_TIMER); BIG_TIMER = null; }
+    BIG_PENDING = false;
+    var bigWasActive = BIG_ACTIVE;
+    BIG_ACTIVE = false;
+    BIG_TABLE_REF = null; BIG_DIRTY_ALL = true; BIG_DIRTY_COLS = {};
     var removed = 0;
     try {
       var doomed = [];
@@ -46261,10 +47651,54 @@
     } catch (e) {}
     btn.textContent = "Clear local data\u2026";
     btn.classList.remove("ps-danger");
-    refreshPrefStorage();
-    showToast("Cleared " + removed + " stored item" + (removed === 1 ? "" : "s") +
-      " \u00b7 the project on screen is untouched, so save it to a file if " +
-      "you want to keep it");
+    btn.disabled = true;
+    clearLocalDatabases().then(function (r) {
+      btn.disabled = false;
+      // A write already in flight could land after the delete; the marker
+      // it would set is gone, so nothing points a reload at it, and the
+      // next clear removes it.
+      try { window.localStorage.removeItem(PS_BIG_KEY); } catch (e0) {}
+      refreshPrefStorage();
+      var what = "Cleared " + removed + " stored item" + (removed === 1 ? "" : "s") +
+        (r.deleted ? " and the browser's larger store" : "");
+      showToast(what + (r.blocked.length
+        ? " \u00b7 another open tab of this app is holding " + r.blocked.join(" and ") +
+          ", so close it and clear again"
+        : "") +
+        " \u00b7 the project on screen is untouched, so save it to a file if you want to keep it. " +
+        "Your next change here autosaves it again" + (bigWasActive ? " (in the larger store)" : "") +
+        ", and another open tab of this app keeps its own copy until you close it.", !!r.blocked.length);
+    });
+  }
+  function clearLocalDatabases() {
+    var names = [BIG_DB, RECENT_DB], deleted = 0, blocked = [];
+    if (!window.indexedDB) return Promise.resolve({ deleted: 0, blocked: [] });
+    return Promise.all(names.map(function (nm) {
+      return new Promise(function (resolve) {
+        var waitBig = function (go) {
+          if (nm !== BIG_DB || !BIG_INFLIGHT) { go(); return; }
+          var tries = 0;
+          (function poll() {
+            if (!BIG_INFLIGHT || ++tries > 40) go(); else window.setTimeout(poll, 50);
+          })();
+        };
+        waitBig(function () {
+          var req, done = false, finish = function (ok, wasBlocked) {
+            if (done) return; done = true;
+            if (ok) deleted++;
+            if (wasBlocked) blocked.push(nm === BIG_DB ? "the larger store" : "the recent-file list");
+            resolve();
+          };
+          try { req = window.indexedDB.deleteDatabase(nm); }
+          catch (e) { finish(false, false); return; }
+          req.onsuccess = function () { finish(true, false); };
+          req.onerror = function () { finish(false, false); };
+          // Blocked: another tab has it open. The delete still completes
+          // once that tab lets go; say so rather than wait forever.
+          req.onblocked = function () { window.setTimeout(function () { finish(false, true); }, 1500); };
+        });
+      });
+    })).then(function () { return { deleted: deleted, blocked: blocked }; });
   }
   function restorePrefDefaults() {
     el("ps-pref-density").value = APP_PREFS_DEFAULTS.density;
@@ -47965,7 +49399,10 @@
   // landmarks it points at are not on screen yet.
   function chartsTourAvailable() {
     if (!tableHasData(PROJECT.table)) return true;
-    if (chartHelpState() === "ready") return true;
+    // UX07: a chart that has not drawn yet takes the short chart setup tour
+    // (ps-tours.js), so the tour is offered there too and never refuses.
+    var helpState = chartHelpState();
+    if (helpState === "ready" || helpState === "empty") return true;
     // A layout or the Notebook in front, with a chart document elsewhere:
     // the tour switches to it and checks again there.
     return !workspaceDocument("chart") && !!appFirstDocument(false);
@@ -48274,6 +49711,21 @@
   function cancelHideSubmenu() {
     if (SUBMENU_HIDE_T) { clearTimeout(SUBMENU_HIDE_T); SUBMENU_HIDE_T = null; }
   }
+  // VD02 (visual audit, Dec 15 2026): the flyout is no taller than the
+  // window and scrolls inside itself, and it stays beside its row when the
+  // menu under it scrolls or the window changes size.
+  function placeRecentSubmenu(trigger) {
+    var s = el("ps-appsubmenu");
+    if (!s || !trigger || s.style.display === "none" || !s.style.display) return;
+    var vh = window.innerHeight, vw = window.innerWidth;
+    s.style.maxHeight = Math.max(120, vh - 16) + "px";
+    var r = trigger.getBoundingClientRect();
+    var w = s.offsetWidth || 230;
+    var left = r.right + 2;
+    if (left + w > vw - 8) left = Math.max(8, r.left - w - 2);
+    s.style.left = left + "px";
+    s.style.top = Math.max(8, Math.min(r.top, vh - s.offsetHeight - 8)) + "px";
+  }
   function showRecentSubmenu(trigger, focusFirst, kind) {
     cancelHideSubmenu();
     if (SUBMENU_TRIGGER && SUBMENU_TRIGGER !== trigger)
@@ -48358,17 +49810,45 @@
     var r = trigger.getBoundingClientRect();
     s.classList.toggle("ps-submenu-grid", kind === "closed");
     s.style.display = kind === "closed" ? "flex" : "block";
-    var w = s.offsetWidth || 230;
-    var left = r.right + 2;
-    if (left + w > window.innerWidth - 8) left = Math.max(8, r.left - w - 2);
-    s.style.left = left + "px";
-    s.style.top = Math.max(8, Math.min(r.top,
-      window.innerHeight - s.offsetHeight - 8)) + "px";
+    placeRecentSubmenu(trigger);
     trigger.setAttribute("aria-expanded", "true");
     if (focusFirst) {
       var first = s.querySelector("button:not([disabled])");
       if (first) first.focus();
     }
+  }
+  // VD02 (visual audit, Dec 15 2026): a menu is no taller than the room
+  // below its button, and scrolls inside itself past that. It hung from
+  // the button at its full height, so on a 720 px window the Data menu's
+  // last rows (Reset all column widths among them) were under the bottom
+  // edge, and keyboard focus could go to a row nobody could see. Where
+  // there is more room above the button than below (a menu opened low in
+  // a drawer), it opens upward. The phone frame has its own full-width
+  // sheet rule in the stylesheet and is left to it.
+  function placeAppMenu() {
+    var m = el("ps-appmenu");
+    if (!m || m.style.display !== "block") return;
+    if (document.body.classList.contains("ps-phone")) {
+      m.style.maxHeight = "";
+      return;
+    }
+    var owner = APP_MENU_OWNER;
+    var vh = window.innerHeight, vw = window.innerWidth;
+    var r = owner && owner.isConnected ? owner.getBoundingClientRect() : null;
+    if (!r) return;
+    m.style.maxHeight = "";
+    var natural = m.scrollHeight + 2;
+    var below = vh - r.bottom - 8, above = r.top - 8;
+    var top = r.bottom, room = below;
+    if (natural > below && above > below) {
+      room = above;
+      top = Math.max(8, r.top - Math.min(natural, above));
+    }
+    m.style.maxHeight = Math.max(96, Math.floor(room)) + "px";
+    m.style.top = top + "px";
+    var w = m.offsetWidth || 230;
+    m.style.left = Math.max(8, Math.min(r.left, vw - w - 8)) + "px";
+    if (SUBMENU_TRIGGER && SUBMENU_TRIGGER.isConnected) placeRecentSubmenu(SUBMENU_TRIGGER);
   }
   function showAppMenu(owner, name, focusFirst) {
     var defs = APP_MENU_DEFS[name] || [], m = el("ps-appmenu");
@@ -48458,12 +49938,30 @@
           cancelHideSubmenu();
         else scheduleHideSubmenu();
       });
+      // VD02: the open flyout follows its row as the menu scrolls, and
+      // goes when its row scrolls out of the menu.
+      m.addEventListener("scroll", function () {
+        var tr = SUBMENU_TRIGGER;
+        if (!tr || !tr.isConnected || !m.contains(tr)) return;
+        var mr = m.getBoundingClientRect(), r = tr.getBoundingClientRect();
+        if (r.bottom < mr.top + 2 || r.top > mr.bottom - 2) hideRecentSubmenu();
+        else placeRecentSubmenu(tr);
+      }, { passive: true });
+      // A row reached by the keyboard is scrolled fully into the menu.
+      m.addEventListener("focusin", function (e) {
+        var t = e.target;
+        if (t && t.scrollIntoView && m.scrollHeight > m.clientHeight + 1) {
+          try { t.scrollIntoView({ block: "nearest" }); } catch (eS) {}
+        }
+      });
+      window.addEventListener("resize", function () {
+        if (m.style.display === "block") placeAppMenu();
+      });
     }
     hideRecentSubmenu();   // a rebuilt menu never inherits an open flyout
-    var r = owner.getBoundingClientRect();
     m.style.display = "block";
-    m.style.left = Math.min(r.left, window.innerWidth - 230) + "px";
-    m.style.top = r.bottom + "px";
+    m.scrollTop = 0;
+    placeAppMenu();
     if (focusFirst) {
       var first = m.querySelector("button:not([disabled])");
       if (first) first.focus();
@@ -48923,6 +50421,7 @@
       if (priorOpen && !skipFocus) shellRestoreFocus(NARROW_LAST_FOCUS);
       NARROW_LAST_FOCUS = null;
     }
+    try { coachAfterDrawer(); } catch (eCo) {}   // VD04
     if (PHONE) {
       try { syncPhoneFrame(); } catch (ePh) {}
       // The sheet takes the lower half: the chart is fitted into what is
@@ -50800,24 +52299,45 @@
     // across every file:// page, so two downloaded copies collide the same
     // way. A real lock is the wrong size for this app; the honest minimum is
     // to NOTICE and SAY SO, once, rather than let the loser find out later.
-    var OTHER_TAB_WARNED = false;
+    // PS07 (sharing audit, Dec 2026): the warning came once, then faded,
+    // and the chip went back to "Autosaved locally" while this tab's work
+    // would not survive a reload. Now the first foreign save stops this
+    // tab's autosave until the user chooses (see AUTOSAVE_DISPLACED), and a
+    // save that only repeats what this tab already has (a second tab opening
+    // the same autosave) is not a conflict at all.
     window.addEventListener("storage", function (e) {
       if (!e || (e.key !== PS_SAVE_KEY && e.key !== PS_BIG_KEY) ||
           e.newValue == null) return;
-      var mine = null, theirs = null;
-      try { mine = PROJECT.id; theirs = JSON.parse(e.newValue).id; }
+      var mine = PROJECT.id, theirs = null;
+      try { theirs = JSON.parse(e.newValue); }
       catch (err) { return; }
-      // The same project id means the same document open twice, which is the
-      // dangerous case. A different id is another project in another tab,
-      // which merely means the autosave slot is now theirs.
-      if (OTHER_TAB_WARNED) return;
-      OTHER_TAB_WARNED = true;
-      showToast(mine && theirs && mine === theirs
-        ? "This project is open in another tab, and that tab just saved over " +
-          "this one's autosave. Use File > Save project here to keep your copy."
-        : "Another tab just took over the local autosave slot with a " +
-          "different project. Your work here is still on screen, but save it " +
-          "to a file to keep it.", true);
+      if (!theirs || (theirs.writer && theirs.writer.tab === TAB_ID)) return;
+      if (TOUR_EXAMPLE) return;
+      var same = !!(mine && theirs.id && mine === theirs.id);
+      if (same && e.key === PS_SAVE_KEY) {
+        try {
+          var ours = projectSnapshot();
+          ours.savedAt = 0; ours.writer = 0;
+          theirs.savedAt = 0; theirs.writer = 0;
+          if (JSON.stringify(ours) === JSON.stringify(theirs)) return;
+        } catch (eCmp) {}
+      } else if (same && theirs.writer && !theirs.writer.rev && BIG_ACTIVE) return;
+      var first = !AUTOSAVE_DISPLACED;
+      AUTOSAVE_DISPLACED = { at: Date.now(), same: same };
+      updateDocumentState();
+      if (!first) return;
+      showActionToast(same
+        ? "This project is open in another tab, and that tab saved over this one's autosave. This tab has stopped " +
+          "autosaving so it cannot put its older copy back over that work; its changes are only on this screen. " +
+          "Use File > Save project to keep a copy, or keep this tab's version as the autosave."
+        : "Another tab saved a different project into the local autosave. This tab has stopped autosaving so the two " +
+          "do not keep replacing each other; its work is only on this screen. Save it to a file, or keep this tab's " +
+          "project as the autosave.",
+        "Keep this tab's version", function () {
+          AUTOSAVE_DISPLACED = null;
+          persist(false);
+          showToast("This tab's version is the autosave again. The other tab now says it was saved over.");
+        }, { error: true, sticky: true, dismissLabel: "Not now" });
     });
     // Item 12. Five contextmenu listeners existed - engine host (which does
     // not even preventDefault), grid, tabs, layout ITEMS, navigator - so
@@ -51294,6 +52814,9 @@
     toast: showToast,
     chartHelpState: chartHelpState,
     openExample: openExampleFromEmptyState,
+    openExampleForTour: openExampleForTour,
+    endTourExample: endTourExample,
+    tourExampleOpen: function () { return !!TOUR_EXAMPLE; },
     tableHasData: function () { return tableHasData(PROJECT.table); },
     coachDismiss: coachDismiss,
     pinChartForTest: function () { pinChartToPinboard(null); },

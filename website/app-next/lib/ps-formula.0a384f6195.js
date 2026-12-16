@@ -394,8 +394,10 @@ window.PSFormula = (function () {
     if (!n) return null;
     if (fn === "VSUM") return neumaierSum(v);
     if (fn === "VMEAN") return numericMean(v);
-    if (fn === "VMIN") return Math.min.apply(null, v);
-    if (fn === "VMAX") return Math.max.apply(null, v);
+    // A loop, not Math.min.apply: spreading a tall column as arguments runs
+    // out of call stack (performance audit PF03-PF05, Dec 2026).
+    if (fn === "VMIN") { s = v[0]; for (i = 1; i < n; i++) if (v[i] < s) s = v[i]; return s; }
+    if (fn === "VMAX") { s = v[0]; for (i = 1; i < n; i++) if (v[i] > s) s = v[i]; return s; }
     if (fn === "VMEDIAN") {
       var sorted = v.slice().sort(function (a, b) { return a - b; });
       var mid = Math.floor(n / 2);
