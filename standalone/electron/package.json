@@ -15,11 +15,11 @@
     "dist:win": "electron-builder --win"
   },
   "dependencies": {
-    "electron-updater": "^6.3.9"
+    "electron-updater": "^6.8.11"
   },
   "devDependencies": {
-    "electron": "^43.4.1",
-    "electron-builder": "^26.15.7"
+    "electron": "^43.10.0",
+    "electron-builder": "^26.18.0"
   },
   "build": {
     "appId": "com.pandionplots.app",
