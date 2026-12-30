@@ -1,7 +1,7 @@
 {
-  "name": "Pandion Plots",
-  "short_name": "Pandion",
-  "description": "Create clear, customizable statistical figures without code. Free, open source, and private by design: your data never leaves your machine.",
+  "name": "Pandion Studio RC6",
+  "short_name": "Studio RC6",
+  "description": "Preview Pandion Studio with the simulated Student wellbeing project.",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",

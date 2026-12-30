@@ -153,12 +153,12 @@
     return { left: l, top: t, right: r, bottom: b, width: r - l, height: b - t };
   }
   function readSeen() {
-    try { return JSON.parse(window.localStorage.getItem(SEEN_KEY) || "{}") || {}; }
+    try { return JSON.parse(window.__trialLocal.getItem(SEEN_KEY) || "{}") || {}; }
     catch (e) { return {}; }
   }
   function markSeen(id) {
     var s = readSeen(); s[id] = 1;
-    try { window.localStorage.setItem(SEEN_KEY, JSON.stringify(s)); } catch (e) {}
+    try { window.__trialLocal.setItem(SEEN_KEY, JSON.stringify(s)); } catch (e) {}
   }
   function setBox(node, x, y, w, h) {
     node.style.left = Math.round(x) + "px";
@@ -607,16 +607,16 @@
       { target: 'button[title="Statistics"]',
         title: "The numbers",
         body: "Stats opens the statistics panel: the numbers behind the chart, comparisons between groups with brackets you can place, and Keep, which sends a result to the Notebook." },
-      { target: ['button[aria-label$="hide elements"]', 'button[aria-label="Chart settings"]', '[data-role="setting-search-trigger"]'],
+      { target: '#pd-format',
         phone: { target: "#ps-phone-more",
                  body: "Show or hide parts hides parts of the chart and brings them back. Chart settings holds the whole-chart options. Find searches every setting by name when you cannot remember where one lives. All three are under More." },
         title: "Hide, settings, find",
-        body: "The eye hides parts of the chart and brings them back. Settings holds the whole-chart options. Find searches every setting by name when you cannot remember where one lives." },
-      { target: 'button[aria-label="Add to chart"]',
+        body: "Open Format to show or hide chart elements, change chart settings or find a setting by name." },
+      { target: '[data-role="annotate-trigger"],button[aria-label="Add to chart"]',
         phone: { target: "#ps-phone-more",
                  body: "Add puts things on the chart: error bars, data points, reference lines, brackets. Each opens its own panel once it is there. It is under More." },
-        title: "Add to the chart",
-        body: "Add puts things on the chart: error bars, data points, reference lines, brackets. Each opens its own panel once it is there." },
+        title: "Annotate",
+        body: "Add text, a figure note, reference lines, brackets or shapes. Use Format for error bars and individual points." },
       { target: "#ps-status-check", optional: true,
         phone: { target: "#ps-phone-status",
                  body: "The line under the project name: every chart is checked for things that mislead, like a cut axis or colors that merge. Tap it to read the list." },
@@ -669,7 +669,7 @@
     back: back,
     active: function () { return live ? { id: live.id, step: live.i, of: live.tour.steps.length } : null; },
     seen: function (id) { return !!readSeen()[id]; },
-    forget: function () { try { window.localStorage.removeItem(SEEN_KEY); } catch (e) {} },
+    forget: function () { try { window.__trialLocal.removeItem(SEEN_KEY); } catch (e) {} },
     list: function () { return Object.keys(TOURS); },
     define: function (id, tour) { TOURS[id] = tour; }
   };

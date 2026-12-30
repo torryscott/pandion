@@ -436,12 +436,12 @@
                              startup: "center", missingTokens: "NA",
                              units: "in", updateCheck: "off",
                              defErrorBars: "", defRmMethod: "",
-                             defAlpha: "", panelDock: "auto" };
+                             defAlpha: "", panelDock: "beside" };
   var APP_PREFS = { density: "comfortable", motion: "system",
                     startup: "center", missingTokens: "NA",
                     units: "in", updateCheck: "off",
                     defErrorBars: "", defRmMethod: "", defAlpha: "",
-                    panelDock: "auto" };
+                    panelDock: "beside" };
   // MEASUREMENT UNITS (Torry, Jul 27 2026: "I see these really large
   // numbers... I think it might be more useful to have these in inches,
   // and maybe an option for metric"). 816 x 1056 is Letter in CSS pixels,
@@ -502,7 +502,7 @@
     if (!UNITS[u]) return;
     APP_PREFS.units = u;
     try {
-      window.localStorage.setItem(PS_PREF_KEY, JSON.stringify(APP_PREFS));
+      window.__trialLocal.setItem(PS_PREF_KEY, JSON.stringify(APP_PREFS));
     } catch (e) {}
     syncUnitLabels();
     syncAll();
@@ -520,7 +520,7 @@
   function pageSizeText(page) {
     return pxToUnit(page.w) + " \u00d7 " + pxToUnit(page.h) + " " + unitLabel();
   }
-  var APP_VERSION = "3.3.0";
+  var APP_VERSION = "3.3.0-studio.rc6";
   // The build stamp. The version alone cannot identify the code that
   // drew a figure: the hosted app deploys from main ahead of tagged
   // releases, so one version number covers weeks of builds, and a
@@ -538,7 +538,7 @@
     } catch (e) { return ""; }
   })();
   function appStamp() {
-    return "Pandion Plots " + APP_VERSION +
+    return "Pandion Studio " + APP_VERSION +
       (APP_BUILD ? " (build " + APP_BUILD + ")" : "");
   }
   // The numerical-changes ledger (NUMERICAL-CHANGES.md is the full
@@ -825,7 +825,7 @@
   }
   var AUTOSAVE_LAST_OK = null;     // B14: when work last actually reached storage
   // A project too large for browser autosave (Oct 2026, a colleague's 70 MB
-  // survey file). Browser autosave is localStorage, which holds about five
+  // survey file). Browser autosave is __trialLocal, which holds about five
   // million characters for the whole origin, and a table of 12,570 rows by
   // 1,010 columns serializes to 85 million. Every persist still built that
   // whole string (0.5 to 1 second of frozen window, measured), failed on the
@@ -860,9 +860,9 @@
       ". Your work is safe in this tab, and a reload would lose whatever " +
       "is not in a file. Save it to a .pand file as you go.";
   }
-  // ---- autosave for a project too large for localStorage ----
+  // ---- autosave for a project too large for __trialLocal ----
   // (Oct 2026, the same 70 MB survey file.) The browser's larger store,
-  // IndexedDB, holds hundreds of megabytes where localStorage holds five,
+  // IndexedDB, holds hundreds of megabytes where __trialLocal holds five,
   // so a project that cannot be autosaved the ordinary way is autosaved
   // there instead. Two things make that workable at 12.7 million cells:
   //   - the data is stored ONE RECORD PER COLUMN, and a write carries only
@@ -878,12 +878,12 @@
   // undo and redo say which they put back, and a new table object (a load
   // or an import) means everything. That is the same set of events the Data
   // workspace's undo depends on, so it is complete for anything a user can
-  // do to the data. A small localStorage marker (PS_BIG_KEY) says which
+  // do to the data. A small __trialLocal marker (PS_BIG_KEY) says which
   // project lives in the larger store, so a reload knows to look there. The
   // .pand file remains the copy that does not depend on this browser: the
   // larger store can still be cleared by the browser under disk pressure.
   var PS_BIG_KEY = "psstandalone.project.big.v1";
-  var BIG_DB = "ps-autosave", BIG_STORE = "project";
+  var BIG_DB = "studio-launch-rc-v1-ps-autosave"+window.llTicket, BIG_STORE = "project";
   var BIG_ACTIVE = false;        // the open project autosaves in the larger store
   var BIG_UNAVAILABLE = false;   // the browser refused it: back to the warning
   var BIG_BOOT = null;           // the marker found at boot, until restored
@@ -892,8 +892,12 @@
   var BIG_PENDING = false, BIG_INFLIGHT = false, BIG_WARNED = false;
   var BIG_WRITES = 0, BIG_LAST_ERROR = "";
   var BIG_WINDOW_MS = 1000;
-  function bigAvailable() { return !BIG_UNAVAILABLE && !!window.indexedDB; }
-  // Certain not to fit localStorage: at four characters a cell ("x", plus
+  var BIG_CHANNEL = null, BIG_SEEN = null, BIG_CONFLICT = null;
+  function bigAvailable() {
+    try { return !BIG_UNAVAILABLE && !!window.indexedDB; }
+    catch (e) { return false; }
+  }
+  // Certain not to fit __trialLocal: at four characters a cell ("x", plus
   // the comma) the smallest possible snapshot is already past the room.
   // Skipping the attempt saves building an 85-million-character string.
   function bigCertainlyTooBig() {
@@ -911,10 +915,17 @@
       try { req.result.createObjectStore(BIG_STORE); } catch (e) {}
     };
     req.onerror = function () { cb(null); };
-    req.onblocked = function () { cb(null); };
+    req.onblocked = function () {
+      // An unblocked request can still succeed after we report failure.
+      req.onsuccess = function () { req.result.close(); };
+      req.onerror = null;
+      cb(null);
+    };
     req.onsuccess = function () { cb(req.result); };
   }
-  function bigPersist() {
+  var BIG_JSON_LENGTH = 0;
+  function bigPersist(chars) {
+    BIG_JSON_LENGTH = chars || 0;
     if (AUTOSAVE_DISPLACED || VIEW_ONLY) { updateDocumentState(); return; }   // PS07, PS14
     BIG_ACTIVE = true;
     if (PROJECT.table !== BIG_TABLE_REF) {
@@ -926,7 +937,7 @@
       BIG_TIMER = window.setTimeout(function () {
         BIG_TIMER = null;
         bigWrite();
-      }, BIG_WINDOW_MS);
+      }, BIG_WRITES ? BIG_WINDOW_MS : 0);
     updateDocumentState();
   }
   function bigFlush() {
@@ -934,10 +945,12 @@
     if (BIG_PENDING) bigWrite();
   }
   function bigWrite() {
+    if (!BIG_ACTIVE || AUTOSAVE_DISPLACED || VIEW_ONLY || TOUR_EXAMPLE) return;
     if (BIG_INFLIGHT) { BIG_PENDING = true; return; }   // again when it lands
     BIG_PENDING = false;
     BIG_INFLIGHT = true;
     var snap;
+    var ticket = saveTicket();
     var dirtyAll = BIG_DIRTY_ALL, dirtyCols = BIG_DIRTY_COLS;
     BIG_DIRTY_ALL = false; BIG_DIRTY_COLS = {};
     try { snap = projectSnapshot(); }
@@ -951,15 +964,42 @@
     var cols = dirtyAll ? order.slice()
       : order.filter(function (c) { return dirtyCols[c]; });
     var meta = { id: snap.id, name: snap.name, savedAt: snap.savedAt,
+                 discoverable: true, chars: BIG_JSON_LENGTH,
+                 writer: { tab: TAB_ID, rev: PROJECT_REV, base: BIG_SEEN,
+                           token: TAB_ID + "/" + (BIG_WRITES + 1) },
                  cells: tableCellCount(), small: snap, tableMeta: table };
     var recentSnap = Object.assign({}, snap,
       { table: Object.assign({}, table, { raw: raw }) });
     bigOpen(function (db) {
+      if (!BIG_ACTIVE || AUTOSAVE_DISPLACED || VIEW_ONLY || TOUR_EXAMPLE) {
+        if (db) db.close();
+        BIG_INFLIGHT = false;
+        BIG_DIRTY_ALL = true;
+        return;
+      }
       if (!db) { BIG_INFLIGHT = false; bigFailed(null, true); return; }
       var tx, failed = null;
       try {
         tx = db.transaction(BIG_STORE, "readwrite");
         var store = tx.objectStore(BIG_STORE);
+        // A full store may prevent the marker event, and file tabs may
+        // not share a BroadcastChannel. Check ownership in the same
+        // transaction as the write, without reading the entire project.
+        var prior = store.get("owner");
+        prior.onsuccess = function () {
+          var other = prior.result;
+          if (!other || !other.writer || other.writer.tab === TAB_ID ||
+              other.writer.token === BIG_SEEN) return;
+          // A second tab can persist the same recovered project while
+          // fitting its canvas. Only allow that exact unedited successor.
+          if (BIG_SEEN && other.id === meta.id && !other.writer.rev &&
+              other.writer.base === BIG_SEEN) return;
+          tx.abort();
+          BIG_DIRTY_ALL = true;
+          if (BIG_CONFLICT) BIG_CONFLICT({ key: PS_BIG_KEY,
+            newValue: JSON.stringify(other), conflict: true });
+        };
+        store.put({ id: meta.id, writer: meta.writer }, "owner");
         store.put(meta, "meta");
         for (var i = 0; i < cols.length; i++)
           store.put(raw[cols[i]] || [], "col:" + cols[i]);
@@ -977,6 +1017,8 @@
         }
       } catch (e) { failed = e; }
       if (failed) {
+        // A synchronous put error must not commit just the metadata.
+        try { if (tx) tx.abort(); } catch (ignored) {}
         try { db.close(); } catch (e2) {}
         BIG_INFLIGHT = false;
         bigFailed(failed, false);
@@ -985,9 +1027,13 @@
       tx.oncomplete = function () {
         try { db.close(); } catch (e3) {}
         BIG_INFLIGHT = false;
-        bigLanded(meta, recentSnap);
+        if (ticket.gen === PROJECT_GEN && BIG_ACTIVE && !CLEAR_BUSY && !AUTOSAVE_DISPLACED) {
+          noteLocalCopy(ticket);
+          LAST_PRIMARY = null;
+          bigLanded(meta, recentSnap);
+        } else if (BIG_PENDING && BIG_ACTIVE && !BIG_TIMER) bigFlush();
       };
-      tx.onerror = tx.onabort = function () {
+      tx.onabort = function () {
         var err = tx.error;
         try { db.close(); } catch (e4) {}
         BIG_INFLIGHT = false;
@@ -996,21 +1042,27 @@
     });
   }
   function bigLanded(meta, recentSnap) {
-    if (!BIG_ACTIVE) return;          // retired while this write was in flight
+    if (!BIG_ACTIVE || AUTOSAVE_DISPLACED) return;
+    BIG_LAST_ERROR = "";
+    BIG_SEEN = meta.writer.token;
+    BIG_WARNED = false;
     BIG_WRITES++;
     AUTOSAVE_HEALTH = "ok";
     AUTOSAVE_LAST_OK = Date.now();
     AUTOSAVE_DETAIL = "Local recovery is current (in the browser's larger store)";
-    LAST_PROJECT_BYTES = bigEstimateChars();
-    try {
-      window.localStorage.setItem(PS_BIG_KEY, JSON.stringify(
-        { id: meta.id, name: meta.name, savedAt: meta.savedAt, cells: meta.cells,
-          writer: { tab: TAB_ID, rev: PROJECT_REV } }));
-    } catch (e0) {}
+    LAST_PROJECT_BYTES = meta.chars || bigEstimateChars();
+    var marker = JSON.stringify({ id: meta.id, name: meta.name,
+      savedAt: meta.savedAt, cells: meta.cells, writer: meta.writer });
+    try { window.__trialLocal.setItem(PS_BIG_KEY, marker); }
+    catch (e0) {
+      // Even the marker may not fit. The committed record can be found
+      // independently on restart. Notify other tabs without a storage event.
+      try { if (BIG_CHANNEL) BIG_CHANNEL.postMessage(marker); } catch (ignore) {}
+    }
     // The autosave slot is the larger store now. A reload must not bring
     // back whatever small project the ordinary slot still held.
-    try { window.localStorage.removeItem(PS_SAVE_KEY); } catch (e1) {}
-    try { window.localStorage.removeItem(PS_STALE_KEY); } catch (e2) {}
+    try { window.__trialLocal.removeItem(PS_SAVE_KEY); } catch (e1) {}
+    try { window.__trialLocal.removeItem(PS_STALE_KEY); } catch (e2) {}
     try { rememberRecent(recentSnap, { length: LAST_PROJECT_BYTES }); } catch (e3) {}
     updateDocumentState();
     if (BIG_PENDING && !BIG_TIMER)       // changes arrived while writing
@@ -1018,21 +1070,22 @@
                                     BIG_WINDOW_MS);
   }
   function bigFailed(err, unavailable) {
+    if (!BIG_ACTIVE || AUTOSAVE_DISPLACED) return;
     if (unavailable) BIG_UNAVAILABLE = true;
     BIG_PENDING = true;                  // the next persist tries again
     BIG_DIRTY_ALL = true;
     BIG_LAST_ERROR = String(err && (err.name || err.message) || "unavailable");
     AUTOSAVE_HEALTH = "error";
     AUTOSAVE_FAILS++;
-    AUTOSAVE_DETAIL = unavailable ? autosaveTooBigDetail()
+    AUTOSAVE_DETAIL = unavailable && AUTOSAVE_TOO_BIG ? autosaveTooBigDetail()
       : "The browser's larger store could not be written (" + BIG_LAST_ERROR +
         "). Your work is safe in this tab, and a reload would lose whatever " +
         "is not in a file. Save it to a .pand file as you go.";
-    try { window.localStorage.setItem(PS_STALE_KEY, "1"); } catch (e1) {}
+    try { window.__trialLocal.setItem(PS_STALE_KEY, "1"); } catch (e1) {}
     updateDocumentState();
     if (BIG_WARNED) return;
     BIG_WARNED = true;
-    showActionToast(AUTOSAVE_DETAIL, "Save to a file", function () {
+    RECOVERY_WARNING = showActionToast(AUTOSAVE_DETAIL, "Save to a file", function () {
       try { saveProjectFile(); } catch (eS) {}
     }, { error: true, sticky: true, dismissLabel: "Not now" });
   }
@@ -1043,7 +1096,7 @@
     BIG_PENDING = false;
     if (BIG_TIMER) { window.clearTimeout(BIG_TIMER); BIG_TIMER = null; }
     BIG_DIRTY_ALL = true; BIG_DIRTY_COLS = {};
-    try { window.localStorage.removeItem(PS_BIG_KEY); } catch (e0) {}
+    try { window.__trialLocal.removeItem(PS_BIG_KEY); } catch (e0) {}
     bigOpen(function (db) {
       if (!db) return;
       try {
@@ -1053,16 +1106,25 @@
       } catch (e1) { try { db.close(); } catch (e2) {} }
     });
   }
-  // At boot: the marker says a large project is autosaved in the larger
-  // store. The sample is on screen under the busy curtain while it loads,
-  // and the start centre waits for the answer.
+  // Defer links and the start centre until the recovery check finishes.
+  function welcomeAfterRecovery() {
+    var linkReq = linkRequestFromLocation();
+    if (linkReq) offerOpenLink(linkReq);
+    else showWelcome(false);
+  }
   function bigBootRestore() {
     if (!BIG_BOOT) return;
     var want = BIG_BOOT;
-    busyShow("Restoring your project");
+    if (want.probe) busyArm("Checking local recovery");
+    else busyShow("Restoring your project");
     function finish(snap, why) {
       BIG_BOOT = null;
-      busyHide();
+      if (want.probe) busyDisarm();
+      else busyHide();
+      if (want.probe && !snap && !want.found) {
+        welcomeAfterRecovery();
+        return;
+      }
       if (snap) {
         var invalid = projectValidationError(snap);
         if (!invalid && applySnapshot(snap)) {
@@ -1076,6 +1138,7 @@
           BIG_PENDING = false;
           AUTOSAVE_HEALTH = "ok";
           AUTOSAVE_DETAIL = "Local recovery is current (in the browser's larger store)";
+          noteLocalCopy(saveTicket());
           AUTOSAVE_LAST_OK = snap.savedAt ? Date.parse(snap.savedAt) || Date.now() : Date.now();
           LAST_PROJECT_BYTES = bigEstimateChars();
           BOOT_RESTORED = true;
@@ -1084,7 +1147,7 @@
           validateRoles();
           syncAll(); render();
           updateDocumentState();
-          showWelcome(false);
+          welcomeAfterRecovery();
           return;
         }
         why = invalid || "the contents were not recognized";
@@ -1093,10 +1156,10 @@
         (want && want.name ? " (" + want.name + ")" : "") +
         " could not be read from the browser's larger store" +
         (why ? ": " + why : "") + ". A fresh sample project was opened.";
-      try { window.localStorage.removeItem(PS_BIG_KEY); } catch (e0) {}
+      try { window.__trialLocal.removeItem(PS_BIG_KEY); } catch (e0) {}
       BOOT_RESTORED = false;
       updateDocumentState();
-      showWelcome(false);
+      welcomeAfterRecovery();
     }
     bigOpen(function (db) {
       if (!db) { finish(null, "the store would not open"); return; }
@@ -1107,6 +1170,11 @@
         var metaReq = store.get("meta");
         metaReq.onsuccess = function () {
           meta = metaReq.result;
+          BIG_SEEN = meta && meta.writer && meta.writer.token;
+          if (want.probe) {
+            if (!meta || !meta.discoverable) { meta = null; return; }
+            want.found = true;
+          }
           if (!meta || !meta.small || !meta.tableMeta ||
               !Array.isArray(meta.tableMeta.order)) return;
           meta.tableMeta.order.forEach(function (c) {
@@ -1134,7 +1202,7 @@
           finish(Object.assign({}, meta.small,
             { table: Object.assign({}, meta.tableMeta, { raw: raw }) }));
         };
-        tx.onerror = tx.onabort = function () {
+        tx.onabort = function () {
           try { db.close(); } catch (e2) {}
           finish(null, "the read failed");
         };
@@ -1441,6 +1509,39 @@
                                             "q3_workload", "q4_facilities",
                                             "q5_recommend"] } } }
   ];
+  // A separate classroom project built from this version's own example table.
+  (function(){
+    var e=JSON.parse(JSON.stringify(EXAMPLES.filter(function(x){return x.id==='wellbeing'})[0]));
+    e.id='campus'; e.name='Campus life'; e.table.name='Student wellbeing';
+    var names=['Student','Class year','Residence','Chronotype','Study method','Study spot','Caffeine','Exam score','Sleep (hours)','Screen time (hours)','GPA','Week 1','Week 6','Week 12','Belonging','Support','Workload','Facilities','Recommend'];
+    var keys=e.table.header,types={};
+    for(var j=0;j<keys.length;++j)types[names[j]]=e.types[keys[j]];
+    e.roles=JSON.parse(JSON.stringify(e.roles),function(k,v){return typeof v==='string'&&keys.indexOf(v)>=0?names[keys.indexOf(v)]:v});
+    e.types=types;e.table.header=names;e.fits=['xyplotbuilder'].concat(e.fits.filter(function(x){return x!=='xyplotbuilder'}));
+    EXAMPLES.push(e);
+  })();
+  function trialCampus(){
+    var c=PROJECT.charts[0], next=newChart('Exam scores'), last;
+    c.name='Sleep & GPA'; c.styleStamp=true;
+    function chosen(obj){var a=Object.assign({chartPalette:'custom',customPalette:'#265da1,#c55a32,#21857e,#905d93,#db962c,#476337'},obj);a.chartSpec=JSON.stringify(a);return a}
+    c.options.xyplotbuilder=chosen({xyPointSize:7,xyPointOpacity:.77,xyShowFit:true,xyFitFullRange:false,xyFitWidth:2.4,
+       xMinOverride:true,xMin:2,xMaxOverride:true,xMax:11,yMinOverride:true,yMin:1.5,yMaxOverride:true,yMax:4.5,yStepOverride:true,yStep:.5});
+    next.module='plotbuilder';next.roles=JSON.parse(JSON.stringify(c.roles));next.styleStamp=true;
+    next.options.plotbuilder=chosen({graphType:'box',showDataPoints:true});
+    PROJECT.charts.push(next);
+    last=newChart('Stress over time');last.module='rmplotbuilder';last.roles=JSON.parse(JSON.stringify(c.roles));last.styleStamp=true;
+    last.options.rmplotbuilder=chosen({graphType:'line',legendOffsetX:-36,legendOffsetY:7,customPalette:'#265da1,#9e2538,#21857e,#905d93,#db962c,#476337'});
+    PROJECT.charts.push(last);
+    var fig=newLayout();fig.name='Semester overview';fig.page={preset:'custom',w:1080,h:515,margin:30};
+    fig.items=[
+     {id:'i1',kind:'text',text:'Student wellbeing',fontSize:26,bold:true,x:34,y:23},
+     {id:'i2',kind:'text',text:'A    Sleep and GPA',fontSize:17,bold:true,x:34,y:92},
+     {id:'i3',kind:'text',text:'B    Scores by study method',fontSize:17,bold:true,x:555,y:92},
+     {id:'i4',kind:'chart',chartId:c.id,x:30,y:133,w:500,h:340},
+     {id:'i5',kind:'chart',chartId:next.id,x:550,y:133,w:500,h:340}
+    ];PROJECT.charts.push(fig); PROJECT.activeChart=last.id;
+  }
+
   function exampleById(id) {
     for (var i = 0; i < EXAMPLES.length; i++)
       if (EXAMPLES[i].id === id) return EXAMPLES[i];
@@ -1455,7 +1556,7 @@
   }
   function loadAppPrefs() {
     try {
-      var saved = JSON.parse(window.localStorage.getItem(PS_PREF_KEY) || "null");
+      var saved = JSON.parse(window.__trialLocal.getItem(PS_PREF_KEY) || "null");
       if (saved && /^(comfortable|compact|spacious)$/.test(saved.density))
         APP_PREFS.density = saved.density;
       if (saved && /^(system|reduce)$/.test(saved.motion))
@@ -1634,6 +1735,7 @@
   // back "none" from before and the dock could never reopen after Done
   // (Torry's Safari report, Sep 14 2026).
   function syncDockLive() {
+    if(window.PDsync)window.PDsync();
     var pane = el("ps-inspector-chart"), slot = dockSlot();
     if (!pane || !slot) return;
     var live = false;
@@ -1695,6 +1797,7 @@
   // table needs; a tab switch can widen further, never narrow mid-read;
   // anything else in the slot, or an empty slot, gives the width back.
   function statsWidthSync() {
+    if(window.PDfixed) return;
     var statsEl = dockStatsPanel();
     if (!statsEl) {
       if (STATS_WIDE != null || STATS_WIDE_USER) {
@@ -5345,57 +5448,380 @@
   }
   function isLayoutTab(c) { return !!c && c.type === "layout"; }
   // ---- chart groups (planning/CHART-GROUPS-SPEC.md, Torry-approved) ----
-  // A GROUP IS A SPACE (Torry, Aug 10 2026, revising the spec's original
-  // rail-only rule). The tab strip shows the charts of the group you are
-  // in and nothing else; the ungrouped charts are a space too, the one
-  // with no name. The rail is the space switcher, so clicking a chart in
-  // another group moves you there and the strip follows. Alt+number reads
-  // the strip, so it scopes with it. Layouts never group and their strip
-  // stays flat. One level deep. The group IS its name; charts carry an
-  // optional `group` string and PROJECT.ui.collapsedGroups remembers folds.
-  // Both fields are additive, so version-3 files round-trip untouched.
+  // The named groups in Documents are also views of the chart strip.
   var GROUP_RENAME = null;   // group name whose rail header is an input
-  // Auto-expand is a ONE-SHOT, not a standing override (Torry's field
-  // report, Jul 31 2026): while the active chart lived in a group, the
-  // standing "expanded because active" rule swallowed every header click -
-  // the fold toggled invisibly and the group read as uncollapsible. Now
-  // ACTIVATING a chart inside a folded group force-opens it once, and an
-  // explicit header click always wins: it clears the force and toggles
-  // the real fold, so every click visibly does something.
-  var GROUP_FORCE_OPEN = {};
-  var GROUP_LAST_ACTIVE = null;
+  // Each chart has a group, including charts imported without an explicit
+  // membership. Layouts and Notebook sections have separate identities.
+  const groupTabs = document.body.dataset.chartNavigation === "groups";
+  const firstChartGroup = "Group 1";
   function chartGroupOf(c) {
-    return (c && !isLayoutTab(c) && typeof c.group === "string")
-      ? c.group.trim() : "";
+    if (!c || isLayoutTab(c)) return "";
+    return (typeof c.group === "string" && c.group.trim()) || firstChartGroup;
   }
   function chartGroups() {
-    var seen = {}, out = [];
-    for (var i = 0; i < PROJECT.charts.length; i++) {
-      var g = chartGroupOf(PROJECT.charts[i]);
-      if (g && !seen[g.toLowerCase()]) { seen[g.toLowerCase()] = 1; out.push(g); }
-    }
-    return out;
+    const ui = PROJECT.ui;
+    const names = new Set(Array.isArray(ui.chartGroupOrder) ? ui.chartGroupOrder : []);
+    for (const c of PROJECT.charts) if (!isLayoutTab(c)) names.add(chartGroupOf(c));
+    if (!names.size) names.add(firstChartGroup);
+    return ui.chartGroupOrder = Array.from(names);
   }
-  // Which space the chart strip is showing. The active document decides,
-  // and a layout hands off to the last chart, so leaving the Layout
-  // workspace returns you to the group you were working in.
+  function chartsIn(name) {
+    return PROJECT.charts.filter(c => chartGroupOf(c) === name);
+  }
   function chartTabScope() {
-    var c = chartById(PROJECT.activeChart);
-    if (!c || isLayoutTab(c))
-      c = appRememberedDocument(false) || appFirstDocument(false);
-    return chartGroupOf(c);
+    const name = PROJECT.ui.chartTabGroup;
+    if (name) return name;
+    const current = chartById(PROJECT.activeChart);
+    return chartGroupOf(current) || chartGroupOf(appRememberedDocument(false)) || chartGroups()[0];
   }
+  function emptyChartGroup() {
+    return !PROJECT.charts.some(c => chartGroupOf(c) === chartTabScope());
+  }
+  function selectChartGroup(name, reveal = false) {
+    const ui = PROJECT.ui;
+    if (ui.chartTabGroup !== name) {
+      const folds = collapsedGroups();
+      for (const other of chartGroups()) {
+        if (other !== name) folds[other] = 1;
+      }
+      ui.chartTabGroup = name;
+      reveal = true;
+    }
+    if (reveal) delete collapsedGroups()[name];
+  }
+  function recordVisit(c) {
+    const name = chartGroupOf(c);
+    if (!name) return;
+    const ui = PROJECT.ui;
+    selectChartGroup(name);
+    const ids = Array.isArray(ui.groupVisits) ? ui.groupVisits : [];
+    ui.groupVisits = ids.filter(id => {
+      const doc = chartById(id);
+      return doc && chartGroupOf(doc) !== name;
+    });
+    ui.groupVisits.push(c.id);
+  }
+  function viewChartGroup(name, doc, keyboard) {
+    if (!name || !chartGroups().includes(name)) return;
+    const ui = PROJECT.ui, current = chartById(PROJECT.activeChart);
+    const charts = chartsIn(name);
+    const target = [doc, current].find(c => charts.includes(c)) ||
+      charts.find(c => ui.groupVisits?.includes(c.id)) || charts[0];
+    hideTip();
+    narrowCloseAfterNavigation();
+    TAB_LAST_CLICK = { id:null, at:0 };
+    selectChartGroup(name, true);
+    if (!target) {
+      if (PS_FLUSH_PENDING_OPTS) PS_FLUSH_PENDING_OPTS();
+      ui.workspace = "chart";
+      ui.dataOpen = false;
+      persist(false); syncAll(); render();
+    } else {
+      if (keyboard && !groupTabs) TAB_PENDING_FOCUS_ID = target.id;
+      switchChart(target.id);
+    }
+    if (keyboard && groupTabs) focusGroupTab();
+  }
+  function nextGroupName() {
+    const names = chartGroups().map(n => n.toLowerCase());
+    let i = 1;
+    while (names.includes("group " + i)) i++;
+    return "Group " + i;
+  }
+  function createChartGroup(moveId) {
+    const name = nextGroupName();
+    PROJECT.ui.chartGroupOrder.push(name);
+    const moved = moveId && chartById(moveId);
+    if (moved && !isLayoutTab(moved)) moved.group = name;
+    persist();
+    viewChartGroup(name, moved || null, false);
+    startGroupRename(name);
+  }
+  function setChartGroup(id, name) {
+    const doc = chartById(id);
+    if (!doc || isLayoutTab(doc) || !name || chartGroupOf(doc) === name) return;
+    const from = chartGroupOf(doc), live = chartTabScope();
+    const entering = live === name && emptyChartGroup();
+    doc.group = name;
+    persist();
+    if (appWorkspace() === "chart" && entering) return viewChartGroup(name,doc);
+    if (live === from && (PROJECT.ui.lastChart === id || PROJECT.activeChart === id)) {
+      const other = chartsIn(from)[0];
+      if (appWorkspace() === "chart") return viewChartGroup(other ? from : name,other || doc);
+      if (other) {
+        PROJECT.ui.lastChart = other.id;
+        if (PROJECT.activeChart === id) PROJECT.activeChart = other.id;
+        recordVisit(other);
+      } else recordVisit(doc);
+    }
+    persist(false); syncAll();
+  }
+  function renameChartGroup(oldName, value) {
+    const name = String(value || "").trim();
+    if (!name || name === oldName) return;
+    const order = chartGroups();
+    if (order.some(g => g !== oldName && g.toLowerCase() === name.toLowerCase())) {
+      showToast("That group name is already in use.");
+      return;
+    }
+    const active = chartTabScope() === oldName;
+    for (const c of chartsIn(oldName)) c.group = name;
+    order[order.indexOf(oldName)] = name;
+    if (active) PROJECT.ui.chartTabGroup = name;
+    const folds = collapsedGroups();
+    if (folds[oldName]) {delete folds[oldName];folds[name]=1;}
+    persist(); syncAll();
+  }
+  function removeEmptyGroup(name) {
+    const order = chartGroups();
+    if (order.length < 2 || chartsIn(name).length) return;
+    const at = order.indexOf(name);
+    if (at < 0) return;
+    order.splice(at,1);
+    delete collapsedGroups()[name];
+    if (PROJECT.ui.chartTabGroup === name) viewChartGroup(order[Math.min(at,order.length-1)]);
+    persist(); syncAll();
+  }
+  function moveGroup(name, index) {
+    const order = chartGroups(), old = order.indexOf(name);
+    if (old < 0 || old === index || index < 0 || index >= order.length) return;
+    order.splice(old,1);
+    order.splice(index,0,name);
+    persist(); syncAll();
+  }
+  function chartGroupActions(name, x, y) {
+    const order = chartGroups(), pos = order.indexOf(name);
+    const items = [
+      {label:"New chart in group", key:"group-add",action:()=>newChartHere(name)},
+      {label:"Rename group…", key:"group-rename",action:()=>startGroupRename(name)}
+    ];
+    if (pos > 0) items.push({label:"Move group up",key:"group-up",action:()=>moveGroup(name,pos-1)});
+    if (pos < order.length-1) items.push({label:"Move group down",key:"group-down",action:()=>moveGroup(name,pos+1)});
+    if (order.length > 1 && !chartsIn(name).length) items.push({label:"Remove empty group",key:"group-remove",action:()=>removeEmptyGroup(name)});
+    showContextMenu(x,y,items,null);
+  }
+  function newChartHere(name) {
+    showAnalysisGallery(name);
+  }
+  function newGroupButton(inTabs) {
+    const button = mkEl("button",inTabs ? "ps-tab-add cs-create" : "cs-create",inTabs ? "+" : "+ Group");
+    button.type = "button";
+    button.setAttribute("aria-label","New chart group");
+    setTip(button,"New chart group");
+    button.onclick = () => createChartGroup();
+    return button;
+  }
+
+  // Reorder the same group list from Documents or the group tabs.
+  function wireGroupDrag(handle, name, horizontal) {
+    handle.addEventListener("pointerdown", function(e) {
+      if (e.button !== 0) return;
+      if (!horizontal && chartPicks.active()) return;
+      const selector = horizontal ? "#ps-tabs [data-group-tab]" : "#ps-project-nav [data-group-name]";
+      const axis = horizontal ? "clientX" : "clientY";
+      const key = horizontal ? "groupTab" : "groupName";
+      const list = horizontal ? el("ps-tabs") : handle.closest(".cd-list");
+      let mark, destination = -1, armed = false, frame;
+      function follow(event) {
+        if (!list || !list.isConnected) return;
+        const r = list.getBoundingClientRect();
+        const near = event[axis] - (horizontal ? r.left : r.top);
+        const far = (horizontal ? r.right : r.bottom) - event[axis];
+        if (near < 0 || far < 0 || Math.min(near,far) >= 22) return;
+        const prop = horizontal ? "scrollLeft" : "scrollTop";
+        const start = list[prop];
+        list[prop] += (near < far ? -1 : 1) * Math.ceil((22 - Math.min(near,far))/2);
+        if (list[prop] === start) return;
+        highlight(event);
+        frame = requestAnimationFrame(()=>follow(event));
+      }
+      function clear() {
+        if (mark) {mark.removeAttribute("data-cs-drop");mark=null;}
+      }
+      function track(event) {
+        if (!armed && Math.abs(event[axis]-e[axis]) < 5) return;
+        armed = true;
+        event.preventDefault(); hideTip();
+        highlight(event);
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(()=>follow(event));
+      }
+      function highlight(event) {
+        clear();
+        destination = -1;
+        mark = document.elementFromPoint(event.clientX,event.clientY)?.closest(selector);
+        if (!mark || mark.dataset[key] === name) return;
+        const r = mark.getBoundingClientRect();
+        const after = event[axis] > (horizontal ? r.x+r.width/2 : r.y+r.height/2);
+        const list = chartGroups(), at = list.indexOf(mark.dataset[key]);
+        destination = at + Number(after) - Number(list.indexOf(name)<at);
+        mark.dataset.csDrop = after ? "after" : "before";
+      }
+      function finish(event) {
+        document.removeEventListener("pointermove",track);
+        document.removeEventListener("pointerup",finish);
+        document.removeEventListener("pointercancel",finish);
+        window.removeEventListener("blur",finish);
+        cancelAnimationFrame(frame);
+        clear();
+        if (!armed || event.type !== "pointerup") return;
+        function swallow(click) {
+          click.preventDefault(); click.stopPropagation();
+        }
+        document.addEventListener("click",swallow,{capture:true,once:true});
+        setTimeout(()=>document.removeEventListener("click",swallow,true),200);
+        if (destination >= 0) moveGroup(name,destination);
+      }
+      document.addEventListener("pointermove",track);
+      document.addEventListener("pointerup",finish);
+      document.addEventListener("pointercancel",finish);
+      window.addEventListener("blur",finish);
+    });
+  }
+  function syncGroupReturn(bar, name) {
+    const old = el("gv-trail");
+    if (old) old.remove();
+    if (!name || groupTabs) return;
+    const picker = mkEl("label","cs-picker");
+    picker.id = "gv-trail";
+    const select = mkEl("select","");
+    select.setAttribute("aria-label","Chart group");
+    for (const text of chartGroups()) select.add(new Option(text,text,false,text===name));
+    select.onchange = () => viewChartGroup(select.value,null,true);
+    const icon = mkEl("span","gv-icon");
+    icon.innerHTML = RAIL_ICON_CHART_GROUP;
+    picker.append(icon,mkEl("span","cs-current",name),select);
+    setTip(picker,"Change chart group · "+name);
+    bar.before(picker);
+  }
+  function focusGroupTab() {
+    const tab = el("ps-tabs").querySelector(".ps-tab-active .ps-tab-select");
+    if (tab) tab.focus({preventScroll:true});
+  }
+  function renderGroupTabs(tablist, bar) {
+    const names = chartGroups();
+    const scope = chartTabScope();
+    tablist.setAttribute("aria-label","Chart groups");
+    names.forEach((name,index)=>{
+      const active = name === scope;
+      const wrapper = mkEl("div","ps-tab" + (active ? " ps-tab-active" : ""));
+      wrapper.setAttribute("role","presentation");
+      wrapper.dataset.groupTab = name;
+      const button = mkEl("button","ps-tab-select");
+      button.type="button";
+      button.id="cs-tab-"+index;
+      button.setAttribute("role","tab");
+      button.setAttribute("aria-controls","psroot");
+      button.setAttribute("aria-selected",String(active));
+      button.tabIndex = active ? 0 : -1;
+      button.appendChild(mkEl("span","ps-tab-name",name));
+      if (active) el("psroot").setAttribute("aria-labelledby",button.id);
+      const n = chartsIn(name).length;
+      setTip(button,name+" · "+n+(n===1?" chart":" charts"));
+      button.onclick = e => {
+        if (!document.body.classList.contains("pd-has-nav") && el("pd-nav")) el("pd-nav").click();
+        viewChartGroup(name,null,e.detail===0);
+      };
+      button.onkeydown = e => {
+        if (e.key==="F2") {e.preventDefault();startGroupRename(name);return;}
+        const keys = {Home:0,End:names.length-1,ArrowLeft:(index+names.length-1)%names.length,ArrowRight:(index+1)%names.length};
+        if (!Object.hasOwn(keys,e.key)) return;
+        e.preventDefault();
+        viewChartGroup(names[keys[e.key]],null,true);
+      };
+      button.oncontextmenu = e => {e.preventDefault();chartGroupActions(name,e.clientX,e.clientY);};
+      wireGroupDrag(button,name,true);
+      wrapper.appendChild(button);
+      tablist.appendChild(wrapper);
+    });
+    bar.appendChild(newGroupButton(true));
+    const active = bar.querySelector(".ps-tab-active");
+    if (active) {
+      const r = active.getBoundingClientRect(), b = bar.getBoundingClientRect();
+      if (r.left < b.left) bar.scrollLeft += r.left-b.left-6;
+      if (r.right > b.right) bar.scrollLeft += r.right-b.right+6;
+    }
+  }
+  // A folder's arrow folds the tree. The name, including the count,
+  // shows that group of tabs even when the tree is folded.
+  function chartViewRow(groupName, count, collapsed, fold) {
+    var title = groupName || "All charts";
+    var row = mkEl("div", groupName ? "ps-project-ghead gv-group" : "ap-group gv-all");
+    if (groupName) row.dataset.groupName = groupName;
+    var toggle = mkEl("button", "gv-fold");
+    toggle.type = "button";
+    var arrow = mkEl("span", "gv-caret");
+    arrow.setAttribute("aria-hidden", "true");
+    toggle.appendChild(arrow);
+    var view = mkEl("button", "gv-view");
+    view.type = "button";
+    var selected = appWorkspace() === "chart" && chartTabScope() === groupName;
+    view.setAttribute("aria-pressed", String(selected));
+    if (groupName) {
+      var icon = mkEl("span", "gv-icon");
+      icon.setAttribute("aria-hidden", "true");
+      icon.innerHTML = chartFolder(collapsed ? 'closed' : 'open');
+      view.appendChild(icon);
+    }
+    view.appendChild(mkEl("span", "gv-name", title));
+    view.appendChild(mkEl("span", "ap-count", String(count)));
+    var summary = count + (count === 1 ? " chart" : " charts");
+    var hint = "View " + title + " · " + summary;
+    setTip(view, hint);
+    view.setAttribute("aria-label", hint);
+    view.onclick = function (e) {
+      if (chartPicks.active()) return toggle.click();
+      viewChartGroup(groupName, null, e.detail === 0);
+    };
+    function update() {
+      toggle.setAttribute("aria-expanded", String(!collapsed));
+      var label = (collapsed ? "Expand " : "Collapse ") + title + " in Documents";
+      toggle.setAttribute("aria-label", label);
+      setTip(toggle, collapsed ? "Browse " + title + " without changing tabs" : label);
+    }
+    update();
+    toggle.onclick = function (e) {
+      collapsed = !collapsed;
+      update();
+      fold(collapsed);
+      if (!e.detail && !toggle.isConnected) {
+        var rows = el("ps-project-nav").querySelectorAll("[data-group-name]");
+        for (var h of rows) if (h.dataset.groupName === groupName)
+          h.querySelector(".gv-fold").focus({preventScroll:true});
+      }
+    };
+    if (groupName) row.oncontextmenu = function (e) {
+      e.preventDefault();
+      showGroupContextMenu(e.clientX, e.clientY, groupName);
+    };
+    wireGroupDrag(view,groupName,false);
+    view.onkeydown = function(e) {
+      if (e.key==="F2") {e.preventDefault();startGroupRename(groupName);}
+    };
+    row.append(toggle, view);
+    const more = mkEl("button","cs-actions","•••");
+    more.type = "button";
+    more.setAttribute("aria-label",title+" group options");
+    setTip(more,"Group options");
+    more.onclick = () => {
+      const pos=more.getBoundingClientRect();
+      chartGroupActions(title,pos.left,pos.bottom+3);
+    };
+    row.append(more,projectSidebar.add("cs-add-chart","New chart in "+title,()=>newChartHere(groupName)));
+    return row;
+  }
+
   // A fold map from a saved project: plain truthy keys only, so a hand
   //-edited or hostile file cannot smuggle anything structured in.
   function uiFoldMap(o) {
-    var out = {};
+    var out = Object.create(null);
     if (o && typeof o === "object")
       for (var k in o)
         if (Object.prototype.hasOwnProperty.call(o, k) && o[k]) out[k] = 1;
     return out;
   }
   function collapsedGroups() {
-    if (!PROJECT.ui.collapsedGroups) PROJECT.ui.collapsedGroups = {};
+    if (!PROJECT.ui.collapsedGroups) PROJECT.ui.collapsedGroups = Object.create(null);
     return PROJECT.ui.collapsedGroups;
   }
   // The Notebook sections' page lists fold with the same idiom, keyed by
@@ -5416,67 +5842,8 @@
       if (have[i].toLowerCase() === g.toLowerCase()) return have[i];
     return g;
   }
-  function setChartGroup(id, name) {
-    var c = chartById(id);
-    if (!c || isLayoutTab(c)) return;
-    var g = canonicalGroupName(name);
-    if (g) c.group = g; else delete c.group;
-    persist(); syncAll();
-  }
-  function renameChartGroup(oldName, newName) {
-    var next = String(newName || "").trim();
-    if (!next || next === oldName) return;
-    // A rename INTO an existing group is a merge, said out loud.
-    var existing = null, have = chartGroups();
-    for (var i = 0; i < have.length; i++)
-      if (have[i] !== oldName && have[i].toLowerCase() === next.toLowerCase())
-        existing = have[i];
-    var target = existing || next;
-    for (var j = 0; j < PROJECT.charts.length; j++)
-      if (chartGroupOf(PROJECT.charts[j]) === oldName)
-        PROJECT.charts[j].group = target;
-    var folds = collapsedGroups();
-    if (folds[oldName]) { delete folds[oldName]; folds[target] = 1; }
-    persist(); syncAll();
-    if (existing) showToast("Merged into " + target);
-  }
-  function ungroupChartGroup(name) {
-    for (var i = 0; i < PROJECT.charts.length; i++)
-      if (chartGroupOf(PROJECT.charts[i]) === name)
-        delete PROJECT.charts[i].group;
-    delete collapsedGroups()[name];
-    persist(); syncAll();
-  }
-  function deleteChartGroup(name) {
-    // Destructive, so the closeChart pattern: one snapshot, one undo toast,
-    // never a confirm dialog.
-    var members = PROJECT.charts.filter(function (c) {
-      return chartGroupOf(c) === name;
-    });
-    if (!members.length) return;
-    if (members.length >= PROJECT.charts.filter(function (c) {
-          return !isLayoutTab(c); }).length) {
-      showToast("A project needs at least one chart; ungroup instead");
-      return;
-    }
-    var snapCharts = PROJECT.charts.slice();
-    var snapActive = PROJECT.activeChart;
-    PROJECT.charts = PROJECT.charts.filter(function (c) {
-      return chartGroupOf(c) !== name;
-    });
-    if (!chartById(PROJECT.activeChart))
-      PROJECT.activeChart = PROJECT.charts.filter(function (c) {
-        return !isLayoutTab(c); })[0].id;
-    delete collapsedGroups()[name];
-    persist(); syncAll(); render();
-    showUndoToast("Deleted group " + name + " and its " + members.length +
-      (members.length === 1 ? " chart" : " charts"), function () {
-      PROJECT.charts = snapCharts;
-      PROJECT.activeChart = snapActive;
-      persist(); syncAll(); render();
-    });
-  }
   function startGroupRename(name) {
+    if (!document.body.classList.contains("pd-has-nav") && el("ps-project-panel").dataset.sbList !== "Charts" && el("pd-nav")) el("pd-nav").click();
     GROUP_RENAME = name;
     syncProjectNavigator();
     window.setTimeout(function () {
@@ -5494,6 +5861,7 @@
   function rememberDocument(c) {
     if (!c) return;
     if (!PROJECT.ui) PROJECT.ui = {};
+    if (!isLayoutTab(c)) recordVisit(c);
     PROJECT.ui[isLayoutTab(c) ? "lastLayout" : "lastChart"] = c.id;
   }
   // Sequential names count PER KIND, off the highest NUMBER IN USE for
@@ -5631,7 +5999,9 @@
   // For LAYOUT tabs these fall back to the last-rendered CHART tab, so
   // late engine commits (debounce flushes after a tab switch) land on
   // the chart that produced them, never on a layout.
+  var reportChart=null;
   function activeChartTab() {
+    if (reportChart) return reportChart;
     var c = activeChart();
     if (!isLayoutTab(c)) return c;
     var last = chartById(LAST_CHART_ID);
@@ -5656,6 +6026,37 @@
     if (!c.options[mod]) c.options[mod] = {};
     return c.options[mod];
   }
+  function projectsPointPositions(mod) {
+    return mod === "plotbuilder" || mod === "distplotbuilder" || mod === "rmplotbuilder";
+  }
+
+  // A case may change index after sorting, filtering or editing the data.
+  // Exclusions belong to the table. Drop positional projections from live
+  // chart settings only. Leave saved Notebook pages and layout items intact.
+  function withoutPointPositions(chart) {
+    if (!chart || !chart.options || isLayoutTab(chart)) return chart;
+    var copy = chart;
+    Object.keys(chart.options).forEach(function (mod) {
+      var store = chart.options[mod];
+      if (!projectsPointPositions(mod) || !store) return;
+      var raw = store.chartSpec;
+      var direct = Array.isArray(store.hiddenPoints) && store.hiddenPoints.length;
+      // Most settings have no points, so avoid parsing large chart specs on every save.
+      var spec = typeof raw === "string" && /"hiddenPoints"\s*:\s*\[\s*\{/.test(raw)
+        ? parseSpec(raw) : null;
+      var nested = spec && Array.isArray(spec.hiddenPoints) && spec.hiddenPoints.length;
+      if (!direct && !nested) return;
+      if (copy === chart) copy = { ...chart, options: { ...chart.options } };
+      var clean = copy.options[mod] = { ...store };
+      if (direct) clean.hiddenPoints = [];
+      if (nested) {
+        spec.hiddenPoints = [];
+        clean.chartSpec = JSON.stringify(spec);
+      }
+    });
+    return copy;
+  }
+
   function projectSnapshot() {
     var t = PROJECT.table;
     return {
@@ -5665,7 +6066,7 @@
       name: PROJECT.name,
       sourceUrl: PROJECT.sourceUrl || "",
       setupUrl: PROJECT.setupUrl || "",
-      charts: PROJECT.charts,
+      charts: PROJECT.charts.map(withoutPointPositions),
       pinboards: PROJECT.pinboards || [],
       activeChart: PROJECT.activeChart,
       ui: PROJECT.ui,
@@ -5693,7 +6094,7 @@
   }
   function recentProjects() {
     try {
-      var list = JSON.parse(window.localStorage.getItem(PS_RECENT_KEY) || "[]");
+      var list = JSON.parse(window.__trialLocal.getItem(PS_RECENT_KEY) || "[]");
       // t3-54: an entry no longer has to CARRY a snapshot to be listed. It
       // must still be a real entry (an id), and a snapshot, when present,
       // must be a usable one: a half-written entry is worse than no entry,
@@ -5760,16 +6161,16 @@
         hasFile: !!FILE_HANDLE,
         snapshot: carries ? snap : null
       });
-      window.localStorage.setItem(PS_RECENT_KEY, JSON.stringify(list.slice(0, 3)));
+      window.__trialLocal.setItem(PS_RECENT_KEY, JSON.stringify(list.slice(0, 3)));
       if (FILE_HANDLE) rememberRecentHandle(snap.id, FILE_HANDLE);
     } catch (e) {}
   }
-  // t3-54. A FileSystemFileHandle cannot go in localStorage (it is not JSON)
+  // t3-54. A FileSystemFileHandle cannot go in __trialLocal (it is not JSON)
   // but IS structured-cloneable, so IndexedDB can hold it. That is what lets a
   // reopened project reconnect to the file on disk instead of arriving
   // detached, which is the half of this item that made every reopen a
   // silent Save As.
-  var RECENT_DB = "ps-recent-handles";
+  var RECENT_DB = "studio-launch-rc-v1-ps-recent-handles"+window.llTicket;
   function withHandleStore(mode, fn) {
     return new Promise(function (resolve) {
       var req;
@@ -5798,7 +6199,7 @@
     if (!id || !window.indexedDB) return Promise.resolve(null);
     return withHandleStore("readonly", function (store) { return store.get(id); });
   }
-  // t4-21. Everything the app autosaves lives in localStorage, which the
+  // t4-21. Everything the app autosaves lives in __trialLocal, which the
   // browser may evict under pressure - while the save chip says "Autosaved
   // locally". Asking for persistent storage is the one call that makes that
   // claim true where the browser allows it. Chrome grants it silently on an
@@ -5824,7 +6225,7 @@
   // P3. persist() is called from 88 sites including the engine's setOption
   // sink, so a slider drag ran the whole thing per commit. MEASURED at 20,000
   // rows: 30 rapid style commits cost 197 ms, of which 72 ms was 60
-  // localStorage writes on a 1.1 MB snapshot - two writes per commit, right
+  // __trialLocal writes on a 1.1 MB snapshot - two writes per commit, right
   // while the user is dragging. (The item's other numbers did NOT reproduce:
   // stringify is 1.7 ms at 5,000 rows and the write 0.5 ms, so a single edit
   // was never the problem. The burst was.)
@@ -5837,6 +6238,414 @@
   // - the backup validation, which re-parses the PREVIOUS full snapshot - is
   // pure housekeeping that nothing reads synchronously, so it runs on the
   // trailing edge only.
+  // A file request is not a receipt. Only a completed write, an opened file
+  // or a byte-for-byte verification can advance FILE_SAVED_REV. Local writes
+  // also belong to a specific project and revision, including queued IDB work.
+  var LOCAL_COPY = null, CLEAR_TICKET = null, CLEAR_BUSY = false;
+  var LAST_DOWNLOAD = null, DOWNLOAD_NOTICE = null, RECOVERY_WARNING = null;
+  function clearRecoveryWarning() {
+    if (RECOVERY_WARNING != null) dismissToast(RECOVERY_WARNING);
+    RECOVERY_WARNING = null;
+  }
+  var TAB_PREFIX = "psstandalone.tab-copy.v1.";
+  var TAB_RESUME = "psstandalone.resume-tab.v1";
+  var TAB_SLOT = null, TAB_COPY = null, TAB_BYTES = null;
+  var LAST_PRIMARY = null;
+
+  function isCurrent(ticket) {
+    return !!ticket && ticket.gen === PROJECT_GEN && ticket.rev === PROJECT_REV;
+  }
+  function fileCurrent() {
+    return FILE_SAVED_REV != null && FILE_SAVED_REV === PROJECT_REV;
+  }
+  function localCurrent() {
+    if (VIEW_ONLY || CLEAR_BUSY || isCurrent(CLEAR_TICKET)) return false;
+    if (AUTOSAVE_DISPLACED) return isCurrent(TAB_COPY);
+    return isCurrent(LOCAL_COPY) && AUTOSAVE_HEALTH !== "error";
+  }
+  function noteLocalCopy(ticket) {
+    clearReloadRequest();
+    clearRecoveryWarning();
+    LOCAL_COPY = ticket;
+    CLEAR_TICKET = null;
+    try { window.__trialSession.removeItem(TAB_RESUME); } catch (ignored) {}
+  }
+  function unprotectedDraft() {
+    if (TOUR_EXAMPLE) {
+      var keep = TOUR_EXAMPLE;
+      return keep.savedRev !== keep.rev &&
+        ![LOCAL_COPY, TAB_COPY].some(function (copy) {
+          return copy && copy.rev === keep.rev && copy.gen === keep.gen;
+        });
+    }
+    if (fileCurrent() || localCurrent()) return false;
+    if (VIEW_ONLY) return PROJECT_REV > 0;
+    return !!(isCurrent(CLEAR_TICKET) || CLEAR_BUSY || AUTOSAVE_DISPLACED ||
+      AUTOSAVE_HEALTH === "error" || BIG_PENDING || BIG_INFLIGHT || PROJECT_REV > 0);
+  }
+
+  // This tab never writes the other tab's slot. A separate file in the
+  // existing scoped local store survives a restart. Session storage only
+  // identifies which copy to reopen on a reload of this tab.
+  function tabFilename(snap) {
+    return (snap.name || "Project").replace(/\.pand$/i, "").replace(/[^\w.-]+/g, "_") + "-tab-copy.pand";
+  }
+  function saveTabCopy() {
+    if (!AUTOSAVE_DISPLACED || VIEW_ONLY || TOUR_EXAMPLE || CLEAR_BUSY || isCurrent(CLEAR_TICKET)) return;
+    var slot = TAB_PREFIX + TAB_ID + "." + PROJECT_GEN;
+    try {
+      var snap = projectSnapshot();
+      var text = projectFileText(snap);
+      // Continue the same copy across reloads. If another document changed
+      // that entry, take a fresh slot instead of overwriting its new contents.
+      if (TAB_SLOT && TAB_COPY && TAB_COPY.gen === PROJECT_GEN &&
+          window.__trialLocal.getItem(TAB_SLOT) === TAB_BYTES) slot = TAB_SLOT;
+      window.__trialLocal.setItem(slot, text);
+      clearRecoveryWarning();
+      TAB_BYTES = text;
+      TAB_SLOT = slot;
+      TAB_COPY = saveTicket();
+      AUTOSAVE_HEALTH = "separate";
+      AUTOSAVE_LAST_OK = Date.now();
+      AUTOSAVE_DETAIL = "Separate copy saved in this browser. Find it in File > Tab copies.";
+      try { window.__trialSession.setItem(TAB_RESUME, slot); } catch (ignored) {}
+    } catch (err) {
+      TAB_COPY = null;
+      AUTOSAVE_HEALTH = "error";
+      AUTOSAVE_DETAIL = (AUTOSAVE_DISPLACED.temporary ? "This is a temporary copy." : "Another tab has the autosave.") +
+        " Save a .pand copy here and check the file before closing.";
+      AUTOSAVE_FAILS++;
+    }
+  }
+  function resumeTabCopy() {
+    // A duplicate tab may inherit session storage. Only a real reload resumes
+    // a copy. A duplicate that navigates normally gets a different writer.
+    try {
+      var nav = window.performance.getEntriesByType("navigation")[0];
+      if (!nav || nav.type !== "reload" || location.hash && location.hash !== "#single") return false;
+      var slot = window.__trialSession.getItem(TAB_RESUME);
+      if (!slot || !slot.startsWith(TAB_PREFIX)) return false;
+      var raw = window.__trialLocal.getItem(slot);
+      var doc = JSON.parse(raw);
+      if (!doc || doc.kind !== "pandion-plots-project" || projectValidationError(doc.project) ||
+          !applySnapshot(doc.project)) return false;
+      TAB_SLOT = slot;
+      TAB_COPY = saveTicket();
+      TAB_BYTES = raw;
+      BOOT_RESTORED = true;
+      BOOT_SAVED_AT = doc.project.savedAt;
+      AUTOSAVE_DISPLACED = { at: Date.now(), same: true };
+      AUTOSAVE_HEALTH = "separate";
+      AUTOSAVE_LAST_OK = Date.parse(BOOT_SAVED_AT) || Date.now();
+      AUTOSAVE_DETAIL = "Reopened a separate tab copy. The main autosave is unchanged.";
+      return true;
+    } catch (ignore) { return false; }
+  }
+  function tabSlots() {
+    var items = [];
+    try {
+      var store = window.__trialLocal;
+      for (var i = 0, n = store.length; i < n; i++) {
+        var key = store.key(i);
+        if (key && key.startsWith(TAB_PREFIX)) items.push(key);
+      }
+    } catch (ignored) {}
+    return items;
+  }
+  function tabCopyMenu() {
+    var modal = rescueDialog("Tab copies");
+    modal.note.textContent = "If two tabs work on the same autosave, Pandion keeps separate copies here when space allows. Download a copy and open its .pand file to work on it.";
+    var items = tabSlots();
+    if (!items.length) modal.box.appendChild(mkEl("p", "", "No separate copies in this browser."));
+    items.forEach(function (key) {
+      var saved;
+      try { saved = JSON.parse(window.__trialLocal.getItem(key)).project; }
+      catch (e) { return; }
+      var row = mkEl("section", "rc-copy");
+      row.appendChild(mkEl("strong", "", saved.name || "Project"));
+      row.appendChild(mkEl("span", "", new Date(saved.savedAt).toLocaleString()));
+      var get = mkEl("button", "", "Download .pand");
+      get.type = "button";
+      get.onclick = function () {
+        try {
+          var text = window.__trialLocal.getItem(key);
+          if (!text) throw Error();
+          var file = JSON.parse(text);
+          requestProjectFile(new Blob([text], { type:"application/json" }), tabFilename(file.project));
+          modal.note.textContent = "Download requested. Check the file in Downloads before removing a copy.";
+        } catch (e) { modal.note.textContent = "Could not request this download. Reopen Tab copies and try again."; }
+      };
+      row.appendChild(get);
+      var remove = mkEl("button", "", "Remove");
+      remove.type = "button";
+      remove.onclick = function () {
+        if (!window.confirm("Remove this tab copy from browser storage? Keep a file first. This cannot be undone.")) return;
+        try {
+          var current = JSON.parse(window.__trialLocal.getItem(key));
+          if (current && current.project.savedAt !== saved.savedAt) {
+            modal.note.textContent = "This copy has changed. Reopen Tab copies before removing it.";
+            return;
+          }
+          window.__trialLocal.removeItem(key);
+          if (key === TAB_SLOT) forgetRecovery();
+          row.remove();
+          modal.note.textContent = "Tab copy removed.";
+          modal.close.focus();
+        } catch (e) { modal.note.textContent = "Could not remove this copy."; }
+      };
+      row.appendChild(remove);
+      modal.box.appendChild(row);
+    });
+  }
+
+  // Clearing invalidates earlier writes and pending cosmetic saves. Keep that
+  // choice in force across pagehide, workspace switches and delayed callbacks.
+  function forgetRecovery() {
+    clearReloadRequest();
+    clearRecoveryWarning();
+    CLEAR_TICKET = saveTicket();
+    if (PERSIST_TIMER) window.clearTimeout(PERSIST_TIMER);
+    PERSIST_TIMER = null;
+    PERSIST_PENDING = false;
+    if (BIG_TIMER) window.clearTimeout(BIG_TIMER);
+    BIG_TIMER = null;
+    BIG_PENDING = false;
+    BIG_ACTIVE = false;
+    BIG_DIRTY_ALL = true;
+    BIG_SEEN = null;
+    BIG_TABLE_REF = null;
+    LOCAL_COPY = null;
+    TAB_COPY = null;
+    TAB_SLOT = null;
+    TAB_BYTES = null;
+    LAST_PRIMARY = null;
+    AUTOSAVE_LAST_OK = null;
+    AUTOSAVE_HEALTH = "cleared";
+    AUTOSAVE_DETAIL = "Local recovery was cleared. Your next edit will try to autosave again.";
+    BOOT_RESTORED = false;
+    BOOT_SAVED_AT = null;
+    try { window.__trialSession.removeItem(TAB_RESUME); } catch (ignored) {}
+    updateDocumentState();
+  }
+
+  function requestProjectFile(blob, name) {
+    var a = document.createElement("a");
+    var url = URL.createObjectURL(blob);
+    try {
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+    } finally {
+      a.remove();
+      window.setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    }
+  }
+  function rescueDialog(title) {
+    var modal = mkEl("dialog", "rc-recovery");
+    modal.setAttribute("aria-label", title);
+    var heading = mkEl("div", "rc-recovery-heading");
+    var close = mkEl("button", "", "Close");
+    close.type = "button";
+    close.onclick = function () { modal.close(); };
+    heading.appendChild(mkEl("h2", "", title));
+    heading.appendChild(close);
+    modal.appendChild(heading);
+    var note = mkEl("p");
+    note.setAttribute("role", "status");
+    modal.appendChild(note);
+    modal.onclose = function () {
+      modal.remove();
+      // A toast or menu button can disappear while its dialog is open.
+      if (!document.activeElement || document.activeElement === document.body) {
+        var fallback = el("ps-save");
+        if (!fallback || !fallback.getClientRects().length) fallback = el("ps-narrow-menu");
+        if (fallback) fallback.focus({ preventScroll:true });
+      }
+    };
+    document.body.appendChild(modal);
+    modal.showModal();
+    return { box:modal, note:note, close:close };
+  }
+  async function filesMatch(a, b) {
+    if (a.size !== b.size || !a.size) return false;
+    var chunk = 1024 * 1024;
+    for (var i = 0; i < a.size; i += chunk) {
+      var x = new Uint8Array(await a.slice(i, i + chunk).arrayBuffer());
+      var y = new Uint8Array(await b.slice(i, i + chunk).arrayBuffer());
+      if (x.length !== y.length || x.some(function (v, j) { return v !== y[j]; })) return false;
+    }
+    return true;
+  }
+  function checkProjectFile() {
+    var copy = LAST_DOWNLOAD;
+    if (!copy || !isCurrent(copy.ticket)) {
+      showToast("Use Save project to request a copy of the latest changes first.", true);
+      return;
+    }
+    var modal = rescueDialog("Check your download");
+    modal.note.textContent = "Choose the .pand file from Downloads. Pandion will compare it with this project on your device without opening it.";
+    var input = mkEl("input");
+    input.type = "file";
+    input.accept = ".pand,application/json";
+    input.setAttribute("aria-label", "Downloaded project");
+    input.onchange = async function () {
+      var file = input.files[0];
+      if (!file) return;
+      input.value = "";
+      input.disabled = true;
+      modal.note.textContent = "Checking the file…";
+      try {
+        var match = await filesMatch(file, copy.blob);
+        if (!modal.box.open) return;
+        if (!isCurrent(copy.ticket) || LAST_DOWNLOAD !== copy) {
+          modal.note.textContent = "The project changed. Close this window and save the latest version.";
+        } else if (!match) {
+          modal.note.textContent = "This file differs from the requested copy. Choose the matching file or save again.";
+        } else {
+          clearReloadRequest();
+          clearRecoveryWarning();
+          if (DOWNLOAD_NOTICE) dismissToast(DOWNLOAD_NOTICE);
+          DOWNLOAD_NOTICE = null;
+          flashSaved(copy.ticket, file.name);
+          LAST_DOWNLOAD = null;
+          modal.note.textContent = "Verified. " + file.name + " matches this project.";
+          input.remove();
+          var extra = modal.box.querySelector("textarea") || fallback;
+          extra.remove();
+          modal.close.focus();
+          return;
+        }
+      } catch (e) { modal.note.textContent = "Could not read the file. Choose another file or save again."; }
+      input.disabled = false;
+    };
+    modal.box.appendChild(input);
+    var fallback = mkEl("button", "", "Download blocked? Show project text");
+    fallback.type = "button";
+    fallback.onclick = async function () {
+      if (!isCurrent(copy.ticket)) { modal.note.textContent = "Save the current project again first."; return; }
+      try {
+        var body = await copy.blob.text();
+        var area = mkEl("textarea");
+        area.readOnly = true;
+        area.setAttribute("aria-label", "Full project text");
+        area.value = body;
+        fallback.replaceWith(area);
+        modal.note.textContent = "Copy all the text into a plain text file ending in .pand. It includes the full dataset. Check the file here before closing this tab.";
+        area.focus();
+        area.select();
+      } catch (err) { modal.note.textContent = "Could not read project text. Leave this tab open and try saving again."; }
+    };
+    modal.box.appendChild(fallback);
+    input.focus();
+  }
+  function noteFileRequest(blob, ticket) {
+    if (!isCurrent(ticket)) {
+      showToast("Download requested for an earlier version. Check your Downloads folder.");
+      return;
+    }
+    LAST_DOWNLOAD = { blob:blob, ticket:ticket };
+    if (DOWNLOAD_NOTICE) dismissToast(DOWNLOAD_NOTICE);
+    var needsCopy = unprotectedDraft();
+    clearRecoveryWarning();
+    DOWNLOAD_NOTICE = showActionToast(
+      needsCopy ? "Download requested. Check the .pand file before leaving this tab."
+        : "Download requested. Check your Downloads folder.",
+      "Check file", checkProjectFile, { error:needsCopy, sticky:needsCopy, dismissLabel:"Close" });
+    updateDocumentState();
+  }
+
+  // A refused anchor download can coincide with exhausted local storage. Keep
+  // a small, last-requested copy for a reload of this same tab when possible.
+  // This is never durable enough to turn off the exit prompt. No view-only
+  // project or cleared draft is written to session storage.
+  var TEMP_RELOAD = "psstandalone.unconfirmed-download.v1";
+  function preserveRequestForReload() {
+    if (!LAST_DOWNLOAD || !isCurrent(LAST_DOWNLOAD.ticket) || !unprotectedDraft() ||
+        CLEAR_BUSY || isCurrent(CLEAR_TICKET) || VIEW_ONLY || TOUR_EXAMPLE ||
+        LAST_DOWNLOAD.blob.size > 3500000) return;
+    try {
+      window.__trialSession.setItem(TEMP_RELOAD, projectFileText(projectSnapshot()));
+    } catch (unavailable) {}
+  }
+  function clearReloadRequest() {
+    try { window.__trialSession.removeItem(TEMP_RELOAD); } catch (unavailable) {}
+  }
+  function resumeRequest() {
+    try {
+      var raw = window.__trialSession.getItem(TEMP_RELOAD);
+      if (!raw) return false;
+      clearReloadRequest();
+      var nav = window.performance.getEntriesByType("navigation")[0];
+      if (!nav || nav.type !== "reload" || location.hash && location.hash !== "#single") return false;
+      var doc = JSON.parse(raw);
+      if (!doc || doc.kind !== "pandion-plots-project" || projectValidationError(doc.project) ||
+          !applySnapshot(doc.project)) return false;
+      BOOT_RESTORED = true;
+      BOOT_SAVED_AT = doc.project.savedAt;
+      // A new writer might have taken over between load and reload. Keep
+      // recovered bytes separate until the user has checked a new file.
+      AUTOSAVE_DISPLACED = { at: Date.now(), temporary: true };
+      saveTabCopy();
+      window.setTimeout(function () {
+        showActionToast("Recovered this tab’s unverified download. Save a new file and check it.",
+          "Save my copy", saveProjectFile, {sticky:true, dismissLabel:"Dismiss"});
+      }, 750);
+      return true;
+    } catch (ignore) { return false; }
+  }
+
+  // Restoring snapshots can materialize view defaults and reorder object keys.
+  // Arrays, raw cells, order of charts, annotations and every setting still count.
+  function sameSavedContent(ours, theirs) {
+    function clean(snap) {
+      var ui = Object.assign({}, snap.ui);
+      if (ui.varboxOpen === false) delete ui.varboxOpen;
+      if (ui.sizeviewOpen === false) delete ui.sizeviewOpen;
+      if (ui.pinZoom === "fit") delete ui.pinZoom;
+      return Object.assign({}, snap, {ui:ui, savedAt:null, writer:null});
+    }
+    function equal(a, b) {
+      if (a === b) return true;
+      if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+      if (Array.isArray(a) !== Array.isArray(b)) return false;
+      var keys = Object.keys(a);
+      return keys.length === Object.keys(b).length && keys.every(function (k) {
+        return Object.prototype.hasOwnProperty.call(b, k) && equal(a[k], b[k]);
+      });
+    }
+    return equal(clean(ours), clean(theirs));
+  }
+
+  // Storage events can be delayed in a background tab, especially on file:
+  // URLs. Recheck the saved revision before trusting it on return or exit.
+  function checkRecoveryOwner() {
+    if (VIEW_ONLY || TOUR_EXAMPLE || CLEAR_BUSY || isCurrent(CLEAR_TICKET)) return;
+    try {
+      if (AUTOSAVE_DISPLACED) {
+        if (isCurrent(TAB_COPY) && TAB_SLOT && TAB_BYTES !== window.__trialLocal.getItem(TAB_SLOT))
+          forgetRecovery();
+        return;
+      }
+      if (!LAST_PRIMARY || !LOCAL_COPY || LOCAL_COPY.gen !== PROJECT_GEN || BIG_ACTIVE) return;
+      var now = window.__trialLocal.getItem(PS_SAVE_KEY);
+      if (now === LAST_PRIMARY) return;
+      if (now && BIG_CONFLICT) BIG_CONFLICT({key:PS_SAVE_KEY, newValue:now});
+      else {
+        var marker = window.__trialLocal.getItem(PS_BIG_KEY);
+        if (marker && BIG_CONFLICT) BIG_CONFLICT({key:PS_BIG_KEY, newValue:marker});
+        else forgetRecovery();
+      }
+    } catch (unavailable) {
+      if (localCurrent()) {
+        AUTOSAVE_HEALTH = "error";
+        TAB_COPY = LOCAL_COPY = null;
+        AUTOSAVE_DETAIL = "Cannot verify local storage. Keep this tab open until you check your file.";
+        updateDocumentState();
+      }
+    }
+  }
+
   var PERSIST_WINDOW_MS = 220;
   var PERSIST_TIMER = null;
   var PERSIST_PENDING = false;
@@ -5858,6 +6667,7 @@
     }, PERSIST_WINDOW_MS);
   }
   function persist(markDirty) {
+    if (PROJECT.charts?.length && markDirty !== false) firstChart.refresh(activeChart());
     if (markDirty !== false) PROJECT_REV++;
     persistWrite(true);
     updateDocumentState();
@@ -5911,12 +6721,18 @@
   var AUTOSAVE_DISPLACED = null;   // {at, same} after another tab's save
   function persistWrite(housekeeping) {
     var snap, json;
+    if (BIG_BOOT) return;  // never write the temporary boot sample
     // UX05: the example a tour shows is never written over the project it
     // stands in for, so a reload mid-tour still opens the user's own work.
     if (TOUR_EXAMPLE) return;
     if (VIEW_ONLY) { updateDocumentState(); return; }
-    if (AUTOSAVE_DISPLACED) { updateDocumentState(); return; }
-    // Known not to fit localStorage: the larger store, or, where the browser
+    if (CLEAR_BUSY || isCurrent(CLEAR_TICKET)) { updateDocumentState(); return; }
+    if (AUTOSAVE_DISPLACED) {
+      if (!isCurrent(TAB_COPY)) saveTabCopy();
+      updateDocumentState();
+      return;
+    }
+    // Known not to fit __trialLocal: the larger store, or, where the browser
     // will not open one, the warning (see AUTOSAVE_TOO_BIG).
     if (autosaveTooBigNow() || bigCertainlyTooBig()) {
       if (!AUTOSAVE_TOO_BIG)
@@ -5927,10 +6743,10 @@
       var tooBig = autosaveTooBigDetail();
       var firstTime = AUTOSAVE_DETAIL !== tooBig;
       AUTOSAVE_DETAIL = tooBig;
-      try { window.localStorage.setItem(PS_STALE_KEY, "1"); } catch (eS) {}
+      try { window.__trialLocal.setItem(PS_STALE_KEY, "1"); } catch (eS) {}
       updateDocumentState();
       if (firstTime)
-        showActionToast(tooBig, "Save to a file", function () {
+        RECOVERY_WARNING = showActionToast(tooBig, "Save to a file", function () {
           try { saveProjectFile(); } catch (eF) {}
         }, { error: true, sticky: true, dismissLabel: "Not now" });
       return;
@@ -5940,9 +6756,16 @@
       snap.writer = { tab: TAB_ID, rev: PROJECT_REV };
       json = JSON.stringify(snap);
       LAST_PROJECT_BYTES = json.length;
-      var previous = window.localStorage.getItem(PS_SAVE_KEY);
+      var previous = window.__trialLocal.getItem(PS_SAVE_KEY);
       var recoveredSession = AUTOSAVE_HEALTH === "recovered";
-      window.localStorage.setItem(PS_SAVE_KEY, json);
+      // A second tab can finish a write before its storage event is delivered.
+      if (previous && previous !== LAST_PRIMARY && BIG_CONFLICT) {
+        BIG_CONFLICT({key: PS_SAVE_KEY, newValue: previous});
+        if (AUTOSAVE_DISPLACED) return;
+      }
+      window.__trialLocal.setItem(PS_SAVE_KEY, json);
+      LAST_PRIMARY = json;
+      noteLocalCopy(saveTicket());
       if (previous && previous.length >= BACKUP_MAX_BYTES) {
         LADDER_SKIPPED.backup = previous.length;   // item 15
         ladderWarnOnce();
@@ -5954,14 +6777,14 @@
           if (priorSnapshot && priorSnapshot.table &&
               Array.isArray(priorSnapshot.table.order) &&
               priorSnapshot.table.raw && Array.isArray(priorSnapshot.charts))
-            window.localStorage.setItem(PS_BACKUP_KEY, previous);
+            window.__trialLocal.setItem(PS_BACKUP_KEY, previous);
         }
         catch (backupError) {}
       }
       AUTOSAVE_HEALTH = "ok";
       AUTOSAVE_LAST_OK = Date.now();
       AUTOSAVE_DETAIL = "Local recovery is current";
-      try { window.localStorage.removeItem(PS_STALE_KEY); } catch (e0) {}
+      try { window.__trialLocal.removeItem(PS_STALE_KEY); } catch (e0) {}
       if (BIG_ACTIVE) bigRetire();
       // Recents stay on BOTH edges. They are observable immediately (the
       // start centre lists them, and anything can ask for them straight after
@@ -5971,13 +6794,12 @@
       rememberRecent(snap, json);
       updateDocumentState();
     } catch (e) {
-      AUTOSAVE_HEALTH = "error";
       // The 5k to 12k case already says the useful thing, naming .pand as the
       // copy that does not depend on this browser. At the size where the data
       // is ACTUALLY lost the message degraded to one that named no fix and
       // read as reassurance, so the sentence that would have saved the work
       // only appeared when it was not needed.
-      var quota = /quota/i.test(String(e && (e.name || e.message)));
+      var quota = /quota/i.test(String(e && e.name) + " " + String(e && e.message));
       // A snapshot larger than the room there is can never be written, no
       // matter what else is cleared: remember it, so the next persist does
       // not rebuild it. (A failed stringify of a huge table lands here too:
@@ -5987,9 +6809,16 @@
       var wasTooBig = !!AUTOSAVE_TOO_BIG;
       if ((quota || !json) && chars > AUTOSAVE_ROOM_CHARS && cells)
         AUTOSAVE_TOO_BIG = { cells: cells, chars: chars };
-      // Too large for this store but the browser has a larger one: hand the
-      // project over to it. Not a failure to count or to warn about.
-      if (AUTOSAVE_TOO_BIG && bigAvailable()) { bigPersist(); return; }
+      // Quota is shared. A small project can exhaust it too. Keep trying
+      // ordinary saves for these projects so they return when space frees up.
+      if ((AUTOSAVE_TOO_BIG || (quota && json)) && bigAvailable()) {
+        // Ordinary projects were already serialized as a whole. Save all
+        // columns even for edits that don't pass through the grid history.
+        if (!AUTOSAVE_TOO_BIG) BIG_DIRTY_ALL = true;
+        bigPersist(json && json.length);
+        return;
+      }
+      AUTOSAVE_HEALTH = "error";
       AUTOSAVE_FAILS++;
       var detail = AUTOSAVE_TOO_BIG ? autosaveTooBigDetail() : (quota
         ? "Browser storage is full, so this project is no longer being " +
@@ -6001,14 +6830,14 @@
       // toast on every later edit was noise that taught people to ignore it.
       var news = AUTOSAVE_DETAIL !== detail || (AUTOSAVE_TOO_BIG && !wasTooBig);
       AUTOSAVE_DETAIL = detail;
-      try { window.localStorage.setItem(PS_STALE_KEY, "1"); } catch (e1) {}
+      try { window.__trialLocal.setItem(PS_STALE_KEY, "1"); } catch (e1) {}
       updateDocumentState();
       if (news) {
         if (AUTOSAVE_TOO_BIG)
-          showActionToast(detail, "Save to a file", function () {
+          RECOVERY_WARNING = showActionToast(detail, "Save to a file", function () {
             try { saveProjectFile(); } catch (eS) {}
           }, { error: true, sticky: true, dismissLabel: "Not now" });
-        else showToast(detail, true);
+        else RECOVERY_WARNING = showToast(detail, true);
       }
     }
   }
@@ -6221,7 +7050,8 @@
     // outgoing project's documents.
     DOC_ID_HWM = 0;
     if (!charts.length) { charts = [newChart("Chart 1")]; charts[0].id = "c1"; }
-    PROJECT.charts = charts;
+    var legacyPositions = !Object.prototype.hasOwnProperty.call(s.table, "excluded");
+    PROJECT.charts = legacyPositions ? charts : charts.map(withoutPointPositions);
     layHistoryClear();
     nbHistoryClear();
     chartHistoryClear();
@@ -6267,6 +7097,11 @@
         // The rail folds. The ui rebuild wiped them, the same trap the
         // activeBoard comment above records, so a collapsed chart group or
         // a collapsed Notebook section sprang open on every reload.
+        chartTabGroup: typeof s.ui.chartTabGroup === "string" ? s.ui.chartTabGroup : "",
+        chartGroupOrder: Array.isArray(s.ui.chartGroupOrder) ?
+          s.ui.chartGroupOrder.filter(n => typeof n === "string" && n.trim()) : [],
+        groupVisits: Array.isArray(s.ui.groupVisits) ?
+          s.ui.groupVisits.filter(id => typeof id === "string" && chartById(id)) : [],
         collapsedGroups: uiFoldMap(s.ui.collapsedGroups),
         collapsedBoards: uiFoldMap(s.ui.collapsedBoards)
       };
@@ -6289,40 +7124,51 @@
       columnWidths: dataMap(),
       paneWidths: {}
     };
-    rememberDocument(activeChart());
+    if (legacyPositions) migrateLegacyChartPointExclusions();
+    const restored = PROJECT.ui.chartTabGroup;
+    if (!chartGroups().includes(restored) || !emptyChartGroup()) rememberDocument(activeChart());
     try { splitApply(); } catch (e) {}   // punch list 27: loaded pane widths
     return true;
   }
   function restore() {
+    if (resumeRequest() || resumeTabCopy()) return true;
     var raw = null;
     // A large project lives in the larger store; it is read after boot
     // (bigBootRestore), with the sample standing in under the busy curtain.
     try {
-      var marker = window.localStorage.getItem(PS_BIG_KEY);
-      if (marker && window.indexedDB) {
+      var marker = window.__trialLocal.getItem(PS_BIG_KEY);
+      if (marker && bigAvailable()) {
         BIG_BOOT = JSON.parse(marker) || {};
         return false;
       }
     } catch (eBig) { BIG_BOOT = null; }
     try {
-      raw = window.localStorage.getItem(PS_SAVE_KEY);
+      raw = window.__trialLocal.getItem(PS_SAVE_KEY);
       var s = JSON.parse(raw || "null");
       var ok = applySnapshot(s);
       if (ok) {
         RECOVERY_NOTE = "";
         BOOT_RESTORED = true;
+        LAST_PRIMARY = raw;
+        noteLocalCopy(saveTicket());
+        AUTOSAVE_LAST_OK = Date.parse(s.savedAt) || Date.now();
         BOOT_SAVED_AT = s && s.savedAt ? s.savedAt : null;
         LAST_PROJECT_BYTES = raw ? raw.length : 0;
         return true;
       }
       if (raw) throw new Error("Invalid autosave snapshot");
+      // When the quota left no room for a marker, only the larger store
+      // knows about the last save. A valid ordinary slot always wins.
+      if (bigAvailable()) BIG_BOOT = { probe: true };
       return false;
     } catch (e) {
       try {
-        var backupRaw = window.localStorage.getItem(PS_BACKUP_KEY);
+        var backupRaw = window.__trialLocal.getItem(PS_BACKUP_KEY);
         var backup = JSON.parse(backupRaw || "null");
         if (applySnapshot(backup)) {
           BOOT_RESTORED = true;
+          LAST_PRIMARY = raw;
+          noteLocalCopy(saveTicket());
           BOOT_SAVED_AT = backup && backup.savedAt ? backup.savedAt : null;
           RECOVERY_NOTE = "The newest autosave was unreadable. Pandion Plots recovered the previous local backup.";
           AUTOSAVE_HEALTH = "recovered";
@@ -6374,6 +7220,7 @@
       // people, the ledger ids for the reopen notice (see
       // NUMERICAL_CHANGES). Both additive; old readers ignore them.
       appBuild: APP_BUILD,
+      baseEngine: "3.3.0 (1cd8dee)",
       numericalChanges: _numericalChangeIds(),
       // PS11 (sharing audit, Dec 2026): the saved palettes this
       // project's charts use, not the whole machine library, whose names
@@ -6404,20 +7251,52 @@
     // copy is current a broken autosave is not alarming, so that case reads
     // "Saved to file" rather than shouting.
     var autosaveFailing = AUTOSAVE_HEALTH === "error";
+    if (LAST_DOWNLOAD && !isCurrent(LAST_DOWNLOAD.ticket) && !TOUR_EXAMPLE) {
+      LAST_DOWNLOAD = null;
+      if (DOWNLOAD_NOTICE) dismissToast(DOWNLOAD_NOTICE);
+      DOWNLOAD_NOTICE = null;
+    }
+    if (saveState) {
+      saveState.dataset.protected = unprotectedDraft() ? "false" : "true";
+    }
+    if (CLEAR_BUSY || isCurrent(CLEAR_TICKET)) {
+      if (saveState) saveState.textContent = fileCurrent() ? "Saved to file" : "Only in this tab";
+      if (statusDoc) statusDoc.textContent = fileCurrent() ? "Local recovery cleared. Your file is unchanged." :
+        "Local recovery cleared. Save and check a .pand file before closing.";
+      return;
+    }
     if (VIEW_ONLY) {
       if (saveState) saveState.textContent = FILE_SAVED_REV != null && !dirty ? "Saved to file" : "Not kept on this device";
       if (statusDoc) statusDoc.textContent = "Viewing without keeping a copy: no autosave and no Recent projects entry. Save it to a file to keep it.";
       return;
     }
-    // PS07: displaced by another tab's save is never "Autosaved locally".
     if (AUTOSAVE_DISPLACED) {
-      if (saveState) saveState.textContent = dirty || FILE_SAVED_REV == null ? "Not autosaved \u00b7 another tab" : "Saved to file";
-      if (statusDoc) statusDoc.textContent = "Another tab saved " + (AUTOSAVE_DISPLACED.same ? "this project" : "a different project") +
-        " over this tab's autosave, so this tab has stopped autosaving: its changes are only on this screen. " +
-        "Use File > Save project to keep a copy, or Keep this tab's version.";
-      if (detail) detail.textContent = FILE_LABEL ||
-        (PROJECT.charts.length + (PROJECT.charts.length === 1 ? " document \u00b7 " : " documents \u00b7 ") +
-         (PROJECT.sourceUrl ? "from " + linkHost(PROJECT.sourceUrl) : "local project"));
+      if (saveState) saveState.textContent = fileCurrent() ? "Saved to file" :
+        (localCurrent() ? "Separate tab copy" : "Only in this tab");
+      if (statusDoc) statusDoc.textContent = localCurrent() ? AUTOSAVE_DETAIL :
+        (fileCurrent() ? "Another tab has the local autosave. This file is current." :
+          AUTOSAVE_DETAIL);
+      if (detail) detail.textContent = FILE_LABEL || "Separate tab";
+      return;
+    }
+    if (autosaveFailing && fileCurrent()) {
+      if (saveState) saveState.textContent = "Saved to file";
+      if (statusDoc) statusDoc.textContent = "Your file is current. Local autosave is unavailable.";
+      return;
+    }
+    if (!autosaveFailing && PERSIST_PENDING && !localCurrent()) {
+      if (saveState) saveState.textContent = "Saving locally…";
+      if (statusDoc) statusDoc.textContent = "Updating local recovery…";
+      return;
+    }
+    if (BIG_ACTIVE && (BIG_PENDING || BIG_INFLIGHT) && !autosaveFailing) {
+      if (saveState) saveState.textContent = "Saving locally…";
+      if (statusDoc) statusDoc.textContent = "Updating local recovery…";
+      return;
+    }
+    if (!autosaveFailing && !localCurrent() && !fileCurrent()) {
+      if (saveState) saveState.textContent = "No local copy";
+      if (statusDoc) statusDoc.textContent = "Changes will autosave here when browser storage is available.";
       return;
     }
     var state = autosaveFailing
@@ -6425,7 +7304,7 @@
          : (dirty ? "Modified \u00b7 not autosaved" : "Saved to file"))
       : (FILE_SAVED_REV == null ? "Autosaved locally"
          : (dirty ? "Modified \u00b7 autosaved" : "Saved"));
-    if (saveState) saveState.textContent = state;
+    if (saveState && saveState.textContent !== state) saveState.textContent = state;
     if (statusDoc) {
       // Punch list 37. This slot said the same thing as the app bar's chip in
       // slightly different words ("Autosaved locally" / "Local autosave on"),
@@ -6467,20 +7346,25 @@
   // "Unsaved file changes". saveTicket() is taken with the text; the
   // bookkeeping now runs first and the animation is only decoration.
   function saveTicket() { return { rev: PROJECT_REV, gen: PROJECT_GEN }; }
-  function flashSaved(ticket) {
+  function flashSaved(ticket, verifiedName) {
     if (ticket && ticket.gen !== PROJECT_GEN) return;   // another project now
     FILE_SAVED_REV = ticket ? ticket.rev : PROJECT_REV;
-    FILE_LABEL = FILE_HANDLE && FILE_HANDLE.name
-      ? FILE_HANDLE.name : projectFileName();
+    FILE_LABEL = verifiedName || (FILE_HANDLE && FILE_HANDLE.name
+      ? FILE_HANDLE.name : projectFileName());
     updateDocumentState();
     var b = el("ps-save");
     if (!b || b.__psFlashing) return;
     b.__psFlashing = true;
-    var was = b.textContent;
-    b.textContent = "Saved";
+    var label = b.querySelector("span") || b;
+    var was = label.textContent;
+    b.dataset.pfSaved = "1";
+    label.textContent = "Saved";
+    b.setAttribute("aria-label","Project saved");
     updateDocumentState();
     window.setTimeout(function () {
-      b.textContent = was;
+      label.textContent = was;
+      delete b.dataset.pfSaved;
+      b.setAttribute("aria-label", "Save project");
       b.__psFlashing = false;
       updateDocumentState();
     }, 1200);
@@ -6585,7 +7469,7 @@
         // changes". Cancelling says so quietly; a failure says what failed
         // and offers the way that still works.
         if (e && e.name === "AbortError" && !picked) {
-          showToast("Save cancelled \u00b7 your work is still autosaved here");
+          showToast("Save cancelled. Your project is still open in this tab.");
           return;
         }
         if (ticket.gen === PROJECT_GEN) FILE_HANDLE = null;
@@ -6595,12 +7479,12 @@
           // once and re-pick next time, as before - and now say so.
           saveProjectDownload(text, ticket);
           showToast("Could not write to " + name + " (" + why + "), so a " +
-                    "copy was downloaded instead. Save again to choose where " +
+                    "download was requested. Save again to choose where " +
                     "the project file goes.", true);
           return;
         }
         showActionToast("Could not save " + name + " (" + why + "). Your " +
-          "work is still here and autosaved locally. Save again to choose " +
+          "project is still open. Save again to choose " +
           "another location, or download a copy.", "Download a copy",
           function () { saveProjectDownload(text, ticket); },
           { error: true, sticky: true, dismissLabel: "Dismiss" });
@@ -6622,34 +7506,24 @@
       var blob = new Blob([text], { type: "application/json" });
       if (installedNoDownloads()) {
         handOverFile(blob, projectFileName(), "application/json").then(function () {
-          flashSaved(ticket);
+          noteFileRequest(blob, ticket);
         }, function (e) {
           if (e && e.name === "AbortError") {
-            showToast("Save cancelled \u00b7 your work is still autosaved here");
+            showToast("Save cancelled. Your project is still open in this tab.");
             return;
           }
           showToast(String((e && e.message) || "Could not save the project file."), true);
         });
         return;
       }
-      var a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = projectFileName();
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      window.setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
-      flashSaved(ticket);
+      requestProjectFile(blob, projectFileName());
+      noteFileRequest(blob, ticket);
     } catch (e) {
-      // B15. This whole sequence, flashSaved() included, used to be wrapped
-      // in an empty catch, so a blocked or failed download was
-      // indistinguishable from a save. This is the path Safari and Firefox
-      // take, and the .pand is the only durable copy of the work. The
-      // sandboxed-iframe branch just above already gives an honest fallback,
-      // so the silence here was an inconsistency, not a house style.
-      showToast("Could not save the project file. Your work is still here " +
-                "and still autosaved locally; try Save again, or use " +
-                "File > Save project as.", true);
+      if (blob && isCurrent(ticket)) {
+        LAST_DOWNLOAD = {blob:blob, ticket:ticket};
+        showActionToast("Could not start the download. Keep this tab open.", "Other options",
+          checkProjectFile, {error:true, sticky:true});
+      } else showToast("Could not create the project file. Leave this tab open and try again.", true);
     }
   }
 
@@ -6675,7 +7549,7 @@
     var out = { format: phoneOn() ? "png" : "svg", dpi: 300,
                 background: "shown", pinRecord: true };
     try {
-      var p = JSON.parse(window.localStorage.getItem(PS_EXPORT_PREF_KEY) || "null");
+      var p = JSON.parse(window.__trialLocal.getItem(PS_EXPORT_PREF_KEY) || "null");
       if (p && /^(svg|pdf|png|jpg|tif)$/.test(p.format)) out.format = p.format;
       if (p && [96, 150, 300, 600].indexOf(Number(p.dpi)) !== -1)
         out.dpi = Number(p.dpi);
@@ -6688,7 +7562,7 @@
   function saveExportPrefs() {
     try {
       var bgEl = el("ps-export-bg");
-      window.localStorage.setItem(PS_EXPORT_PREF_KEY, JSON.stringify({
+      window.__trialLocal.setItem(PS_EXPORT_PREF_KEY, JSON.stringify({
         format: selectedExportFormat(),
         dpi: Number(el("ps-export-dpi").value) || 300,
         background: bgEl.__psBeforeForced || bgEl.value || "shown",
@@ -7068,7 +7942,17 @@
     if (!host) return;
     host.classList.remove("ps-toast-top");
     host.style.top = "";
-    if (!TOASTS.length || appWorkspace() !== "pinboard") return;
+    if (!TOASTS.length) return;
+    if (appWorkspace() === "layout") {
+      var stage = document.getElementById("ps-lviewport");
+      if (stage && stage.clientHeight > 0) {
+        var inset = stage.getBoundingClientRect().top + 32;
+        host.classList.add("ps-toast-top");
+        host.style.top = Math.max(8, Math.min(inset, innerHeight - host.offsetHeight - 12)) + "px";
+      }
+      return;
+    }
+    if (appWorkspace() !== "pinboard") return;
     var pane = document.getElementById("ps-pinpane");
     if (!pane || !pane.getBoundingClientRect) return;
     if (!pane.__psToastWired) {
@@ -7304,6 +8188,7 @@
         "export. Choose a lower resolution or SVG.";
     el("ps-export-dims").textContent = note;
     el("ps-export-go").disabled = EXPORT_BUSY || tooLarge;
+    if(pinPins && fxSession)updateFigureFiles(pinPins,fmt,dpi)
     saveExportPrefs();
   }
   function openExporter() {
@@ -7340,7 +8225,7 @@
       // type, because the page already knows when it was kept, what it
       // came from, and what the user wrote about it.
       recField.style.display = "";
-      el("ps-export-record").checked = exportPrefs().pinRecord;
+      el("ps-export-record").checked = fxSession?false:exportPrefs().pinRecord;
     } else {
       var c = activeChart();
       el("ps-export-title").textContent =
@@ -7374,6 +8259,7 @@
     }, 0);
   }
   function exportCurrentWorkspace() {
+    if(window.NR?.active)return window.NR.figures();
     var ws = appWorkspace();
     if (ws === "data") {
       if (!PROJECT.table) { showToast("Import data first"); return; }
@@ -7433,6 +8319,7 @@
     if (EXPORT_BUSY) return;
     EXPORT_PIN_SCOPE = null;
     el("ps-exporter").style.display = "none";
+    if(fxSession){dismissFigureFiles();el("ps-export-go").textContent="Export"}
     shellRefreshPageModal();
     setExportStatus("", false);
     var f = EXPORT_LAST_FOCUS;
@@ -7577,8 +8464,7 @@
     }
     return out;
   }
-  function liveChartSvg() {
-    var host = hostEl();
+  function liveChartSvg(host = hostEl()) {
     var svgs = host ? host.querySelectorAll("svg") : [];
     var best = null, area = 0;
     for (var i = 0; i < svgs.length; i++) {
@@ -7771,21 +8657,21 @@
   function marksMissingIn(svgText) {
     return typeof svgText === "string" && svgText.indexOf("data-gb2-marks-missing") !== -1;
   }
-  function chartExportSourceLive(mode) {
-    var host = hostEl();
+  function chartExportSourceLive(mode, item) {
+    var host = item ? item.host : hostEl();
     if (!host || typeof host.__gb2_serializeSvg !== "function")
       throw new Error("Assign the required variables and draw the chart before exporting.");
     var text = host.__gb2_serializeSvg();
     if (marksMissingIn(text)) throw new Error(MARKS_MISSING_TEXT);
     var doc = parseExportSvg(text);
-    var size = svgRootSize(doc.documentElement, currentExportSize());
+    var size = svgRootSize(doc.documentElement, item ? host.__gb2_chartSize() : currentExportSize());
     // RZ03: the chart's own size (what Sizing set; the engine stamps it on
     // the svg, which a legend dragged past an edge grows beyond; an older
     // engine without the stamp falls back to the svg's size), so the
     // Export dialog can say why a file is bigger than its chart.
     var canvas = { w: size.w, h: size.h };
     try {
-      var liveSv = liveChartSvg();
+      var liveSv = liveChartSvg(host);
       if (liveSv && liveSv.__gb2_chartW > 0 && liveSv.__gb2_chartH > 0)
         canvas = { w: liveSv.__gb2_chartW, h: liveSv.__gb2_chartH };
     } catch (_eCv) {}
@@ -7794,7 +8680,7 @@
     // there) and unioned with the serialized root's own viewBox - the two
     // share the engine's user space. Runs BEFORE the background is added so
     // the paper covers the whole grown figure, not just the old canvas.
-    var grown = exportContentBox(liveChartSvg(),
+    var grown = exportContentBox(liveChartSvg(host),
         doc.documentElement.getAttribute("viewBox"), size.w, size.h);
     if (grown.grown) {
       var vb0 = String(doc.documentElement.getAttribute("viewBox") || "")
@@ -7809,12 +8695,14 @@
       doc.documentElement.setAttribute("width", String(size.w));
       doc.documentElement.setAttribute("height", String(size.h));
     }
-    var bg = effectiveExportBackground(mode, false);
+    var bg = item && mode === "shown" ? (item.payload.chartBackground || "") : effectiveExportBackground(mode, false);
     addSvgBackground(doc, bg, size.w, size.h);
-    var accessibleTitle = exportAccessibleTitle();
-    var accessibleDescription = exportAccessibleDescription();
+    var accessibleTitle = item ? item.chart.name : exportAccessibleTitle();
+    var accessibleDescription = item
+      ? (item.chart.exportDescription || host.__gb2_accessibleDescription?.() || "")
+      : exportAccessibleDescription();
     applySvgAccessibility(doc, accessibleTitle, accessibleDescription);
-    var caption = String((activeChartTab() || {}).caption || "").trim();
+    var caption = String((item ? item.chart : activeChartTab() || {}).caption || "").trim();
     if (!caption) {
       return {
         svg: serializeExportSvg(doc.documentElement),
@@ -9085,7 +9973,7 @@
     });
   }
   function psTiffAssemble(w, h, spp, alpha, dpi, strips, compressed, rowsPerStrip) {
-    var software = "Pandion Plots", i, j;
+    var software = "Pandion Studio", i, j;
     // [tag, type (2 ascii, 3 short, 4 long, 5 rational), values]
     var bits = []; for (i = 0; i < spp; i++) bits.push(8);
     var sizes = []; for (i = 0; i < strips.length; i++) sizes.push(strips[i].length);
@@ -9248,7 +10136,7 @@
   // per effect, a multi-row keep one per comparison), and the same text
   // rides the page as DATA so the rail shows it readable (Sep 21 2026,
   // Torry: keep the ANOVA and several comparisons with the chart).
-  function composeMomentCard(chart, text) {
+  function composeMomentCard(chart, text, reportSource) {
     var w = Math.round(parseFloat(chart.getAttribute("width")) ||
                        chart.getBoundingClientRect().width);
     var h = Math.round(parseFloat(chart.getAttribute("height")) ||
@@ -9360,7 +10248,8 @@
     var totalH = h + pad + cardH + pad;
     var composed =
       '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + totalH +
-      '" viewBox="0 0 ' + w + " " + totalH + '">' +
+      '" viewBox="0 0 ' + w + " " + totalH + '" font-family="' +
+      FONT.replace(/"/g, "&quot;") + '">' +
       "<!-- " + appStamp() + " -->" +
       '<rect x="0" y="0" width="' + w + '" height="' + totalH + '" fill="#ffffff"/>' +
       serializeExportSvg(chartClone) +
@@ -9371,7 +10260,7 @@
       '<rect x="0" y="0" width="3" height="' + cardH + '" fill="#3573bd"/>' +
       parts.join("") + "</g></svg>";
     return { svg: composed, w: w, h: totalH, rings: rings,
-             prov: pinProvenance(chart),
+             prov: pinProvenance(chart,reportSource),
              text: { eyebrow: eyebrow, title: title,
                      body: paragraphs.map(function (runs) {
                        return runs.map(function (r) { return r.t; }).join("");
@@ -9562,6 +10451,10 @@
     var title = rows.length === 1 ? "1 comparison" : rows.length + " comparisons";
     var paragraphs = lines.slice();
     if (tally) paragraphs.push(cellText(tally));
+    // T06: the method in effect (a Tukey pooled t, say, under a Test that
+    // still reads Welch) travels with the kept comparisons.
+    var effective = pane && pane.querySelector("[data-cmp-effective]");
+    if (effective) paragraphs.push(cellText(effective));
     // The sample rule the pairs ran on (PUB-04): complete-case subjects
     // under a correction, values excluded in the data.
     var notes = pane ? pane.querySelectorAll("[data-st-note]") : [];
@@ -9815,11 +10708,19 @@
         var root = doc.documentElement;
         if (!root || root.nodeName.toLowerCase() !== "svg" ||
             root.getAttribute("font-family")) continue;
-        root.setAttribute("font-family", "sans-serif");
+        // Older composites have a typeface on their inner chart and
+        // finding group. A missing outer font is harmless in that case.
         var texts = root.querySelectorAll("text");
-        for (var t = 0; t < texts.length; t++)
-          if (!texts[t].getAttribute("font-family"))
-            texts[t].setAttribute("font-family", "sans-serif");
+        var missing = Array.prototype.some.call(texts, function (item) {
+          for (var node = item; node; node = node.parentElement) {
+            if (node.getAttribute("font-family") ||
+                (node.style && node.style.fontFamily)) return false;
+          }
+          return true;
+        });
+        if (!missing) continue;
+        // A root fallback leaves every more specific font in place.
+        root.setAttribute("font-family", "sans-serif");
         pin.src = pinSvgSrc(serializeExportSvg(root));
         changed = true;
       } catch (e) {}
@@ -9987,7 +10888,7 @@
   // A page that carries statistics of its own: a kept comparison, Omnibus
   // or ticked-rows card.
   function pinCarriesStats(pin) {
-    return !!(pin && (pin.momTitle || pin.momText));
+    return !!(pin && (pin.momTitle || pin.momText || pin.nrSaved));
   }
   // forId describes a chart OTHER than the one on screen, which is what
   // keeping an updated copy of a drifted page needs. Without it this reads
@@ -10068,6 +10969,7 @@
   // "not checked" and heals into a true verdict the next time the source
   // chart renders.
   function pinSourceStatus(pin) {
+    if (pin.nrSaved?.module==="investigation") return {text:"Student wellbeing · Fixed Learning Library example",state:"na"};
     if (!pin.srcChart)
       return { text: "Not recorded (kept before source tracking).",
                state: "na" };
@@ -10089,6 +10991,9 @@
         : { text: name + " - not checked since the last edit. Open " +
             "the chart once to refresh.", state: "stale" };
     if (!pin.srcSig) return statMoved ? analysisChanged : { text: name, state: "na" };
+    if (pin.nrSaved && statMoved) return analysisChanged;
+    if (pin.nrSaved && pinSig(s.svg)!==pin.srcSig)
+      return {text:name+" renders differently from the saved figure. This can happen across browsers. The saved results stay fixed.",state:"changed",drawing:true};
     if (pinSig(s.svg) !== pin.srcSig)
       return { text: name + " - has changed since it was kept.",
                state: "changed" };
@@ -10136,6 +11041,7 @@
     if (t) return t;
     t = String(pin.momTitle || "").trim();
     if (t) return t;
+    if (pin.nrSaved && typeof pin.nrSaved.title==="string")return pin.nrSaved.title;
     if (pin.srcType)
       return pin.srcType + (pin.srcVars ? " \u00b7 " + pin.srcVars : "");
     t = String(pin.srcDesc || "").trim();
@@ -10163,6 +11069,7 @@
   }
   // Go to a page. The Notebook, its section, selected, and on screen.
   function pinReveal(pinId) {
+    window.NR?.reveal(pinId);
     var boards = pinBoards(), owner = null;
     for (var i = 0; i < boards.length; i++)
       for (var j = 0; j < boards[i].pins.length; j++)
@@ -10192,13 +11099,15 @@
   // The one-glance freshness audit of the board's evidence: how much,
   // when, and whether any of it has drifted from its source.
   function pinBoardSummary(pins) {
-    var lo = Infinity, hi = -Infinity, changed = 0, gone = 0, i;
+    var lo = Infinity, hi = -Infinity, changed = 0, drawings = 0, gone = 0, i;
     for (i = 0; i < pins.length; i++) {
       if (pins[i].at) {
         lo = Math.min(lo, pins[i].at);
         hi = Math.max(hi, pins[i].at);
       }
-      var st = pinSourceStatus(pins[i]).state;
+      var verdict = pinSourceStatus(pins[i]);
+      if (verdict.drawing) { drawings++; continue; }
+      var st = verdict.state;
       if (st === "changed") changed++;
       else if (st === "gone") gone++;
     }
@@ -10211,6 +11120,7 @@
     if (changed) s += " " + changed + (changed === 1
       ? " page's source chart has changed since it was kept."
       : " pages' source charts have changed since they were kept.");
+    if (drawings) s += " " + drawings + (drawings===1?" source rendering differs.":" source renderings differ.");
     if (gone) s += " " + gone + (gone === 1
       ? " source chart is no longer in the project."
       : " source charts are no longer in the project.");
@@ -10298,6 +11208,8 @@
     if (extra)
       for (var xk in extra)
         if (extra[xk] != null && extra[xk] !== "") entry[xk] = extra[xk];
+    captureNotebookPage(entry,entry.srcChart?chartById(entry.srcChart):activeChartTab());
+    if(isNotebookExample&&activeChartTab()?.module==='xyplotbuilder')entry.pageTitle=activeChartTab().name
     pins.push(entry);
     nbStep("the keep", function () {
       var k = pins.indexOf(entry);
@@ -10316,6 +11228,9 @@
     syncAll();
     if (appWorkspace() === "pinboard") renderPinboard();
     window.__psKeepLast = { pins: pins.length, board: board.name };
+    if(isNotebookExample)return;
+    if(entry.nrSaved)what="the figure and statistics";
+    else if(!entry.momTitle&&!entry.momText)what="the figure only (statistics unavailable)";
     // VD03: already in the Notebook, there is nothing to open; elsewhere
     // the offer goes once the user arrives there by any route.
     if (appWorkspace() === "pinboard")
@@ -10344,6 +11259,7 @@
   // "Pin to Pinboard" on the chart's own right-click (Torry, Aug 1 2026):
   // just the graph, no stats card - whatever is on it, rings included.
   function pinChartToPinboard(boardId) {
+    settlePendingEdits();
     var host = document.querySelector(".graphbuilder2-host");
     var svgs = host ? host.querySelectorAll("svg") : [];
     var chart = null, area = 0;
@@ -10359,6 +11275,8 @@
     var clone = chart.cloneNode(true);
     stripHoverFromClone(clone);
     stripEditorChromeFromClone(clone);
+    if (chart.matches('#psroot svg:has(~.lv-map)'))
+      clone.querySelectorAll('[data-role="stats-link-halo"]').forEach(el=>el.remove());
     clone.removeAttribute("tabindex");
     clone.removeAttribute("aria-label");
     if (!clone.getAttribute("viewBox"))
@@ -10845,6 +11763,7 @@
     var bgMode = el("ps-export-bg").value || "shown";
     if (format === "jpg") bgMode = "white";
     var base = cleanExportBase(el("ps-export-name").value);
+    if(fxSession)base=base.replace(/\.zip$/i,"")||"figures";
     var filename = base + "." + format;
     el("ps-export-name").value = base;
     saveExportPrefs();
@@ -11020,6 +11939,8 @@
       return { error: invalid };
     }
     var replaced = captureReplacedProject();      // item 13
+    if (guardReplacement(replaced, parsed.snapshot, function () { adoptProject(parsed, fileName); }))
+      return { error:"Project switch deferred" };
     // Before applySnapshot, so the first render already uses the saved
     // correction. The sphericity entry then no longer changes this file's
     // numbers, so the reopen notice leaves it out.
@@ -11116,8 +12037,22 @@
       // not restyle it", which is why migrateSnapshot must not set it.
       roles: roles, options: {}, styleStamp: false })];
     PROJECT.activeChart = "c1";
+    if (id === "campus") trialCampus();
+    if (id === "wellbeing" && window.__rpNewSample) {
+      window.__keptExample=PROJECT.charts[0];
+      window.__rpNewSample=false;
+      var stress=newChart("Chart 2");
+      stress.module="rmplotbuilder";
+      stress.roles=JSON.parse(JSON.stringify(roles));
+      stress.roles.rmplotbuilder.betweenVar=null;
+      stress.styleStamp=true;
+      stress.options.rmplotbuilder={graphType:"line",chartSpec:JSON.stringify({graphType:"line"})};
+      PROJECT.charts.push(stress);
+      PROJECT.activeChart=PROJECT.charts[0].id;
+      window.__gb2_statsTab={cg:"desc",rm:"desc"};
+    }
     PROJECT.ui = { dataOpen: false, workspace: "chart",
-                   lastChart: "c1", lastLayout: null, columnWidths: dataMap() };
+                   lastChart: PROJECT.activeChart, lastLayout: null, columnWidths: dataMap() };
   }
   // Roles set aside by a type change (state audit SI-03, Dec 2026). Changing
   // Post to Nominal took it out of Repeated Measures and the matrix, which
@@ -11411,12 +12346,39 @@
     }
     return out;
   }
+  // Keep the source cell identities in the shell. Never serialize review
+  // details into a figure, project style or a copy of the renderer's spec.
+  var studioReviewCells = new WeakMap();
+  function excludedObservations() {
+    var cells = studioReviewCells.get(LAST_RENDER_PAYLOAD);
+    var table = PROJECT.table;
+    if (!table || !cells) return [];
+    var indexes = caseRowIndex(table);
+    var found = new Map();
+    for (const cell of cells) {
+      // A filtered view can have different row numbers from the Data grid.
+      const row = indexes[cell.caseId];
+      if (row == null || !table.excluded?.[cell.col]?.[row]) continue;
+      found.set(JSON.stringify([cell.caseId, cell.col]), {
+        ...cell, row, value: table.raw[cell.col][row]
+      });
+    }
+    return Array.from(found.values()).sort((a,b) => a.row - b.row);
+  }
+  function includeObservation(caseId, col) {
+    // Recheck the cell against the active chart before a data-wide edit.
+    var cell = excludedObservations().find(c => c.caseId === caseId && c.col === col);
+    return !!cell && gridSetExcludedCells([cell], false, "chart");
+  }
+
   function dataHiddenPoints(payload) {
     var t = activeDataTable(), out = [];
     if (!t || !payload || !Array.isArray(payload.bars)) return out;
     // Nothing is excluded, so nothing can be hidden. This is the common case
     // and it used to walk every plotted value to discover it.
     if (!tableHasExclusions(t)) return out;
+    var reviewCells = [];
+    studioReviewCells.set(payload, reviewCells);
     var rowOf = caseRowIndex(t);
     for (var bi = 0; bi < payload.bars.length; bi++) {
       var bar = payload.bars[bi];
@@ -11428,6 +12390,7 @@
         var col = bar.sourceColumns[vi];
         if (row < 0 || !col || !(t.excluded && t.excluded[col] &&
                                   t.excluded[col][row])) continue;
+        reviewCells.push({caseId:key, col, cat:bar.x, group:bar.group});
         out.push({ cat: bar.x == null ? "" : String(bar.x),
                    group: bar.group == null ? "" : String(bar.group),
                    idx: vi });
@@ -11653,6 +12616,7 @@
     // exclusions into the dataset, so the menu tells this host's truth:
     // Exclude / Include (Torry, Jul 29 2026).
     payload.pointMenuVerb = "exclude";
+    payload.studioShowExcluded = (opts.spec.studioShowExcluded ?? st.studioShowExcluded) === true;
     // Default text sizes scale up 15% here (Torry, Jul 31 2026): the
     // standalone's larger default plot area left the engine's stock sizes
     // reading small. Applied by the engine to DEFAULTS only - any size the
@@ -11855,6 +12819,17 @@
   function hostEl() { return document.getElementById("psroot"); }
   function syncWorkspaceEmpty() {
     var ws = appWorkspace(), empty = el("ps-workspace-empty");
+    const noCharts = ws === "chart" && emptyChartGroup();
+    document.body.classList.toggle("cs-empty",noCharts);
+    if (noCharts) {
+      empty.style.display="flex";
+      el("ps-workspace-empty-icon").innerHTML=RAIL_ICON_CHART_GROUP;
+      el("ps-workspace-empty-title").textContent=chartTabScope();
+      el("ps-workspace-empty-copy").textContent="Expand another group with its arrow, then drag a chart here.";
+      el("ps-workspace-empty-create").textContent="New chart";
+      el("ps-workspace-empty-tour").hidden=true;
+      return;
+    }
     // The Pinboard is document-less BY DESIGN and carries its own empty
     // copy; "No charts yet / Create chart" over it was a category error
     // (Torry's screenshot, Aug 1 2026).
@@ -11938,6 +12913,7 @@
   // capture what is being replaced and offer it straight back.
   function openExampleFromEmptyState(id) {
     var prev = captureReplacedProject();
+    if (guardReplacement(prev, null, function () { openExampleFromEmptyState(id); })) return;
     dataHistoryClear();
     loadSample(id);
     persist(); syncAll(); render();
@@ -12078,6 +13054,8 @@
         (acts[i].link ? "ps-linklike"
          : acts[i].primary ? "ps-btn ps-primary" : "ps-btn") +
         '" id="' + acts[i].id + '">' + escHtml(acts[i].label) + "</button>";
+    var tip = document.getElementById("ps-coach");
+    if (tip && !tip.hidden) { tip.hidden = true; COACH_SHOWN = false; }
     host.innerHTML =
       '<div class="ps-guided-empty">' +
       '<div class="ps-guided-empty-icon" aria-hidden="true">' +
@@ -12174,6 +13152,7 @@
     }
   }
   function renderPinboard() {
+    window.NR?.onSync(appWorkspace(),true);
     syncTabs();
     repairPinFonts();
     var scroll = el("ps-pinscroll");
@@ -12307,7 +13286,7 @@
         var dw = mkEl("span", "ps-pinpage-drift",
           pst.state === "gone" ? "source chart is gone"
           : pst.state === "unverified" ? "statistics not verified"
-          : pst.analysis ? "source analysis has changed"
+          : pst.drawing ? "source rendering differs" : pst.analysis ? "source analysis has changed"
                          : "source chart has changed");
         dw.setAttribute("data-state", pst.state);
         setTip(dw, pst.text);
@@ -12371,6 +13350,7 @@
       pinClearSelection();
     };
     syncPinInspector();
+    window.NR?.render();
   }
   // ---- drag to reorder pages (Aug 2 2026 audit: every other surface
   // in the app drag-reorders, and the PDF's page order follows this
@@ -12579,6 +13559,7 @@
     // called. This is the same figure, later, so both come forward.
     if (pin.note) entry.note = pin.note;
     if (pin.pageTitle) entry.pageTitle = pin.pageTitle;
+    captureNotebookPage(entry,chartById(pin.srcChart));
     board.pins.splice(at + 1, 0, entry);
     var step = nbStep("the updated copy", function () {
       var k = board.pins.indexOf(entry);
@@ -12767,6 +13748,8 @@
   // browser cannot save fourteen files from one click and the numbered
   // names keep page order after unzipping.
   function pinsForScope(scope) {
+    if(scope?.kind==="selected")return scope.pins
+    if(scope?.kind==="active"&&scope.board)return scope.board.pins
     if (!scope) return [];
     if (scope.kind === "page")
       return allPins().filter(function (e) {
@@ -12808,6 +13791,11 @@
     return pins[0];
   }
   function openPinExporter(scope) {
+    if(window.NR && scope.kind==="page"){
+      const entry=allPins().find(x=>x.pin.id===scope.pinId)
+      if(entry)return openFigureFiles(entry.pin)
+      return
+    }
     if (EXPORT_BUSY) return;
     EXPORT_PIN_SCOPE = scope;
     openExporter();
@@ -12821,9 +13809,9 @@
   function pinExportBase(scope) {
     var base = (PROJECT.name || "pandion")
       .replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-") || "pandion";
-    var slug = scope.kind === "page" ? "page"
+    var slug = scope.kind==="selected" ? "figures" : scope.kind === "page" ? "page"
       : scope.kind === "all" || pinBoards().length < 2 ? "notebook"
-      : (pinSlugify(activePinBoard().name) || "board");
+      : (pinSlugify((scope.board||activePinBoard()).name) || "board");
     return cleanExportBase(base + "-" + slug);
   }
   function dataUriBytes(uri) {
@@ -12929,7 +13917,7 @@
       src.push(pin.srcType ? pin.srcType + " \u00b7 " + pin.srcDesc
                            : pin.srcDesc);
     if (st.state === "changed")
-      src.push(st.analysis
+      src.push(st.drawing ? "the source rendering differs from this saved figure" : st.analysis
         ? "the data or analysis settings of the source chart have changed since this page was kept; these results may no longer match it"
         : "the source chart has changed since this page was kept");
     else if (st.state === "gone")
@@ -13022,7 +14010,7 @@
     var svgText = pinSvgText(pin);
     if (!svgText)
       return dataUriBytes(pin.src).then(function (bytes) {
-        return { ext: "png", bytes: bytes };
+        return { ext: bitmapFormat(pin), bytes: bytes };
       });
     var made = pinExportSvg(pin, rec);
     if (format === "svg")
@@ -13030,11 +14018,11 @@
         bytes: new TextEncoder().encode(
           '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n' +
           made.svg) });
-    var mime = format === "jpg" ? "image/jpeg" : "image/png";
+    var mime = exportMime(format);
     return rasterizeExport({ svg: made.svg, w: made.w, h: made.h }, mime, dpi)
       .then(function (out) { return out.blob.arrayBuffer(); })
       .then(function (buf) {
-        return { ext: format === "jpg" ? "jpg" : "png",
+        return { ext: format,
                  bytes: new Uint8Array(buf) };
       });
   }
@@ -13042,7 +14030,7 @@
   // browser's sort keeps it; entire-notebook exports across several
   // sections prefix each page with its section.
   function pinEntryNames(scope, pins) {
-    var multi = scope.kind === "all" && pinBoards().filter(function (b) {
+    var multi = (scope.kind === "all"||scope.kind==="selected") && pinBoards().filter(function (b) {
       return b.pins.length; }).length > 1;
     var owners = null;
     if (multi) {
@@ -13116,7 +14104,7 @@
         if (made && rec) description += "\n" + pinRecordBlocks(pin, rec).map(function (b) {
           return b.text;
         }).join("\n");
-        else if (!made && pin.note) description += "\n" + pin.note;
+        else if (!made && rec && pin.note) description += "\n" + pin.note;
         return drawFigure(description, function () {
           if (sdoc) {
             normalizePdfFonts(sdoc.documentElement);
@@ -13126,7 +14114,7 @@
               { x: 0, y: 0, width: d.w, height: d.h,
                 loadExternalStyleSheets: false });
           }
-          pdf.addImage(pin.src, "PNG", 0, 0, d.w, d.h);
+          pdf.addImage(pin.src, bitmapFormat(pin)==="jpg"?"JPEG":"PNG", 0, 0, d.w, d.h);
           return null;
         });
       });
@@ -13185,8 +14173,10 @@
     function done(filename, tail) {
       EXPORT_BUSY = false;
       el("ps-export-go").textContent = "Export";
+      const feedback=fxSession?.notifyPreview
       closeExporter();
-      showToast(exportedNotice(filename, tail));
+      if(feedback)feedback(exportedNotice(filename, tail))
+      else showToast(exportedNotice(filename, tail));
     }
     function fail(e) {
       EXPORT_BUSY = false;
@@ -13224,7 +14214,7 @@
         setExportStatus("Choose where to save " + oneName + "...", false);
         return saveExportBlob(blob, oneName, f.ext).then(function () {
           done(oneName, f.ext !== format && format === "svg"
-            ? " - this page was kept as a bitmap, so it saves as PNG."
+            ? " - this page keeps its original bitmap format."
             : "");
         });
       }).catch(fail);
@@ -13240,7 +14230,7 @@
           pins.length + "...", false);
         return pinFileBytes(pin, format, dpi, recs && recs[idx])
           .then(function (f) {
-          if (f.ext === "png" && format !== "png") bitmapN++;
+          if (f.ext!==format) bitmapN++;
           entries.push({ name: names[idx] + "." + f.ext, data: f.bytes });
         });
       });
@@ -13258,7 +14248,7 @@
       setExportStatus("Choose where to save " + zipName + "...", false);
       return saveExportBlob(blob, zipName, "zip").then(function () {
         done(zipName, " - " + pins.length + " pages" +
-          (bitmapN ? ", " + bitmapN + " kept as bitmap ride as PNG" : "") +
+          (bitmapN ? ", " + bitmapN + " saved in the original bitmap format" : "") +
           ".");
       });
     }).catch(fail);
@@ -13485,94 +14475,80 @@
     }
     try { RECON_BIN_PIN = null; } catch (e5) {}
   }
-  // B3. The engine keeps ONE undo stack under ONE fixed localStorage key,
-  // and switchChart never partitioned it: style chart A, switch to B, press
-  // Cmd+Z, and A's old value lands on B and persists (the engine's own
-  // foreign-key guard does not bound it, because both charts clone the same
-  // ~554-key template). The engine documents this as a known trade-off
-  // because "a proper per-analysis id would need a stable identifier jamovi
-  // does not currently expose" - but the standalone HAS one, so the shell
-  // supplies it here without touching the engine: the canonical keys are
-  // swapped to the document being rendered, per-document copies parked
-  // beside them.
-  //
-  // Writing the EMPTY payload rather than REMOVING the key is load-bearing:
-  // _undoRestore early-returns on a missing value, which would leave the
-  // previous document's in-memory stack live and reintroduce the bug for any
-  // chart that has no history of its own yet.
-  var ENGINE_LS_DOC = null;
-  var ENGINE_LS_EMPTY = {
-    "graphbuilder2.undo.v2": '{"stack":[],"redo":[],"keys":[]}',
-    "graphbuilder2.inspector.v1": "[]"
-  };
-  var ENGINE_LS_KEYS = Object.keys(ENGINE_LS_EMPTY);
-  function engineDocKey(docId, key) {
-    return "psstandalone.engine." + key + "." + docId;
-  }
-  function syncEngineDocState() {
-    var doc = activeChartTab();
-    var id = doc ? doc.id : null;
-    if (!id || id === ENGINE_LS_DOC) return;
-    var ls = null;
-    try { ls = window.localStorage; } catch (e) { ls = null; }
-    if (!ls) { ENGINE_LS_DOC = id; return; }
-    try {
-      for (var i = 0; i < ENGINE_LS_KEYS.length; i++) {
-        var k = ENGINE_LS_KEYS[i];
-        var live = ls.getItem(k);
-        if (ENGINE_LS_DOC) {
-          // park the outgoing document's state
-          if (live == null) ls.removeItem(engineDocKey(ENGINE_LS_DOC, k));
-          else ls.setItem(engineDocKey(ENGINE_LS_DOC, k), live);
+  // Per-chart UI state. Reopening a project starts new sessions even
+  // when its chart IDs happen to match those in another open tab.
+  var editorSessions = new WeakMap();
+  // The controls edit one live chart. The shell can edit several at once.
+  // Keep their relative order with the history entries, not the time of
+  // the latest setOption echo (which can arrive after an Undo).
+  let chartStep=0;
+  function chartHistoryBuffer(){
+    const session=chartEditorSession();
+    if(session.history)return session.history;
+    const past=[],future=[];
+    return session.history={
+      snapshot:null,
+      syncButtons:syncPasteHistory,
+      rebuild(){
+        settlePendingEdits();
+        window.__gb2_lastRenderedHash=null;
+        render();
+      },
+      record(){
+        past.push(++chartStep);
+        future.length=0;
+        if(CHART_OPS_REDO.length && Date.now()>=AUTO_APPLY_QUIET_UNTIL){
+          CHART_OPS_REDO.length=0;
+          syncPasteHistory();
         }
-        var mine = ls.getItem(engineDocKey(id, k));
-        if (mine == null && !ENGINE_LS_DOC && live != null) {
-          // First sync of the session: a stack left by an earlier build (or
-          // an earlier session) is unattributed, so it is adopted by the
-          // first document rendered rather than thrown away.
-          mine = live;
-        }
-        ls.setItem(k, mine == null ? ENGINE_LS_EMPTY[k] : mine);
+      },
+      travel(back){
+        const [from,to]=back?[past,future]:[future,past];
+        to.push(from.pop());
+      },
+      next(back){return (back?past:future).at(-1)},
+      save(stack,redo,keys){
+        // The engine bounds each tail by size and count. Keep the same
+        // suffix of step numbers when it drops an old snapshot.
+        if(past.length>stack.length)past.splice(0,past.length-stack.length);
+        if(future.length>redo.length)future.splice(0,future.length-redo.length);
+        this.snapshot=JSON.stringify({stack,redo,keys});
+      },
+      discardRedo(){
+        if(!future.length)return;
+        future.length=0;
+        const packed=JSON.parse(this.snapshot);
+        packed.redo=[];
+        this.snapshot=JSON.stringify(packed);
       }
-    } catch (e) {}
-    // The LS swap above is HALF of the per-document boundary; these
-    // WINDOW-side transients are the other half. In jamovi every analysis
-    // renders in its own iframe, so the engine's echo-absorbing pins
-    // (pendingOpts / recentCommits / localOptCommits), its render hash and
-    // its inline-typing buffer are per-document by construction; here every
-    // document shares one window. A pin from doc A's edit - chartSpec
-    // carries the WHOLE style blob - overlaid A's annotations, labels and
-    // colors onto a fresh doc B rendered inside the pin window (Torry's
-    // report, Jul 27 2026, reproduced end to end). Pending edits were
-    // drained to their own document at the switch sites; whatever remains
-    // here belongs to a document this window no longer hosts.
+    };
+  }
+
+  function chartEditorSession() {
+    var chart = activeChartTab();
+    if (!chart) return {};
+    if (!editorSessions.has(chart)) editorSessions.set(chart, {});
+    return editorSessions.get(chart);
+  }
+  var mountedChart = null;
+  function syncEngineDocState() {
+    const doc=activeChartTab();
+    if(!doc || mountedChart===doc)return;
+    // The renderer still shares transient edit buffers across mounts.
     try { window.__gb2_pendingOpts = {}; } catch (e) {}
     try { window.__gb2_recentCommits = {}; } catch (e) {}
     try { window.__gb2_localOptCommits = {}; } catch (e) {}
     try { window.__gb2_lastRenderedHash = null; } catch (e) {}
     try { window.__gb2_textData = null; } catch (e) {}
-    ENGINE_LS_DOC = id;
+    mountedChart=doc;
   }
   function clearAllEngineDocState() {
-    try {
-      var ls = window.localStorage, doomed = [];
-      for (var i = 0; i < ls.length; i++) {
-        var k = ls.key(i);
-        if (k && k.indexOf("psstandalone.engine.") === 0) doomed.push(k);
-      }
-      for (i = 0; i < doomed.length; i++) ls.removeItem(doomed[i]);
-      for (i = 0; i < ENGINE_LS_KEYS.length; i++)
-        ls.setItem(ENGINE_LS_KEYS[i], ENGINE_LS_EMPTY[ENGINE_LS_KEYS[i]]);
-    } catch (e) {}
-    ENGINE_LS_DOC = null;
+    editorSessions=new WeakMap();
+    mountedChart=null;
     dropAllEngineGuards();
   }
   function forgetEngineDocState(docId) {
-    try {
-      for (var i = 0; i < ENGINE_LS_KEYS.length; i++)
-        window.localStorage.removeItem(engineDocKey(docId, ENGINE_LS_KEYS[i]));
-    } catch (e) {}
-    if (ENGINE_LS_DOC === docId) ENGINE_LS_DOC = null;
+    if(mountedChart?.id===docId)mountedChart=null;
   }
   // Punch list 22. One card served two completely different readers. A
   // developer running the dev page from a moved folder needs the build
@@ -13630,23 +14606,23 @@
   //
   // One shot, ever: shown after a chart has actually DRAWN (a placeholder has
   // nothing to point at), never over the start centre, and remembered in
-  // localStorage so it cannot become nagging. Anchored under the chart's own
+  // __trialLocal so it cannot become nagging. Anchored under the chart's own
   // toolbar, which is where the eye already is.
   var COACH_SHOWN = false;
   function coachSeen() {
-    try { return window.localStorage.getItem(PS_COACH_KEY) === "1"; }
+    try { return window.__trialLocal.getItem(PS_COACH_KEY) === "1"; }
     catch (e) { return true; }   // no storage: never nag rather than always
   }
   function coachDismiss() {
     var c = document.getElementById("ps-coach");
-    if (c) c.hidden = true;
-    try { window.localStorage.setItem(PS_COACH_KEY, "1"); } catch (e) {}
+    if (c) { c.hidden = true; c.__psStepAside = false; }
+    try { window.__trialLocal.setItem(PS_COACH_KEY, "1"); } catch (e) {}
   }
   function coachPlace() {
     var c = document.getElementById("ps-coach");
     var host = hostEl();
     if (!c || c.hidden || !host) return;
-    var svg = host.querySelector("svg");
+    var svg = host.querySelector('svg[data-role="gb2-chart-svg"]');
     var box = (svg || host).getBoundingClientRect();
     var w = c.offsetWidth || 300;
     var left = Math.max(10, Math.min(box.left + 26,
@@ -13715,7 +14691,7 @@
     if (welcome && welcome.style.display !== "none" &&
         (!cs || cs.display !== "none")) return;
     var host = hostEl();
-    if (!host || !host.querySelector("svg")) return;   // nothing to point at
+    if (!host || !host.querySelector('svg[data-role="gb2-chart-svg"]')) return;
     if (appWorkspace() !== "chart") return;
     COACH_SHOWN = true;
     var c = document.getElementById("ps-coach");
@@ -13841,6 +14817,7 @@
           delete window.__gb2_pendingOpts.xyBinCount;
       } catch (e) {}
       RECON_BIN_PIN = null;
+      firstChart.summary(null);
       showMessage(built.placeholder, built.fix);
       if (appWorkspace() === "chart") {
         el("ps-status-context").textContent = chartStatusText(activeChartTab());
@@ -13907,7 +14884,19 @@
     try { buildDebugOverlay(); } catch (e) {}   // t4-16, if it is switched on
     try { engineGuardsFollowChart(activeChartTab()); } catch (e) {}
     try {
-      window.GraphBuilder2.render("psroot", built.payload);
+
+      var intervalShot;
+      try {
+        if (!SNAPSHOT_PASS && appWorkspace() === "chart" && window.studioFormatWidget?.intervalPending) {
+          try { intervalShot = window.studioFormatWidget.captureInterval(built.payload); }
+          catch (motionError) { window.__gb2_statMorph = null; }
+        }
+        window.GraphBuilder2.render("psroot", built.payload);
+      } finally {
+        if (intervalShot && window.__gb2_statMorph === intervalShot)
+          window.__gb2_statMorph = null;
+      }
+      firstChart.summary(built.payload);
       window.setTimeout(dockChartZoomInToolbar, 0);
     }
     catch (e) {
@@ -14150,7 +15139,7 @@
   // resolve into some other svg and paint nothing.
   function svgSelfContainedClone(best, pre) {
     var w = best.clientWidth, hgt = best.clientHeight;
-    var clone = best.cloneNode(true);
+    var clone = (best.__studioIntervalRest || best).cloneNode(true);
     var kill = clone.querySelectorAll(SNAP_STRIP + "," + SNAP_STRIP_TRANSIENT);
     for (var k = 0; k < kill.length; k++)
       if (kill[k].parentNode) kill[k].parentNode.removeChild(kill[k]);
@@ -14595,7 +15584,6 @@
     }
     retype(PROJECT.table);
     CHART_SNAPS = {};
-    persist(false);
   }
   function clearStandalonePointPositions(nextSpec) {
     var store = optionsFor(curModule());
@@ -14709,7 +15697,7 @@
   // The standalone mirrors those interpreters here, verb for verb, so
   // the engine's save / rename / delete / set-default surfaces persist
   // instead of silently losing work on reload: libraries live in
-  // localStorage (the machine library, jamovi's config-dir analog),
+  // __trialLocal (the machine library, jamovi's config-dir analog),
   // ride .pand files as a snapshot (missing names import on open), and
   // feed back through the same payload keys. Actions carry the same
   // guards as R: machineId equality + a strictly increasing per-library
@@ -14738,7 +15726,7 @@
   var LIB_SAVE_FAILED = false;
   function saveLibrariesNow() {
     try {
-      window.localStorage.setItem(PS_LIB_KEY, JSON.stringify(PS_LIBS));
+      window.__trialLocal.setItem(PS_LIB_KEY, JSON.stringify(PS_LIBS));
       LIB_SAVE_FAILED = false;
     } catch (e) {
       // B16. The catch was empty and PS_LIBS is read once at boot, so a
@@ -14758,7 +15746,7 @@
   }
   var PS_LIBS = (function () {
     var raw = null;
-    try { raw = JSON.parse(window.localStorage.getItem(PS_LIB_KEY)); }
+    try { raw = JSON.parse(window.__trialLocal.getItem(PS_LIB_KEY)); }
     catch (e) {}
     var libs = normalizeLibraries(raw);
     return libs;
@@ -15056,7 +16044,7 @@
   function engineAddOverlay(kind) {
     var host = hostEl();
     if (!host) return false;
-    var plus = host.querySelector('button[aria-label="Add to chart"]');
+    var plus = host.querySelector('button[aria-label="Add to chart"],[data-role="annotate-trigger"]');
     if (!plus) return false;
     plus.click();
     var item = host.querySelector('[data-kind="' + kind + '"]') ||
@@ -15204,8 +16192,18 @@
     document.addEventListener("pointercancel", end, true);
     window.addEventListener("blur", end);
   })();
+  function studioEditorActive() {
+    var search = document.querySelector('[data-role="setting-search"]');
+    if (search && (search.hasAttribute('data-finding') || search.getClientRects().length)) return true;
+    var field = document.activeElement;
+    // Hold only text being composed. Color codes and other live style inputs
+    // need the echo to update dependent marks, including automatic contrast.
+    return !!field && field.matches(
+      '#sf-home .sf-axis input, #ps-engine-dock [data-bf="ax-Name"], ' +
+      '#ps-engine-dock [data-field="text-content"], .graphbuilder2-host [data-field="text-content"]');
+  }
   function renderWhenEditorIdle() {
-    if (document.querySelector(
+    if (studioEditorActive() || document.querySelector(
           'textarea[data-role="inline-text-editor"]')) {
       echoTimer = window.setTimeout(renderWhenEditorIdle, 300);
       return;
@@ -15285,7 +16283,10 @@
     if (Date.now() >= ENGINE_REPLAY_UNTIL &&
         Date.now() >= AUTO_APPLY_QUIET_UNTIL) {
       CHART_USER_AT = Date.now();
-      CHART_OPS_REDO.length = 0;
+      if (CHART_OPS_REDO.length) {
+        CHART_OPS_REDO.length = 0;
+        syncPasteHistory();
+      }
     }
     // Library actions are ONE-SHOT (never stored as options): interpret
     // the verb into the machine library, then let the ordinary echo
@@ -15311,10 +16312,18 @@
     }
     if (key === "hiddenPoints" && Array.isArray(value) &&
         bridgeChartPointExclusions(value)) return;
+    if (key === "hiddenPoints" && projectsPointPositions(curModule()) && Array.isArray(value))
+      value = [];
     if (key === "chartSpec" && typeof value === "string") {
       var incomingSpec = parseSpec(value);
       if (Array.isArray(incomingSpec.hiddenPoints) &&
           bridgeChartPointExclusions(incomingSpec.hiddenPoints, incomingSpec)) return;
+      // The renderer sent back the same indices alongside a style edit.
+      if (projectsPointPositions(curModule()) && Array.isArray(incomingSpec.hiddenPoints) &&
+          incomingSpec.hiddenPoints.length) {
+        incomingSpec.hiddenPoints = [];
+        value = JSON.stringify(incomingSpec);
+      }
     }
     // AFTER the store write, not before: the notice re-syncs the inspector,
     // and the size row now reports the size in force - which it reads back
@@ -15330,7 +16339,7 @@
     if (NO_ECHO_KEYS[key]) harvestOverlayArrays();
     if (NO_ECHO_KEYS[key] && !echoTimer) return;
     if (echoTimer) window.clearTimeout(echoTimer);
-    echoTimer = window.setTimeout(renderWhenEditorIdle, ECHO_MS);
+    echoTimer = window.setTimeout(renderWhenEditorIdle, window.studioFormatWidget?.intervalPending ? 0 : ECHO_MS);
   };
 
   // ================================================================ UI
@@ -15358,7 +16367,7 @@
   // (534px table + 49px panel chrome), and a hand drag may as well reach
   // the same width. splitMetrics still floors the chart pane at 320px.
   var SPLIT_BOUNDS = { rail: [150, 380], inspector: [240, 640] };
-  var SPLIT_DEFAULT = { rail: 205, inspector: 330 };
+  var SPLIT_DEFAULT = { rail: 209, inspector: 316 };
   var SPLIT_VAR = { rail: "--ps-rail-w", inspector: "--ps-insp-w" };
   var SPLIT_DRAG = null;
   // Statistics gets reading width while it is open beside the chart
@@ -15402,7 +16411,10 @@
     // 2026); a width the user dragged still wins. Set here, not in the
     // stylesheet: splitApply writes the custom property inline.
     var preferred = Number(splitWidths()[key]) ||
-      ((key === "inspector" && panelDockWanted()) ? 380 : SPLIT_DEFAULT[key]);
+      ((key === "inspector" && panelDockWanted()) ? 316 : SPLIT_DEFAULT[key]);
+    if (!splitWidths()[key] && total>=1025 && total<1220) {
+      preferred=Math.min(preferred,(key==='rail'?182:305)+Math.floor((total-1025)*0.30));
+    }
     if (key === "inspector" && STATS_WIDE != null) preferred = Math.max(preferred, STATS_WIDE);
     return {
       min: b[0],
@@ -15664,6 +16676,7 @@
       if (!op || !trig) return;
       var opR = op.getBoundingClientRect();
       var tR = trig.getBoundingClientRect();
+      fly.style.marginTop = Math.round(tR.bottom - opR.top) + "px";
       var left = tR.left - opR.left;
       // Keep it on screen: if aligning would push the menu past the right
       // edge of the workspace, slide it back just far enough.
@@ -15678,6 +16691,7 @@
     var zHost = hostEl();
     var zWas = zHost ? zHost.style.zoom : "";
     applyViewZoomCore();
+    window.studioExplain?.syncPosition?.();
     // The touch text floor measured its sizes under the old zoom.
     try {
       if (zHost && zHost.style.zoom !== zWas) touchFloorRecheck(zHost);
@@ -15704,6 +16718,7 @@
       ctools.classList.toggle("ps-ct-tight",
         !!ctPane && ctPane.clientWidth < 360);
     }
+    host.style.removeProperty("--pf-pad");
     var mode = doc.viewZoom == null ? "fit" : doc.viewZoom;
     var S = 1;
     var fitGrew = false;
@@ -15729,7 +16744,7 @@
           ? Math.min(availW / logical,
                      (availH > 40 && logicalH > 0) ? availH / logicalH : 1)
           : 1;
-        S = dockPanelBelow() ? Math.min(1, fitS) : Math.min(1.5, fitS);
+        S = Math.min(1, fitS); // Match the reference trial at Fit. Explicit zoom still allows enlargement.
         fitGrew = S > 1;
       }
     } else {
@@ -15830,7 +16845,8 @@
       };
       for (var gp = 0; grewPane && gp < 6 && S > 0.35; gp++) {
         var oX = grewPane.scrollWidth - grewPane.clientWidth;
-        var oY = grewPane.scrollHeight - grewPane.clientHeight;
+        var slExtra = el("sl-details");
+        var oY = grewPane.scrollHeight - grewPane.clientHeight - (slExtra ? slExtra.offsetHeight : 0);
         if (oX <= 1 && oY <= 1) break;
         var cut = Math.max(oX > 1 && gw > 0 ? (oX + 2) / gw : 0,
                            oY > 1 && gh > 0 ? (oY + 2) / gh : 0);
@@ -15898,6 +16914,17 @@
       ? Math.round(S * 100) + "%" : "";
     var sel = el("ps-chart-zoom");
     if (sel) zoomSelectShowValue(sel, mode);
+    // Share unused vertical space around the plot. Keep the chart's native scale and the toolbar position.
+    if(mode==="fit" && document.body.classList.contains("pd-desktop") && !document.body.classList.contains("pd-full")){
+      var pfPane=el("ps-main-workspace"),pfCard=el("ps-workcard");
+      if(pfPane && pfCard && pfCard.offsetHeight && host.querySelector('svg[data-role="gb2-chart-svg"]')){
+        var detailBlock=el("sl-details");
+        var pfFree=pfPane.clientHeight+(detailBlock?detailBlock.offsetHeight:0) - (pfCard.getBoundingClientRect().bottom-pfPane.getBoundingClientRect().top+pfPane.scrollTop) - parseFloat(getComputedStyle(pfPane).paddingBottom) - 6;
+        var pfZoom=parseFloat(host.style.zoom)||1;
+        if(detailBlock&&!detailBlock.hidden)host.style.setProperty("--sl-need",Math.ceil(detailBlock.offsetHeight/pfZoom)+"px");
+        if(pfFree>=4) host.style.setProperty("--pf-pad", Math.floor(pfFree*0.49/pfZoom)+"px");
+      }
+    }
     // Last: an open dropdown must follow the zoom it just settled on.
     syncFlyoutPositions();
   }
@@ -15925,6 +16952,7 @@
     if (String(sel.value) !== want) sel.value = want;
   }
   function setViewZoom(value) {
+    cancelWheelZoom();
     var doc = activeChartTab();
     if (!doc || isLayoutTab(doc)) return;
     doc.viewZoom = value === "fit" ? "fit" : (Number(value) || 1);
@@ -15958,6 +16986,11 @@
   // many small deltas ride the same animator and feel as direct as
   // before; a notched mouse now glides instead of stepping.
   var WHEEL_ANIM = null;   // {key, target, lo, hi, get, apply, raf}
+  function cancelWheelZoom() {
+    if (WHEEL_ANIM && WHEEL_ANIM.raf != null)
+      window.cancelAnimationFrame(WHEEL_ANIM.raf);
+    WHEEL_ANIM = null;
+  }
   function wheelAnimStep() {
     var a = WHEEL_ANIM;
     if (!a) return;
@@ -16007,7 +17040,7 @@
       var chX = e.clientX, chY = e.clientY;
       wheelZoomTo({
         key: "chart:" + doc.id, lo: 0.35, hi: 2,
-        live: function () { return appWorkspace() === "chart"; },
+        live: function () { return appWorkspace() === "chart" && activeChartTab() === doc; },
         get: function () { return parseFloat(host.style.zoom) || 1; },
         apply: function (cur, next) {
           var rect = host.getBoundingClientRect();
@@ -16029,12 +17062,13 @@
             e.target.closest("#ps-pinpane"))) return;
       e.preventDefault();
       var pCy = 0;
+      var pinProject = PROJECT;
       var pScroller = el("ps-main-workspace");
       if (pScroller)
         pCy = e.clientY - pScroller.getBoundingClientRect().top;
       wheelZoomTo({
         key: "pinboard", lo: 0.5, hi: 2,
-        live: function () { return appWorkspace() === "pinboard"; },
+        live: function () { return appWorkspace() === "pinboard" && PROJECT === pinProject; },
         get: function () {
           var pz = PROJECT.ui && PROJECT.ui.pinZoom != null
             ? PROJECT.ui.pinZoom : "fit";
@@ -16072,7 +17106,7 @@
       }
       wheelZoomTo({
         key: "layout:" + ldoc.id, lo: 0.25, hi: 2,
-        live: function () { return appWorkspace() === "layout"; },
+        live: function () { return appWorkspace() === "layout" && activeChart() === ldoc; },
         get: function () { return layZoom(); },
         apply: function (cur, next) {
           layView().zoom = next;
@@ -17266,6 +18300,60 @@
     }
     return pick;
   }
+  // Role selection rebuilds the slots, including the open variable picker.
+  // Transfer position only to a replacement for the same chart and role.
+  function rememberRolePicker(wrap, focused) {
+    if (!ROLE_PICKER_OPEN) return null;
+    var pick = wrap.querySelector(".ps-role-picker");
+    if (!pick || !pick.clientHeight ||
+        pick.closest(".ps-role-card").dataset.roleKey !== ROLE_PICKER_OPEN ||
+        pick.__roleOwner !== activeChartTab() || pick.__roleModule !== curModule()) return null;
+    return {
+      scroll: pick.scrollTop,
+      top: pick.getBoundingClientRect().top,
+      column: pick.contains(focused) ? focused.getAttribute("data-col") : null,
+      clear: pick.contains(focused) && focused.classList.contains("ps-role-picker-clear")
+    };
+  }
+
+  function restoreRolePicker(wrap, state) {
+    if (!ROLE_PICKER_OPEN) return false;
+    var pick = wrap.querySelector(".ps-role-picker");
+    if (!pick) return false;
+    pick.__roleOwner = activeChartTab();
+    pick.__roleModule = curModule();
+    if (!state) {
+      // A single-choice menu closes on selection. Reveal the current value
+      // on reopening, without scrolling the Setup panel itself.
+      var def = roleDefByKey(ROLE_PICKER_OPEN);
+      var current = def && !def.multi && pick.querySelector(".ps-role-pick-cur");
+      if (current && current.offsetTop + current.offsetHeight > pick.clientHeight)
+        pick.scrollTop = current.offsetTop - (pick.clientHeight - current.offsetHeight) / 2;
+      return false;
+    }
+    pick.scrollTop = state.scroll;
+    // Adding a chip can wrap the assigned variables onto another line.
+    // Counter that movement so the next row stays under the pointer.
+    var panel = el("ps-settings-panel");
+    if (panel && pick.clientHeight)
+      panel.scrollTop += pick.getBoundingClientRect().top - state.top;
+
+    var target = null;
+    if (state.column !== null) {
+      // Compare names as values, including names containing quotes or brackets.
+      var rows = pick.querySelectorAll(".ps-role-pick");
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i].getAttribute("data-col") === state.column) {
+          target = rows[i];
+          break;
+        }
+      }
+    } else if (state.clear) {
+      target = pick.querySelector(".ps-role-picker-clear, .ps-role-picker-done");
+    }
+    if (target) target.focus({ preventScroll: true });
+    return !!target;
+  }
   function syncRolesRow() {
     var wrap = el("ps-slots");
     // The rebuild destroys whatever is focused inside it, so opening or
@@ -17276,6 +18364,7 @@
     // focused may legitimately no longer exist).
     var keepFocusKey = null;
     var focusedNow = document.activeElement;
+    var pickerState = rememberRolePicker(wrap, focusedNow);
     if (focusedNow && wrap.contains(focusedNow) && focusedNow.closest) {
       var focusedCard = focusedNow.closest(".ps-role-card");
       if (focusedCard)
@@ -17615,7 +18704,7 @@
         pickerCards[pc].inert = pickerCards[pc].getAttribute("data-role-key") !== ROLE_PICKER_OPEN;
     }
     syncEligibilityHints();
-    if (keepFocusKey) {
+    if (!restoreRolePicker(wrap, pickerState) && keepFocusKey) {
       // Role keys are internal identifiers (xvar, groupVar...), never
       // data, so the selector interpolation is safe.
       var backCard = wrap.querySelector(
@@ -20435,7 +21524,7 @@
   // big table. The count cap stays as a second ceiling.
   //
   // Deliberately NOT persisted across a reload. It would be the third claimant
-  // on a ~5 MB localStorage quota that item 15 already found too tight for the
+  // on a ~5 MB __trialLocal quota that item 15 already found too tight for the
   // project plus its backup plus five recents, and a recovery ladder that
   // works matters more than an undo stack that survives a refresh. Worth
   // revisiting if the quota picture changes.
@@ -20464,29 +21553,30 @@
   // principle); the window opens at the re-arm chokepoint below.
   var AUTO_APPLY_QUIET_UNTIL = 0;
   function pushChartOp(label, undoFn, redoFn) {
-    var entry = { label: label, at: Date.now(), undo: undoFn, redo: redoFn };
+    var entry = { label: label, at: Date.now(), step: ++chartStep, undo: undoFn, redo: redoFn };
     CHART_OPS_UNDO.push(entry);
     if (CHART_OPS_UNDO.length > CHART_OPS_CAP) CHART_OPS_UNDO.shift();
     CHART_OPS_REDO.length = 0;
+    syncPasteHistory();
     return entry;
   }
   // One resolver, three consumers (the menu label, the enable gate, and
   // both dispatch paths), so the row can never name one thing and do
   // another - the rule commandLabel already states for Find and Undo.
   //
-  // STRICT RECENCY. Undo: the engine wins while it still has anything to
-  // undo AND a user edit landed after this op, because every such edit is
-  // newer than the op by construction; once the engine's stack is spent
-  // its button disables and the op is next. Redo mirrors it: an op is
-  // only ever undone when the engine had nothing left, so anything in the
-  // engine's redo stack was undone BEFORE it and the op redoes first.
+  // Compare the two next steps in the current direction.
   function chartUndoTarget(back) {
     if (undoScope() !== "chart") return null;
     var op = back ? CHART_OPS_UNDO[CHART_OPS_UNDO.length - 1]
                   : CHART_OPS_REDO[CHART_OPS_REDO.length - 1];
     var engine = engineHistoryBtn(back ? "undo" : "redo");
     if (!op) return engine ? { kind: "engine" } : null;
-    if (back && engine && CHART_USER_AT > op.at) return { kind: "engine" };
+    if (engine) {
+      const step=chartEditorSession().history?.next(back);
+      if (step!=null && (op.batchPaste || Date.now()>=AUTO_APPLY_QUIET_UNTIL)) {
+        if (back ? step>op.step : step<op.step) return { kind: "engine" };
+      } else if (back && CHART_USER_AT>op.at) return { kind: "engine" };
+    }
     return { kind: "op", op: op };
   }
   function runChartOp(entry, back) {
@@ -20505,6 +21595,7 @@
       return false;
     }
     to.push(entry);
+    syncPasteHistory();
     return true;
   }
   // Driving the engine's own history: mark the window so the commits it
@@ -23727,7 +24818,8 @@
       var btn = e.target.closest ? e.target.closest("button[data-add]") : null;
       if (!btn) return;
       el("ps-addmenu").style.display = "none";
-      if (btn.getAttribute("data-add") === "layout") showLayoutGallery();
+      if (btn.getAttribute("data-add") === "group") createChartGroup();
+      else if (btn.getAttribute("data-add") === "layout") showLayoutGallery();
       else showAnalysisGallery();
     });
     el("ps-laddchart").addEventListener("click", function (e) {
@@ -23886,6 +24978,7 @@
       PIN_NOTE_T = setTimeout(function () { persist(false); }, 600);
     });
     el("ps-pzoom").addEventListener("change", function () {
+      cancelWheelZoom();
       PROJECT.ui.pinZoom = this.value === "fit" ? "fit" : Number(this.value);
       persist(false);
       if (appWorkspace() === "pinboard") renderPinboard();
@@ -24200,6 +25293,8 @@
 
   // ---- chart tabs ----
   function switchChart(id) {
+    if (id !== PROJECT.activeChart && document.querySelector("#ps-inspector-chart.sl-stats"))
+      window.dispatchEvent(new CustomEvent("rpSwitchChart",{detail:{id:id, section:(document.querySelector("#ps-engine-dock-slot [data-st-pane]:not([style*='none'])")||{}).dataset?.stPane, wide:!!document.querySelector(".ps-app-body.pd-wide")}}));
     var next = chartById(id);
     if (!next) return;
     clearEngineStashes();
@@ -24237,7 +25332,7 @@
     syncAll();
     render();
   }
-  function addChart(moduleKey) {
+  function addChart(moduleKey, destination) {
     // B12's rule, which switchChart already followed and this path did not:
     // in-flight engine edits must land on the document that PRODUCED them,
     // before the active document flips. Without the drain, an edit made
@@ -24249,7 +25344,8 @@
     // Born in the space you are looking at. An ungrouped new chart would
     // swap the whole strip to the ungrouped space the instant you added
     // one, which reads as the group you were working in disappearing.
-    var bornIn = chartTabScope();
+    var bornIn = destination && chartGroups().includes(destination) ? destination : chartTabScope();
+    if (bornIn) delete collapsedGroups()[bornIn];
     if (bornIn) c.group = bornIn;
     PROJECT.charts.push(c);
     PROJECT.activeChart = c.id;
@@ -24385,8 +25481,8 @@
               summary.vars[L].type !== "manylevel")
             left.push(summary.vars[L].name);
         out = { fits: true, roles: { items: items },
-          text: "With your selection: " + list(items) + " as items on one " +
-            summary.likertK + "-point scale" +
+          text: "With your selection: " + list(items) + " as items sharing " +
+            hmcScaleWords(summary).short +
             (left.length ? "; there is no grouping slot, so " + list(left) +
               " stays out" : "") + "." };
       } else out = no("Needs a set of items sharing one response scale; " +
@@ -24428,7 +25524,7 @@
     CHART_ARM = { cols: use, summary: hmcSummaryFor(use) };
     showAnalysisGallery();
   }
-  function renderAnalysisGallery() {
+  function renderAnalysisGallery(destination) {
     var armBox = el("ps-analysis-arm");
     if (armBox) {
       armBox.innerHTML = "";
@@ -24442,18 +25538,18 @@
         clearBtn.setAttribute("data-arm-clear", "1");
         clearBtn.addEventListener("click", function () {
           CHART_ARM = null;
-          renderAnalysisGallery();
+          renderAnalysisGallery(destination);
         });
         armBox.appendChild(clearBtn);
       } else armBox.hidden = true;
     }
-    renderAnalysisGalleryCards();
+    renderAnalysisGalleryCards(destination);
     // Previews REMOVED (backlog item, Aug 25 2026, Torry: "I don't think
     // we need the previews"): the armed cards' per-card readings carry the
     // information; the live mini-renders read as clutter. Reverses t4-33
     // by his explicit call; chart-from-selection-check pins the ABSENCE.
   }
-  function renderAnalysisGalleryCards() {
+  function renderAnalysisGalleryCards(destination) {
     var root = el("ps-analysis-grid");
     root.innerHTML = "";
     for (var i = 0; i < MODULE_ORDER.length; i++) {
@@ -24479,7 +25575,7 @@
         button.addEventListener("click", function () {
           var arm = CHART_ARM;   // captured: hide clears it (one-shot)
           hideAnalysisGallery();
-          addChart(key);
+          addChart(key, destination);
           var rd = arm ? armReadingFor(key, arm.summary) : null;
           if (rd && rd.fits) {
             activeChart().roles[key] = rd.roles;
@@ -24516,12 +25612,14 @@
     help.addEventListener("click", function () {
       var arm = CHART_ARM;
       hideAnalysisGallery();
-      showHelpMeChoose(arm ? arm.cols : null);
+      showHelpMeChoose(arm ? arm.cols : null, null, destination);
     });
     root.appendChild(help);
   }
-  function showAnalysisGallery() {
-    renderAnalysisGallery();
+  function showAnalysisGallery(destination) {
+    if (typeof destination !== "string") destination = null;
+    el("ps-analysis-title").textContent = destination ? "New chart in " + destination : "New chart";
+    renderAnalysisGallery(destination);
     openShellDialog("ps-analysis-gallery");
   }
   function hideAnalysisGallery() {
@@ -24712,7 +25810,7 @@
       if (t.order.indexOf(name) === -1) continue;
       var declared = t.types[name] || "nominal";
       var values = hmcUniqueValues(t, name);
-      var kind = declared, levels = 0, signature = null, signatureNumeric = false;
+      var kind = declared, levels = 0, signature = null, signatureNumeric = false, codes = null;
       if (declared === "id") {
         kind = "id"; summary.counts.id++;
       } else if (declared === "nominal" || declared === "ordinal") {
@@ -24739,11 +25837,12 @@
           levels = unique.length;
           signature = hmcLevelSignature(unique);
           signatureNumeric = true;
+          codes = unique;
         }
       }
       var record = { name: name, type: kind, declared: declared,
                      levels: levels, signature: signature,
-                     signatureNumeric: signatureNumeric };
+                     signatureNumeric: signatureNumeric, codes: codes };
       summary.vars.push(record);
       if (signature) {
         if (!signatures[signature]) signatures[signature] = [];
@@ -24763,6 +25862,9 @@
           return record.signatureNumeric;
         });
         summary.likertK = k;
+        // T05: the codes that occur, for wording that does not turn
+        // observed values into an offered scale.
+        summary.likertCodes = members[0].codes ? members[0].codes.slice() : null;
         summary.likertNames = members.map(function (record) {
           return record.name;
         });
@@ -24927,8 +26029,8 @@
           warning: warning, batteryNames: summary.timeBatteryNames.slice(),
           occasionNames: summary.timeBatteryNames.slice() };
       var primaryLikert = choice("likert",
-        battery + " share the same " + summary.likertK +
-        "-point response scale, which is the pattern expected for a survey battery.");
+        battery + " share " + hmcScaleWords(summary).lead +
+        ", which is the pattern expected for a survey battery." + hmcScaleWords(summary).gap);
       var altLikert = null;
       if (summary.repeatedTimeNames && design.timing !== "items")
         altLikert = choice("rm",
@@ -24952,12 +26054,25 @@
       return { primary: choice("dist",
         "One numeric variable is a distribution question: shape, spread, and unusual values."),
         alternative: null, warning: warning };
-    if (num === 1 && cat >= 1)
+    if (num === 1 && cat >= 1) {
+      // T01 (teaching audit, Dec 2026): this reading is the outcome on
+      // its own, so it opens with Group By and Panels empty (the role
+      // builder used to fill Group By from the first categorical column,
+      // and the "ignore the groups" chart came out split by them). The
+      // grouped version is its own button on the same card.
+      var dNum = hmcRecordsByKind(summary, "num")[0];
+      var dCats = hmcRecordsByKind(summary, "cat").map(function (r) { return r.name; });
+      var dAlt = choice("dist",
+        "the grouping variables are not part of the question. This shows all " + summary.n + " " +
+        (dNum ? dNum.name : "outcome") + " values together as one distribution; to draw one distribution per " +
+        dCats[0] + " instead, use the button below. Both use the same " + summary.n + " rows.");
+      dAlt.ungrouped = true;
+      dAlt.groupedLabel = "One distribution per " + dCats[0] +
+        (dCats.length >= 2 ? ", in panels by " + dCats[1] : "");
       return { primary: choice("compare-all",
         "One numeric outcome plus categorical variables is a group-comparison design."),
-        alternative: choice("dist",
-          "the grouping variables are not part of the question and you only want the outcome's distribution."),
-        warning: warning };
+        alternative: dAlt, warning: warning };
+    }
     if (num === 2) {
       if (summary.repeatedLikely)
         return { primary: choice("rm",
@@ -25142,6 +26257,30 @@
       return r.name;
     }));
   }
+  // T05 (teaching audit, Dec 2026): "share the same 4-point response
+  // scale" counted the distinct values that occur, so codes 1, 2, 4 and 5
+  // became a four-point scale. Numeric codes are described as observed,
+  // and a missing code in the run is raised as a question for the
+  // codebook; declared levels are the offered choices.
+  function hmcScaleWords(summary) {
+    var codes = summary && summary.likertCodes;
+    var k = summary ? summary.likertK : 0;
+    if (!codes || !codes.length)
+      return { lead: "the same " + k + " response levels", short: "the same " + k + " response levels", gap: "" };
+    var lo = codes[0], hi = codes[codes.length - 1], missing = [];
+    for (var i = 1; i < codes.length; i++)
+      for (var v = codes[i - 1] + 1; v < codes[i] && missing.length < 6; v++) missing.push(v);
+    if (!missing.length)
+      return { lead: "the same response codes, " + lo + " to " + hi + " (the values that occur)",
+               short: "the codes " + lo + " to " + hi, gap: "" };
+    var listed = hmcNameList(codes.map(String));
+    var gapList = hmcNameList(missing.map(String));
+    return { lead: "the same " + hmcCountWord(codes.length) + " observed response codes (" + listed + ")",
+             short: "the observed codes " + listed,
+             gap: " " + gapList + (missing.length === 1 ? " never occurs" : " never occur") +
+               ": was " + (missing.length === 1 ? "it an answer" : "each an answer") +
+               " nobody chose? Check the codebook for the scale that was offered. Item means use the codes as recorded." };
+  }
   function hmcCountWord(k) {
     return ["zero", "one", "two", "three", "four", "five", "six", "seven",
             "eight", "nine", "ten"][k] || String(k);
@@ -25150,7 +26289,7 @@
     if (names.length <= 1) return names.join("");
     return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
   }
-  function hmcRolesForRecommendation(moduleKey, summary, recommendation) {
+  function hmcRolesForRecommendation(moduleKey, summary, recommendation, pick) {
     var cats = hmcRecordsByKind(summary, "cat").map(function (r) {
       return r.name;
     });
@@ -25160,9 +26299,13 @@
     if (moduleKey === "plotbuilder")
       return { xvar: cats[0] || "", yvar: nums[0] || "",
         groupVar: cats[1] || "", facetVar: cats[2] || "" };
-    if (moduleKey === "distplotbuilder")
+    if (moduleKey === "distplotbuilder") {
+      // T01: the overall reading draws one distribution of the outcome.
+      if (pick && pick.ungrouped && !pick.grouped)
+        return { var: nums[0] || "", groupVar: "", facetVar: "" };
       return { var: nums[0] || "", groupVar: cats[0] || "",
         facetVar: cats[1] || "" };
+    }
     if (moduleKey === "freqplotbuilder")
       return { var: cats[0] || "", groupVar: cats[1] || "",
         facetVar: cats[2] || "" };
@@ -25187,7 +26330,7 @@
     }
     return {};
   }
-  function hmcOpenRecommendation(result, summary, recommendation, startLabel) {
+  function hmcOpenRecommendation(result, summary, recommendation, startLabel, pick) {
     if (PS_FLUSH_PENDING_OPTS) PS_FLUSH_PENDING_OPTS();
     var target = HMC_TARGET_ID ? chartById(HMC_TARGET_ID) : null;
     if (HMC_TARGET_ID && (!hmcPristineChart(target) ||
@@ -25199,16 +26342,17 @@
       showToast("This chart changed while the guide was open. Review the updated action.");
       return;
     }
+    var destination = HMC_CHART_GROUP;
     hideHelpMeChoose();
     if (target) {
       target.module = result.module;
       bumpSnapEpoch();
-    } else addChart(result.module);
+    } else addChart(result.module, destination);
     var chart = target || activeChart();
     var dirty = !!target;
     if (summary && summary.vars && summary.vars.length) {
       chart.roles[result.module] =
-        hmcRolesForRecommendation(result.module, summary, recommendation);
+        hmcRolesForRecommendation(result.module, summary, recommendation, pick);
       dirty = true;
     }
     // t4-171: a chip click starts ON that graph type. graphType (and
@@ -25317,7 +26461,7 @@
     }
   }
   function hmcRenderDataResult(root, resultId, note, alternative,
-                               summary, recommendation) {
+                               summary, recommendation, pick) {
     var result = HMC_RESULTS[resultId];
     if (!result) return;
     var wrapper = mkEl("div", "ps-hmc-data-result");
@@ -25347,11 +26491,12 @@
     var types = mkEl("div", "ps-hmc-chart-types");
     result.starts.forEach(function (start) {
       types.appendChild(startChip(start, result.module, function (label) {
-        hmcOpenRecommendation(result, summary, recommendation, label);
+        hmcOpenRecommendation(result, summary, recommendation, label, pick);
       }));
     });
     content.appendChild(types);
-    if (hmcRecordsByKind(summary, "cat").length >= 2) {
+    var ungrouped = !!(pick && pick.ungrouped);
+    if (!ungrouped && hmcRecordsByKind(summary, "cat").length >= 2) {
       var gp = hmcGroupingTip(result.module,
         "You dropped in more than one categorical variable, so ");
       if (gp) content.appendChild(gp);
@@ -25360,9 +26505,22 @@
     create.type = "button";
     create.setAttribute("data-hmc-data-create", result.module);
     create.addEventListener("click", function () {
-      hmcOpenRecommendation(result, summary, recommendation);
+      hmcOpenRecommendation(result, summary, recommendation, null, pick);
     });
     content.appendChild(create);
+    // T01: the grouped version of an overall reading, kept apart so the
+    // choice between them is the reader's and is visible.
+    if (ungrouped && pick.groupedLabel) {
+      var grouped = mkEl("button", "ps-btn", pick.groupedLabel);
+      grouped.type = "button";
+      grouped.setAttribute("data-hmc-grouped", result.module);
+      grouped.style.marginLeft = "8px";
+      grouped.addEventListener("click", function () {
+        hmcOpenRecommendation(result, summary, recommendation, null,
+          { ungrouped: true, grouped: true });
+      });
+      content.appendChild(grouped);
+    }
     content.appendChild(hmcNextSteps());
     card.appendChild(content);
     wrapper.appendChild(card);
@@ -25495,7 +26653,7 @@
       if (PS_FLUSH_PENDING_OPTS) PS_FLUSH_PENDING_OPTS();
       var target = HMC_TARGET_ID;
       HMC_RESHAPE_NEXT = { id: r.id, occasion: r.occasion, value: r.value,
-                           between: r.between.slice(), target: target };
+                           between: r.between.slice(), target: target, group: HMC_CHART_GROUP };
       hideHelpMeChoose();
       openReshapeDialog({ id: r.id, occ: r.occasion, val: r.value });
     });
@@ -25526,7 +26684,7 @@
         appWorkspace() === "chart") {
       target.module = "rmplotbuilder";
       bumpSnapEpoch();
-    } else addChart("rmplotbuilder");
+    } else addChart("rmplotbuilder", next.group);
     var chart = target && target.module === "rmplotbuilder" &&
       PROJECT.activeChart === target.id ? target : activeChart();
     chart.roles.rmplotbuilder = { measures: wide, betweenVar: between };
@@ -25825,11 +26983,11 @@
       else if (recommendation.primary) {
         hmcRenderDataResult(recommendationPanel,
           recommendation.primary.id, recommendation.primary.note, false,
-          summary, recommendation);
+          summary, recommendation, recommendation.primary);
         if (recommendation.alternative)
           hmcRenderDataResult(recommendationPanel,
             recommendation.alternative.id, recommendation.alternative.note,
-            true, summary, recommendation);
+            true, summary, recommendation, recommendation.alternative);
       } else recommendationPanel.appendChild(mkEl("div", "ps-hmc-empty-result",
         "These variables do not fit one chart cleanly. Check their measure types, remove ID-like columns, or use the question route."));
     }
@@ -25911,7 +27069,8 @@
         var browse = mkEl("button", "ps-btn", "Browse all chart types");
         browse.type = "button";
         browse.addEventListener("click", function () {
-          hideHelpMeChoose(); showAnalysisGallery();
+          var destination = HMC_CHART_GROUP;
+            hideHelpMeChoose(); showAnalysisGallery(destination);
         });
         browseActions.appendChild(browse);
       }
@@ -25978,7 +27137,9 @@
     body.appendChild(actions);
     hmcRestoreFocus();
   }
-  function showHelpMeChoose(seedCols, targetChartId) {
+  var HMC_CHART_GROUP = null;
+  function showHelpMeChoose(seedCols, targetChartId, destination) {
+    HMC_CHART_GROUP = destination;
     if (PS_FLUSH_PENDING_OPTS) PS_FLUSH_PENDING_OPTS();
     var target = targetChartId ? chartById(targetChartId) : null;
     HMC_TARGET_ID = appWorkspace() === "chart" &&
@@ -26006,6 +27167,7 @@
     openShellDialog("ps-help-choose");
   }
   function hideHelpMeChoose() {
+    HMC_CHART_GROUP = null;
     HMC_TARGET_ID = null;
     closeShellDialog("ps-help-choose");
   }
@@ -26262,7 +27424,7 @@
     // rather than flushing onto whichever neighbor becomes active.
     if (PS_FLUSH_PENDING_OPTS) PS_FLUSH_PENDING_OPTS();
     // B3 hygiene: the parked engine state for a closed document would
-    // otherwise sit in localStorage forever. closeChart offers an undo, so
+    // otherwise sit in __trialLocal forever. closeChart offers an undo, so
     // this is deferred past the toast rather than done immediately.
     window.setTimeout(function () {
       if (!chartById(id)) forgetEngineDocState(id);
@@ -26474,10 +27636,7 @@
     // this the copy was taken from the pre-edit document and the queue was
     // then dropped by the switch to the copy, so both lost the edit.
     settlePendingEdits();
-    var copy = JSON.parse(JSON.stringify(source));
-    copy.id = (isLayoutTab(source) ? newLayout() : newChart()).id;
-    copy.name = documentCopyName(source.name);
-    PROJECT.charts.splice(PROJECT.charts.indexOf(source) + 1, 0, copy);
+    var copy = insertDocumentCopy(source);
     PROJECT.activeChart = copy.id;
     PROJECT.ui.workspace = isLayoutTab(copy) ? "layout" : "chart";
     PROJECT.ui.dataOpen = false;
@@ -26486,16 +27645,28 @@
     LAYOUT_ACTIVE_ID = null;
     persist(); syncAll(); render();
   }
+  function insertDocumentCopy(source) {
+    var copy = JSON.parse(JSON.stringify(source));
+    copy.id = (isLayoutTab(source) ? newLayout() : newChart()).id;
+    copy.name = documentCopyName(source.name);
+    PROJECT.charts.splice(PROJECT.charts.indexOf(source) + 1, 0, copy);
+    return copy;
+  }
   function beginDocumentRename(id) {
     var doc = chartById(id);
     if (!doc) return;
-    if (PROJECT.activeChart !== id) switchChart(id);
+    if (workspaceDocument() !== doc) switchChart(id);
     // The rail's This-document section is retired (Torry, Aug 2 2026):
     // renaming happens where the name lives, the tab's inline input.
     window.setTimeout(function () {
       var tab = el("ps-tabs").querySelector(
         '.ps-tab[data-chart-id="' + id + '"]');
       if (tab) renameChartInline(tab, doc);
+      else if (groupTabs && !isLayoutTab(doc)) {
+        const row=Array.from(el("ps-project-nav").querySelectorAll("[data-project-chart-id]"))
+          .find(b=>b.dataset.projectChartId===id);
+        if (row) renameChartInline(row,doc);
+      }
     }, 0);
   }
   // Tab drag-reorder, POINTER-based (the engine's histogram-drag idiom;
@@ -26641,7 +27812,7 @@
       for (var i = 0; i < d.els.length; i++) d.els[i].style.transform = "";
     if (d && d.el) d.el.classList.remove("ps-tab-dragging");
   }
-  function moveChartToIndex(dragId, slot) {
+  function moveChartToIndex(dragId, slot, group) {
     var dragged = chartById(dragId), i;
     if (!dragged) return;
     var wantLayout = isLayoutTab(dragged), same = [];
@@ -26658,6 +27829,12 @@
     for (i = 0; i < PROJECT.charts.length; i++)
       if (isLayoutTab(PROJECT.charts[i]) === wantLayout)
         PROJECT.charts[i] = same[next++];
+    // Install the final position before changing membership, so both views
+    // receive a single update with the same destination.
+    if (group && chartGroupOf(dragged) !== group) {
+      setChartGroup(dragId, group);
+      return;
+    }
     persist();
     syncTabs();
     // The rail lists the same documents in the same order, and a tab drag
@@ -26676,7 +27853,8 @@
     if (!dragged) return;
     var wantLayout = isLayoutTab(dragged);
     if (wantLayout) { moveChartToIndex(dragId, slot); return; }
-    var scope = chartGroupOf(dragged), at = [], list = [];
+    var scope = chartTabScope(), at = [], list = [];
+    if (!scope) { moveChartToIndex(dragId, slot); return; }
     for (i = 0; i < PROJECT.charts.length; i++) {
       var c = PROJECT.charts[i];
       if (isLayoutTab(c) || chartGroupOf(c) !== scope) continue;
@@ -26702,7 +27880,8 @@
     input.className = "ps-tab-rename";
     input.value = chartObj.name;
     input.setAttribute("aria-label", "Rename document " + chartObj.name);
-    var select = tab.querySelector(".ps-tab-select");
+    var rail = tab.hasAttribute("data-project-chart-id");
+    var select = rail ? tab : tab.querySelector(".ps-tab-select");
     if (!select) return;
     select.replaceWith(input);
     input.focus();
@@ -26715,7 +27894,8 @@
         var v = input.value.trim();
         if (v) chartObj.name = v;
         persist();
-      }
+        syncProjectNavigator();
+      } else if (rail) syncProjectNavigator();
       syncTabs();
     }
     input.addEventListener("keydown", function (e) {
@@ -26730,6 +27910,7 @@
     var m = el("ps-addmenu");
     m.innerHTML =
       '<button type="button" data-add="chart">New chart</button>' +
+      '<button type="button" data-add="group">New chart group</button>' +
       '<button type="button" data-add="layout">New layout</button>';
     var r = anchor.getBoundingClientRect();
     m.style.display = "block";
@@ -26741,6 +27922,15 @@
   // chart/layout tabs - plus a pin icon before the name, the layout-tab
   // convention. The strip "+" makes a BOARD here.
   var BOARD_TAB_CLICK = { id: null, at: 0 };
+  function newNotebookSection() {
+      var b = { id: newBoardId(), name: "Section " + (pinBoards().length + 1),
+                pins: [] };
+      pinBoards().push(b);
+      PROJECT.ui.activeBoard = b.id;
+      BOARD_RENAME = b.id;   // name it where it will live, like groups
+      persist(); syncAll();
+      if (appWorkspace() === "pinboard") renderPinboard();
+  }
   function renderBoardTabs(tablist, bar) {
     var boards = pinBoards(), active = activePinBoard();
     for (var i = 0; i < boards.length; i++) (function (b) {
@@ -26886,13 +28076,7 @@
     setTip(add, "New section");
     add.addEventListener("click", function (e) {
       e.stopPropagation();
-      var b = { id: newBoardId(), name: "Section " + (pinBoards().length + 1),
-                pins: [] };
-      pinBoards().push(b);
-      PROJECT.ui.activeBoard = b.id;
-      BOARD_RENAME = b.id;   // name it where it will live, like groups
-      persist(); syncAll();
-      if (appWorkspace() === "pinboard") renderPinboard();
+      newNotebookSection();
     });
     bar.appendChild(add);
     var pane = el("ps-pinpane");
@@ -26913,7 +28097,7 @@
     bar.innerHTML = "";
     activeChart();   // ensures at least one chart + a valid active id
     var ws = appWorkspace(), wantLayout = ws === "layout";
-    var tabScope = wantLayout ? "" : chartTabScope();
+    var tabScope = ws === "chart" ? chartTabScope() : "";
     var panelId = ws === "pinboard" ? "ps-pinpane"
       : wantLayout ? "ps-layout" : "psroot";
     bar.setAttribute("role", "group");
@@ -26927,31 +28111,18 @@
       ws === "pinboard" ? "Notebook sections" :
       wantLayout ? "Layout documents" :
       tabScope ? "Chart documents in " + tabScope : "Chart documents");
-    // Name the space when it has a name. The rail already says where you
-    // are, but the strip is where the eyes are, and a strip that quietly
-    // shows a subset reads as charts having gone missing. A label, not a
-    // control: the rail is where you change groups. An ungrouped project
-    // has no tag at all, so it looks exactly as it always did.
-    if (ws === "chart" && tabScope) {
-      var scopeTag = mkEl("span", "ps-tab-scope");
-      scopeTag.setAttribute("aria-hidden", "true");
-      var scopeIcon = mkEl("span", "ps-nav-icon");
-      scopeIcon.innerHTML = RAIL_ICON_CHART_GROUP;
-      scopeTag.appendChild(scopeIcon);
-      scopeTag.appendChild(mkEl("span", "ps-tab-scope-name", tabScope));
-      setTip(scopeTag, "Showing the charts in " + tabScope +
-        ". The other groups are on the left rail.");
-      bar.appendChild(scopeTag);
-    }
+    syncGroupReturn(bar, ws === "chart" ? tabScope : "");
+    bar.classList.toggle("gv-tabs", ws === "chart");
     bar.appendChild(tablist);
     if (ws === "pinboard") { renderBoardTabs(tablist, bar); return; }
+    if (ws === "chart" && groupTabs) {renderGroupTabs(tablist,bar); return;}
     var tabSuffixes = documentNameSuffixes(PROJECT.charts.filter(function (d) {
       return isLayoutTab(d) === wantLayout;
     }));
     for (var i = 0; i < PROJECT.charts.length; i++) {
       if (ws === "data" || ws === "pinboard" ||
           isLayoutTab(PROJECT.charts[i]) !== wantLayout) continue;
-      if (!wantLayout && chartGroupOf(PROJECT.charts[i]) !== tabScope) continue;
+      if (tabScope && chartGroupOf(PROJECT.charts[i]) !== tabScope) continue;
       (function (c) {
         var tab = mkEl("div", "ps-tab" +
           (c.id === PROJECT.activeChart ? " ps-tab-active" : ""));
@@ -27045,19 +28216,7 @@
         tab.addEventListener("pointerdown", function (e) {
           tabPointerDown(e, tab, c.id);
         });
-        // Per-tab close (Torry, Jul 29 2026: one X at the end of the strip
-        // did not read as closing the HIGHLIGHTED tab). Each tab carries
-        // its own X, visually bound to what it closes: always shown on the
-        // active tab, hover-revealed on the rest. These are MOUSE-ONLY
-        // affordances - aria-hidden and out of the keyboard order - because
-        // a real button among a tablist's children is an axe
-        // aria-required-children violation (the first cut tried tabbable
-        // siblings inside the wrappers and axe failed 8 states; this is
-        // WHY the close always lived outside the strip). The accessible
-        // close is the labelled keyboard button after the tablist below.
-        // The close renders on the LAST document too (t4-222): closing
-        // it lands on the No-charts-yet card, with undo as the way back.
-        {
+        if (wantLayout) {
           var tx = mkEl("button", "ps-tab-x", "\u00d7");
           tx.type = "button";
           tx.setAttribute("data-chart-id", c.id);
@@ -27082,7 +28241,7 @@
     // until keyboard focus reaches it - the bypass-link idiom. Tab from
     // the selected tab lands here, exactly the pre-Jul-29 keyboard model.
     var currentDocument = chartById(PROJECT.activeChart);
-    if (currentDocument) {
+    if (wantLayout && currentDocument) {
       var x = mkEl("button", "ps-tab-x ps-tab-x-kbd", "\u00d7");
       x.type = "button";
       x.setAttribute("data-chart-id", currentDocument.id);
@@ -27096,7 +28255,7 @@
     }
     var add = mkEl("button", "ps-tab-add", "+");
     add.type = "button";
-    var addLabel = wantLayout ? "New layout" : "New chart";
+    var addLabel = wantLayout ? "New layout" : tabScope ? "New chart in " + tabScope : "New chart";
     setTip(add, addLabel);
     add.setAttribute("aria-label", addLabel);
     add.addEventListener("click", function (e) {
@@ -28150,6 +29309,7 @@
     // A zoom parked on the tab row (VD05, below) stays there until
     // syncToolbarTight finds the bar has room for it again.
     if (bar && !bar.contains(ct) && !ct.__psParked) ctMove(ct, bar);
+    syncPasteHistory();
     try { phoneDockMore(bar); } catch (eMore) {}
     syncToolbarTight();
   }
@@ -28184,6 +29344,7 @@
     if (!bar) return;
     var ct = chartZoomNode();
     var row = document.getElementById("ps-tabrow");
+    bar.classList.toggle("cv-label", bar.clientWidth>645);
     var phone = document.body.classList.contains("ps-phone");
     var busy = ct && document.activeElement && ct.contains(document.activeElement);
     if (ct && ct.__psParked && (phone || !busy)) {
@@ -39923,6 +41084,7 @@
       layFitPageToContent();
     });
     el("ps-lzoom").addEventListener("change", function () {
+      cancelWheelZoom();
       layView().zoom = this.value; persist(); renderLayout();
     });
     el("ps-lgrid").addEventListener("change", function () {
@@ -40619,6 +41781,7 @@
   function workspaceDocument(mode) {
     mode = mode || appWorkspace();
     if (mode === "data" || mode === "pinboard") return null;
+    if (mode === "chart" && emptyChartGroup()) return null;
     var doc = chartById(PROJECT.activeChart);
     return doc && isLayoutTab(doc) === (mode === "layout") ? doc : null;
   }
@@ -40666,6 +41829,7 @@
     var target = isLayoutTab(current) === wantLayout
       ? current : (appRememberedDocument(wantLayout) ||
                    appFirstDocument(wantLayout));
+    if (!wantLayout && emptyChartGroup()) target = null;
     if (!target) {
       PROJECT.ui.workspace = mode;
       PROJECT.ui.dataOpen = false;
@@ -40694,22 +41858,17 @@
     'fill="currentColor" stroke="none"/>' +
     '<rect x="13" y="7" width="3.2" height="10" rx="0.6" ' +
     'fill="currentColor" stroke="none"/></svg>';
-  // A GROUP of charts: the chart glyph with a second card behind it, the
-  // stacked-copies idiom, so the row says "several charts" while staying
-  // recognisably the chart icon (Torry, Aug 10 2026).
-  var RAIL_ICON_CHART_GROUP =
-    '<svg class="ps-icn" width="15" height="15" viewBox="0 0 24 24" ' +
-    'fill="none" stroke="currentColor" stroke-width="1.8" ' +
-    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-    // The chart mark stays nearly full size, shifted down-left, and the
-    // second chart is a corner bracket behind it. Bars inside a card go
-    // illegible at 15 px; two overlapping FRAMES read at any size.
-    '<path d="M8.5 3.5h12v12" opacity="0.45"/>' +
-    '<path d="M3 19.5V5"/><path d="M3 19.5h14"/>' +
-    '<rect x="6" y="11" width="3.2" height="6" rx="0.6" ' +
-    'fill="currentColor" stroke="none"/>' +
-    '<rect x="11.2" y="7.6" width="3.2" height="9.4" rx="0.6" ' +
-    'fill="currentColor" stroke="none"/></svg>';
+  // Use the same folder silhouette in Documents, the group picker and empty groups.
+  function chartFolder(kind) {
+    const flap = kind === 'open'
+      ? '<path d="M3 18.7 5.1 11a1.5 1.5 0 0 1 1.5-1.1H21a1 1 0 0 1 1 1.3l-2 7a2 2 0 0 1-2 1.5H4.5"/>'
+      : '';
+    const plus = kind === 'add' ? '<path d="M12 10v6m-3-3h6" stroke-width="2.2"/>' : '';
+    return '<svg class="ps-icn" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor" fill-opacity=".06" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">'+
+      '<path d="M4.5 19.7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4.4l2.4 2.6h8.2a2 2 0 0 1 2 2'+
+      (flap?'v1.3':'v9.1a2 2 0 0 1-2 2z')+'"/>'+flap+plus+'</svg>';
+  }
+  var RAIL_ICON_CHART_GROUP = chartFolder('open');
   // Per-analysis rail icons (Torry approved, Jul 28 2026: with generic
   // "Chart 2" names, the rail saying WHAT each chart is earns its glyphs).
   // Same 24-grid, stroke 1.8, currentColor as every other rail icon; each
@@ -40768,131 +41927,202 @@
     '<rect x="3" y="4" width="18" height="16" rx="2"/>' +
     '<path d="M12 4v16M3 12h9"/></svg>';
   MODULE_RAIL_ICONS.plotbuilder = RAIL_ICON_CHART;
-  // ---- drag a chart row to GROUP it or to REORDER it --------------
-  // The menu path (right-click, Move to group, pick a name) survives, but
-  // the elegant paths are the gestures every desktop teaches, split by
-  // ZONE the way a springboard splits them. The middle of another chart
-  // row means ONTO: the two become a group, named in place, or the dragged
-  // chart joins the target's group; the target wears a ring. The top and
-  // bottom edges mean BETWEEN: the chart reorders to that spot, the tab
-  // strip follows because both read PROJECT.charts, and it adopts the
-  // group of the row it lands beside, so sliding into a group's span joins
-  // it at that position and sliding out to the flat list leaves; the mark
-  // is the page rows' insertion line. Ring is onto, line is between, the
-  // same vocabulary everywhere on the rail.
+  // Chart dragging uses one destination for both the insertion line and
+  // the drop. Pausing over a folder only opens its list for this gesture.
   var RAIL_CHART_DRAG = null;
-  function railChartDragClear() {
-    var marked = document.querySelectorAll(
-      ".ps-grouprow-target, .ps-pinrow-lift[data-project-chart-id]," +
-      "[data-project-chart-id].ps-pinrow-drop," +
-      "[data-project-chart-id].ps-pinrow-drop-end");
-    for (var i = 0; i < marked.length; i++)
-      marked[i].classList.remove("ps-grouprow-target", "ps-pinrow-lift",
-        "ps-pinrow-drop", "ps-pinrow-drop-end");
-  }
-  function railChartDragTarget(e) {
-    var el2 = document.elementFromPoint(e.clientX, e.clientY);
-    if (!el2 || !el2.closest) return null;
-    var row = el2.closest("[data-project-chart-id]");
-    if (row) {
-      var tid = row.getAttribute("data-project-chart-id");
-      if (tid === RAIL_CHART_DRAG.chartId) return null;
-      var tdoc = chartById(tid);
-      if (!tdoc || isLayoutTab(tdoc)) return null;
-      var rb = row.getBoundingClientRect();
-      var frac = (e.clientY - rb.top) / Math.max(1, rb.height);
-      if (frac < 0.3) return { kind: "before", el: row, id: tid,
-                               group: chartGroupOf(tdoc) };
-      if (frac > 0.7) return { kind: "after", el: row, id: tid,
-                               group: chartGroupOf(tdoc) };
-      return { kind: "chart", el: row, id: tid,
-               group: chartGroupOf(tdoc) };
-    }
-    var head = el2.closest("[data-group-name]");
-    if (head) return { kind: "group", el: head,
-                       group: head.getAttribute("data-group-name") };
-    var label = el2.closest(".ps-project-group-label");
-    if (label && label.textContent === "Charts" &&
-        chartGroupOf(chartById(RAIL_CHART_DRAG.chartId)))
-      return { kind: "ungroup", el: label };
-    return null;
+  function chartListDragging(list) {
+    return list.dataset.section === "Charts" && RAIL_CHART_DRAG?.armed;
   }
   function railChartDragStart(e, chartId) {
-    RAIL_CHART_DRAG = { chartId: chartId, sy: e.clientY, sx: e.clientX,
-                        armed: false };
-    document.addEventListener("pointermove", railChartDragMove);
-    document.addEventListener("pointerup", railChartDragUp);
+    if (RAIL_CHART_DRAG || e.isPrimary === false) return;
+    RAIL_CHART_DRAG = {
+      chartId, pointer:e.pointerId, x:e.clientX, y:e.clientY, opened:new Set(),
+      nav:el("ps-project-nav"), armed:false, project:PROJECT
+    };
+    RAIL_CHART_DRAG.scrollStart=chartDragList(RAIL_CHART_DRAG)?.scrollTop;
+    document.addEventListener("pointermove",railChartDragMove);
+    document.addEventListener("pointerup",railChartDragUp);
+    document.addEventListener("pointercancel",cancelChartDrag);
+    window.addEventListener("keydown",railChartDragKey,true);
+    window.addEventListener("blur",cancelChartDrag);
+  }
+  function railChartDragKey(e) {
+    if (e.key !== "Escape" || !RAIL_CHART_DRAG?.armed) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    cancelChartDrag();
+  }
+  function cancelChartDrag() {
+    const drag=RAIL_CHART_DRAG;
+    if (!drag) return;
+    endChartDrag(drag);
+    if (drag.opened.size) {
+      const list=chartDragList(drag);
+      if (list && drag.scrollStart!=null) list.scrollTop=drag.scrollStart;
+      syncProjectNavigator();
+    }
+  }
+  function endChartDrag(drag) {
+    cancelAnimationFrame(drag.frame);
+    RAIL_CHART_DRAG=null;
+    document.removeEventListener("pointermove",railChartDragMove);
+    document.removeEventListener("pointerup",railChartDragUp);
+    document.removeEventListener("pointercancel",cancelChartDrag);
+    window.removeEventListener("keydown",railChartDragKey,true);
+    window.removeEventListener("blur",cancelChartDrag);
+    if (!drag.armed) return;
+    delete drag.nav.dataset.fdDrag;
+    clearChartDrop(drag);
+    drag.source?.classList.remove("ps-pinrow-lift");
+    hideTip();
+  }
+  function clearChartDrop(drag) {
+    const t=drag.mark;
+    if (!t) return;
+    delete t.el.dataset.fdSlot;
+    t.el.classList.remove("ps-grouprow-target");
+    t.folder?.removeAttribute("data-fd-target");
+    drag.mark=null;
+  }
+  function chartDragList(drag) {
+    return drag.nav.querySelector('.cd-list[data-section="Charts"]');
+  }
+  function railChartDragTarget(drag,list) {
+    const {x,y}=drag,hit=document.elementFromPoint(x,y);
+    // Scrolling a newly opened folder must not change the drop destination
+    // under a stationary pointer. Resume normal hit testing on movement.
+    if (drag.reveal && list) {
+      const pin=drag.reveal;
+      if (Math.hypot(x-pin.x,y-pin.y)<4 && list.contains(pin.head))
+        return {el:pin.head,folder:pin.head,group:pin.head.dataset.groupName,slot:"first"};
+      drag.reveal=null;
+    }
+    if (hit?.closest("#ps-workspace-empty") && emptyChartGroup())
+      return {el:el("ps-workspace-empty"), group:chartTabScope(), slot:"empty"};
+    if (!list || !list.contains(hit)) return null;
+    let node=hit.closest("[data-group-name],[data-project-chart-id]");
+    // Include the margins between rows and the indentation beside them.
+    if (!node) {
+      for (const n of list.querySelectorAll("[data-project-chart-id],[data-group-name]")) {
+        const box=n.getBoundingClientRect();
+        if (y>=box.top-1 && y<=box.bottom+1) {node=n;break}
+      }
+    }
+    if (!node || chartPicks.selected(node.dataset.projectChartId)) return null;
+    if (node.dataset.groupName)
+      return {el:node,folder:node,group:node.dataset.groupName,slot:"first"};
+    const doc=chartById(node.dataset.projectChartId);
+    if (!doc || doc.id===drag.chartId || isLayoutTab(doc)) return null;
+    const group=chartGroupOf(doc);
+    const folder=Array.from(list.querySelectorAll("[data-group-name]")).find(n=>n.dataset.groupName===group);
+    const box=node.getBoundingClientRect();
+    return {el:node,folder,group,doc,slot:y<box.top+box.height/2?"before":"after"};
+  }
+  function markChartDrop(drag,t) {
+    if (!drag.source?.isConnected) {
+      drag.source=Array.from(drag.nav.querySelectorAll("[data-project-chart-id]")).find(n=>n.dataset.projectChartId===drag.chartId);
+      drag.source?.classList.add("ps-pinrow-lift");
+    }
+    if (drag.mark?.el===t?.el && drag.mark?.slot===t?.slot) return;
+    clearChartDrop(drag);
+    if (!t) return;
+    drag.mark=t;
+    t.el.dataset.fdSlot=t.slot;
+    if (t.slot==="empty") t.el.classList.add("ps-grouprow-target");
+    else t.folder?.setAttribute("data-fd-target","");
+  }
+  function openDragFolder(drag,name) {
+    drag.opened.add(name);
+    drag.waiting=null;
+    const top=chartDragList(drag).scrollTop;
+    syncProjectNavigator();
+    const list=chartDragList(drag);
+    // Restore the offset before measuring, even if the list was already scrolled.
+    list.scrollTop=top;
+    const head=Array.from(list.querySelectorAll("[data-group-name]")).find(n=>n.dataset.groupName===name);
+    if (!head) return;
+    const bounds=list.getBoundingClientRect(),box=head.getBoundingClientRect();
+    const space=bounds.bottom-box.bottom;
+    // Let the chart list grow naturally first. Only scroll when the new
+    // rows would otherwise be clipped at the bottom of the sidebar.
+    const wanted=Math.min(98,chartsIn(name).length*31+6,bounds.height-box.height-6);
+    if (space<wanted && chartsIn(name).length) {
+      drag.reveal={head,x:drag.x,y:drag.y,wanted,start:performance.now(),
+        top:list.scrollTop,instant:matchMedia("(prefers-reduced-motion: reduce)").matches};
+    }
+    markChartDrop(drag,railChartDragTarget(drag,list));
+  }
+  function followChartDrag(drag) {
+    if (RAIL_CHART_DRAG!==drag) return;
+    if (PROJECT!==drag.project) return cancelChartDrag();
+    const list=chartDragList(drag);
+    if (!list?.clientHeight) return cancelChartDrag();
+    // Keep a stationary pointer over its folder as the rows unfold. The
+    // outermost strip still scrolls to reach offscreen groups.
+    const bounds=list.getBoundingClientRect(),{x,y}=drag;
+    const pin=drag.reveal;
+    if (pin && Math.hypot(x-pin.x,y-pin.y)<4 && list.contains(pin.head)) {
+      const t=pin.instant?1:Math.min(1,(performance.now()-pin.start)/300);
+      const bottom=pin.head.getBoundingClientRect().bottom+list.scrollTop-pin.top;
+      const shift=Math.max(0,bottom+pin.wanted-bounds.bottom);
+      const top=pin.top+Math.round(shift*t*t*(3-2*t));
+      if (list.scrollTop!==top) list.scrollTop=top;
+    } else if (x>=bounds.left && x<=bounds.right && y>=bounds.top && y<=bounds.bottom) {
+      const edge=Math.min(12,bounds.height/5);
+      const delta=Math.min(0,y-bounds.top-edge)+Math.max(0,y-bounds.bottom+edge);
+      if (delta && list.scrollHeight>list.clientHeight)
+        list.scrollTop+=Math.sign(delta)*Math.ceil(Math.abs(delta)/2);
+    }
+    const t=railChartDragTarget(drag,list);
+    markChartDrop(drag,t);
+    const waiting=t?.slot==="first" && t.el.querySelector('.gv-fold[aria-expanded="false"]') && t.group;
+    if (drag.waiting!==waiting) {
+      drag.waiting=waiting;
+      drag.since=performance.now();
+    } else if (waiting && performance.now()-drag.since>=480) {
+      openDragFolder(drag,waiting);
+    }
+    drag.frame=requestAnimationFrame(()=>followChartDrag(drag));
   }
   function railChartDragMove(e) {
-    var d = RAIL_CHART_DRAG;
-    if (!d) return;
-    if (!d.armed && Math.abs(e.clientY - d.sy) < 4 &&
-        Math.abs(e.clientX - d.sx) < 4) return;
-    d.armed = true;
+    const drag=RAIL_CHART_DRAG;
+    if (!drag || e.pointerId!==drag.pointer) return;
+    if (!drag.armed && Math.max(Math.abs(e.clientX-drag.x),Math.abs(e.clientY-drag.y))<4) return;
     e.preventDefault();
-    railChartDragClear();
-    var src = document.querySelector(
-      '[data-project-chart-id="' + d.chartId + '"]');
-    if (src) src.classList.add("ps-pinrow-lift");
-    var t = railChartDragTarget(e);
-    if (!t) return;
-    if (t.kind === "before") t.el.classList.add("ps-pinrow-drop");
-    else if (t.kind === "after") t.el.classList.add("ps-pinrow-drop-end");
-    else t.el.classList.add("ps-grouprow-target");
+    drag.x=e.clientX;drag.y=e.clientY;
+    if (!drag.armed) {
+      drag.armed=true;
+      drag.nav.dataset.fdDrag="";
+      hideTip();
+      followChartDrag(drag);
+    }
   }
   function railChartDragUp(e) {
-    var d = RAIL_CHART_DRAG;
-    RAIL_CHART_DRAG = null;
-    document.removeEventListener("pointermove", railChartDragMove);
-    document.removeEventListener("pointerup", railChartDragUp);
-    if (!d || !d.armed) return;
-    RAIL_CHART_DRAG = d;                 // the target reader needs the id
-    var t = railChartDragTarget(e);
-    RAIL_CHART_DRAG = null;
-    railChartDragClear();
-    if (!t) return;
-    var swallow = function (ce) {
-      if (!ce.isTrusted) return;
-      ce.stopPropagation(); ce.preventDefault();
-      document.removeEventListener("click", swallow, true);
+    const drag=RAIL_CHART_DRAG;
+    if (!drag || e.pointerId!==drag.pointer) return;
+    if (!drag.armed) return endChartDrag(drag);
+    drag.x=e.clientX;drag.y=e.clientY;
+    const t=railChartDragTarget(drag,chartDragList(drag));
+    // Consume just the click generated by the completed pointer gesture.
+    const swallow=click=>{
+      if (click.isTrusted) {click.stopPropagation();click.preventDefault()}
     };
-    document.addEventListener("click", swallow, true);
-    window.setTimeout(function () {
-      document.removeEventListener("click", swallow, true);
-    }, 250);
-    if (t.kind === "ungroup") { setChartGroup(d.chartId, ""); return; }
-    if (t.kind === "before" || t.kind === "after") {
-      // Landing beside a row adopts that row's group, so a reorder into a
-      // group's span joins at that position and a reorder out to the flat
-      // list leaves. Then the position itself: the slot is the target's
-      // index in the same-type list WITHOUT the dragged chart, which is
-      // the space moveChartToIndex splices in.
-      var dragDoc = chartById(d.chartId), tDoc = chartById(t.id);
-      if (!dragDoc || !tDoc) return;
-      if ((chartGroupOf(dragDoc) || "") !== (t.group || ""))
-        setChartGroup(d.chartId, t.group || "");
-      var same = [], si;
-      for (si = 0; si < PROJECT.charts.length; si++)
-        if (!isLayoutTab(PROJECT.charts[si]) &&
-            PROJECT.charts[si] !== dragDoc)
-          same.push(PROJECT.charts[si]);
-      var slot = same.indexOf(tDoc) + (t.kind === "after" ? 1 : 0);
-      moveChartToIndex(d.chartId, slot);
-      return;
-    }
-    if (t.kind === "group" || (t.kind === "chart" && t.group)) {
-      setChartGroup(d.chartId, t.group);
-      return;
-    }
-    // Two loose charts become a NEW group, named exactly once, in place,
-    // the same rename-in-place the menu path arms.
-    var base = "New group", name = base, nno = 2;
-    while (chartGroups().some(function (g) {
-      return g.toLowerCase() === name.toLowerCase(); }))
-      name = base + " " + (nno++);
-    setChartGroup(d.chartId, name);
-    setChartGroup(t.id, name);
-    startGroupRename(name);
+    document.addEventListener("click",swallow,true);
+    setTimeout(()=>document.removeEventListener("click",swallow,true),0);
+    const doc=chartById(drag.chartId);
+    if (!t || !doc || PROJECT!==drag.project) return cancelChartDrag();
+    endChartDrag(drag);
+    if (chartPicks.selected(doc.id)) return chartPicks.move(t);
+    delete collapsedGroups()[t.group];
+    // The folder line sits immediately above its first chart. A drop on a
+    // chart uses its upper or lower half. Ignore layouts and the source row.
+    const charts=PROJECT.charts.filter(c=>!isLayoutTab(c) && c!==doc);
+    const anchor=t.doc || charts.find(c=>chartGroupOf(c)===t.group);
+    if (anchor) {
+      const slot=charts.indexOf(anchor)+Number(t.slot==="after");
+      moveChartToIndex(doc.id,slot,t.group);
+    } else if (chartGroupOf(doc)!==t.group) setChartGroup(doc.id,t.group);
+    else syncProjectNavigator();
   }
   // ---- drag to reorder pages ON THE RAIL --------------------------
   // The dist-drag idiom: document-level listeners, a 4 px threshold so a
@@ -40965,13 +42195,795 @@
     }, 250);
     movePinToIndex(d.pinId, slot);
   }
+// Fold the existing lists, keeping their document IDs, menus, drag targets
+// and associations. These navigation preferences do not change the project.
+const documentsRail=(()=>{
+ // Rendering replaces the document tree, even on the same selection.
+ // Carry the visible fraction across renders and reverse from that point.
+ const drawerMotion=(()=>{
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+  const sections=new WeakMap(),pending=new Map()
+  let owner,items=new Map(),frame=0
+  const duration=300
+
+  function section(group,change){
+   const list=group.querySelector('.cd-list')
+   const from=list.getBoundingClientRect().height
+   sections.get(group)?.cancel()
+   group.classList.remove('dr-sliding')
+   list.inert=false
+   change()
+   const to=list.getBoundingClientRect().height
+   if(reduced.matches||from===to||!list.animate)return
+   const closing=group.classList.contains('ap-folded')
+   group.classList.add('dr-sliding')
+   list.inert=closing
+   const effect=list.animate([
+    {height:from+'px',opacity:from?1:.4},
+    {height:to+'px',opacity:closing ? .4 : 1}
+   ],{duration,easing:'cubic-bezier(.32,0,.18,1)',fill:'both'})
+   sections.set(group,effect)
+   effect.onfinish=effect.oncancel=()=>{
+    if(sections.get(group)!==effect)return
+    sections.delete(group)
+    effect.cancel()
+    group.classList.remove('dr-sliding')
+    list.inert=false
+   }
+  }
+
+  function retire(row){
+   // A closing row is paint only. It must never be a drag or focus target.
+   for(const kind of ['chart','pin']){
+    const attr='data-project-'+kind+'-id'
+    if(!row.hasAttribute(attr))continue
+    row.removeAttribute(attr)
+    row.setAttribute('data-dr-'+kind,'')
+   }
+   row.classList.remove('ps-project-active','ps-pinrow-lift','ps-pinrow-drop','ps-pinrow-drop-end')
+   row.removeAttribute('data-tip')
+  }
+
+  function paint(item){
+   const v=item.value
+   if(item.clip){
+    item.clip.style.height=(item.height*v)+'px'
+    item.clip.style.opacity=String(.35+.65*v)
+   }
+   if(item.caret)item.caret.style.transform='translate('+(v-1)+'px,'+(-2*v)+'px) rotate('+(90*v-45)+'deg)'
+  }
+  function finish(item){
+   item.motion=null
+   item.caret?.style.removeProperty('transform')
+   if(!item.clip)return
+   if(item.open){
+    const focused=item.clip.contains(document.activeElement)?document.activeElement:null
+    item.clip.replaceWith(...item.rows)
+    focused?.focus({preventScroll:true})
+   }else{
+    item.clip.remove()
+    item.rows=[]
+   }
+   item.clip=null
+  }
+  function tick(){
+   const now=performance.now()
+   frame=0
+   let more=false
+   for(const item of items.values()){
+    const m=item.motion
+    if(!m)continue
+    if(m.start==null)m.start=now
+    const t=reduced.matches?1:Math.min(1,(now-m.start)/m.duration)
+    const eased=t*t*(3-2*t)
+    item.value=m.from+(Number(item.open)-m.from)*eased
+    if(t>=1)finish(item)
+    else{paint(item);more=true}
+   }
+   if(more)frame=requestAnimationFrame(tick)
+   else for(const list of pending.keys()){
+    const row=pending.get(list)
+    if(list.isConnected&&list.clientHeight&&row.isConnected)revealRow(list,row)
+    pending.delete(list)
+   }
+  }
+  function reveal(list,row){
+   if(list.querySelector('.dr-reveal'))pending.set(list,row)
+   else revealRow(list,row)
+  }
+  function update(nav){
+   const next=new Map()
+   const run=owner===PROJECT&&!reduced.matches
+   owner=PROJECT
+   for(const head of nav.querySelectorAll('.gv-group,[data-project-board-id]')){
+    const chart=head.hasAttribute('data-group-name')
+    const key=chart?'chart/'+head.dataset.groupName:'board/'+head.dataset.projectBoardId
+    const open=(chart?head.querySelector('.gv-fold'):head).getAttribute('aria-expanded')==='true'
+    const rows=[]
+    for(let row=head.nextElementSibling;row?.matches('.ps-project-item-grouped');row=row.nextElementSibling)rows.push(row)
+    const item={open,rows,value:Number(open),caret:head.querySelector('.gv-caret')}
+    next.set(key,item)
+    const old=items.get(key)
+    if(!run||!old||(!old.motion&&old.open===open)||!head.offsetHeight)continue
+    item.value=old.value
+    const distance=Math.abs(Number(open)-item.value)
+    if(!distance)continue
+    item.motion=old.open===open?old.motion:{
+     from:item.value,start:null,duration:duration*Math.sqrt(distance)
+    }
+    if(!open){
+     item.rows=old.rows
+     for(const row of item.rows)retire(row)
+    }
+    if(item.rows.length){
+     const clip=item.clip=mkEl('div','dr-reveal')
+     const inner=mkEl('div','dr-inner')
+     if(!open){clip.inert=true;clip.setAttribute('aria-hidden','true')}
+     inner.append(...item.rows)
+     clip.append(inner)
+     head.after(clip)
+    }
+   }
+   items=next
+   // Measure the uncut rows once. Only the outside edge changes each frame.
+   for(const item of items.values())if(item.clip)
+    item.height=item.clip.firstElementChild.getBoundingClientRect().height
+   for(const item of items.values())if(item.motion){
+    paint(item)
+    if(!frame)frame=requestAnimationFrame(tick)
+   }
+  }
+  return {section,update,reveal}
+ })()
+
+ const folds=new Map()
+ let last='',model=null
+ // Only remember navigation state within the open project.
+ const positions=new Map(),bottomLists=new WeakSet()
+ function remember(nav){
+  resize.disconnect()
+  for(const list of nav.querySelectorAll('.cd-list')){
+   if(!list.clientHeight)continue
+   positions.set(list.dataset.section,{
+    offset:list.scrollTop,
+    bottom:bottomLists.has(list),
+    pages:list.querySelectorAll('[data-project-pin-id]').length,
+    selected:list.querySelector('.ps-pinrow.ps-project-active')?.dataset.projectPinId
+   })
+  }
+ }
+ function edges(list){
+  const bottom=list.scrollHeight-list.clientHeight-list.scrollTop
+  if(bottom<=1&&list.scrollTop>1)bottomLists.add(list)
+  else bottomLists.delete(list)
+  list.classList.toggle('cd-clipped',list.scrollHeight>list.clientHeight+1)
+  list.style.setProperty('--cd-start',list.scrollTop>1?'11px':'0px')
+  list.style.setProperty('--cd-end',bottom>1?'11px':'0px')
+ }
+ const resize=new ResizeObserver(entries=>{
+  for(const {target} of entries)if(target.clientHeight){
+   if(bottomLists.has(target)&&!chartListDragging(target))target.scrollTop=target.scrollHeight
+   edges(target)
+  }
+ })
+ function revealRow(list,row){
+  const r=row.getBoundingClientRect(),view=list.getBoundingClientRect()
+  if(r.bottom>view.bottom)list.scrollTop+=Math.ceil(r.bottom-view.bottom)
+  else if(r.top<view.top)list.scrollTop-=Math.ceil(view.top-r.top)
+ }
+ function compact(group,title,reveal){
+  const list=mkEl('div','cd-list')
+  list.dataset.section=title
+  group.dataset.section=title
+  list.setAttribute('role','group')
+  list.setAttribute('aria-label',title)
+  while(group.children.length>1)list.append(group.children[1])
+  group.append(list)
+  if(title==='Notebook'&&list.children.length>4)group.classList.add('cd-long')
+  list.addEventListener('scroll',()=>edges(list),{passive:true})
+  resize.observe(list)
+  const prior=positions.get(title)
+  const page=list.querySelector('.ps-pinrow.ps-project-active')
+  const rename=list.querySelector('input[data-group-rename]')
+  const active=rename||page||list.querySelector('.ps-project-active')||list.querySelector('.gv-view[aria-pressed=true]')
+  const pins=list.querySelectorAll('[data-project-pin-id]')
+  requestAnimationFrame(()=>{
+   if(!list.isConnected||!list.clientHeight)return
+   if(prior)list.scrollTop=prior.bottom&&!chartListDragging(list)?list.scrollHeight:prior.offset
+   if(active&&(rename||reveal||page&&page.dataset.projectPinId!==prior?.selected))drawerMotion.reveal(list,active)
+   else if(prior&&pins.length>prior.pages)revealRow(list,pins[pins.length-1])
+   edges(list)
+  })
+ }
+
+ function label(pin){
+  if(pin.momTitle||pin.momText)return 'Finding'
+  const setup=pin.editableChart
+  const type=pin.srcType||pin.nrSaved?.facts?.Analysis||'Figure'
+  const error=setup?.options?.errorBarType
+  const note=({ci95:'95% CI',ci:'CI',se:'SE',sd:'SD'})[error]
+  return [type,note].filter(Boolean).join(' · ')
+ }
+ function decorate(row,pin,repeat){
+  const caption=row.querySelector('.ps-pinrow-name')
+  if(!caption)return
+  const name=caption.textContent
+  const meta=repeat?label(pin).split(' · ')[0]:label(pin)
+  const date=pin.at&&new Date(pin.at)
+  const today=date&&date.toDateString()===new Date().toDateString()
+  const when=repeat&&date?date.toLocaleString(undefined,today?
+    {hour:'numeric',minute:'2-digit',second:'2-digit'}:{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):''
+  if(when)row.classList.add('cd-repeat')
+  caption.replaceChildren(mkEl('span','ap-page-name',name),mkEl('small','ap-page-meta',[meta,when].filter(Boolean).join(' · ')))
+  row.setAttribute('aria-label',row.getAttribute('aria-label')+', '+meta+(when?', '+when:''))
+ }
+ function arrange(nav){
+  if(document.body.dataset.editor!=='studio'&&!document.body.classList.contains('pd-desktop'))return
+  if(model!==PROJECT){folds.clear();positions.clear();model=PROJECT;last=''}
+  const where=appWorkspace(),now=where+'|'+PROJECT.activeChart+'|'+chartTabScope()+'|'+(where==='pinboard'?activePinBoard().id:'')
+  const reveal=now!==last
+  last=now
+  const boards=pinBoards(),board=activePinBoard()
+  const pins=new Map(),counts=new Map()
+  for(const [i,pin] of board.pins.entries()){
+   const name=pinPageLabel(pin,i)
+   pins.set(String(pin.id),pin)
+   counts.set(name,(counts.get(name)||0)+1)
+  }
+  for(const row of nav.querySelectorAll('[data-project-pin-id]')){
+   const pin=pins.get(row.dataset.projectPinId)
+   if(pin)decorate(row,pin,counts.get(row.querySelector('.ps-pinrow-name')?.textContent)>1)
+  }
+  for(const group of nav.querySelectorAll('.ps-project-group')){
+   const old=group.querySelector('.ps-project-group-label')
+   if(!old)continue
+   const title=old.textContent,book=title==='Notebook',layout=title==='Layouts'
+   const count=book?boards.reduce((sum,b)=>sum+b.pins.length,0):PROJECT.charts.filter(c=>!!isLayoutTab(c)===layout).length
+   const active=where===(book?'pinboard':layout?'layout':'chart')
+   if(reveal&&active||title==='Charts'&&GROUP_RENAME)folds.set(title,false)
+   const header=mkEl('button','ap-group')
+   header.type='button'
+   const icon=mkEl('span','ap-caret')
+   icon.setAttribute('aria-hidden','true')
+   header.append(icon,mkEl('span','ap-group-title',title),mkEl('span','ap-count',String(count)))
+   header.setAttribute('aria-label',title+', '+count+(book?(count===1?' page':' pages'):''))
+   function renderFold(){
+    const closed=folds.get(title)??(layout&&!count)
+    group.classList.toggle('ap-folded',closed)
+    header.setAttribute('aria-expanded',String(!closed))
+   }
+   header.onclick=()=>drawerMotion.section(group,()=>{
+    folds.set(title,header.getAttribute('aria-expanded')==='true')
+    renderFold()
+   })
+   old.replaceWith(projectSidebar.heading(title,header))
+   group.classList.add('ap-docs')
+   group.classList.toggle('ap-empty',count===0)
+   if(layout&&!count){
+    const empty=group.querySelector('.ps-slot-empty')
+    if(empty)empty.textContent='No layouts yet'
+   }
+   renderFold()
+   compact(group,title,reveal&&active)
+  }
+  projectSidebar.sync(where)
+  drawerMotion.update(nav)
+ }
+ return {arrange,remember}
+})()
+
+  // The short rail and Documents share the live project tree, including
+  // group membership, drag handlers, rename fields and saved page links.
+  const projectSidebar = (() => {
+    const body = document.body;
+    let rail, panel, opener;
+    const toggleIcon = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M16.5 9l-3 3 3 3"/></svg>';
+    function action(cls,label,go) {
+      const b=mkEl("button",cls);
+      b.type="button";
+      b.setAttribute("aria-label",label);
+      setTip(b,label);
+      b.onclick=event=>{event.stopPropagation();hideTip();go(event)};
+      return b;
+    }
+    function add(cls,label,go) {
+      const b=action("sb-plus "+cls,label,()=>{
+        if(cls!=="cs-create"){
+          close();
+          narrowCloseAfterNavigation();
+        }
+        go();
+      });
+      if(cls==="cs-create")b.innerHTML=chartFolder("add");
+      else b.append(el("ps-project-add").querySelector("svg").cloneNode(true));
+      return b;
+    }
+    function heading(title,fold) {
+      const line=mkEl("div","ap-group cs-charts sb-head");
+      fold.className="cs-charts-fold";
+      let make;
+      if(title==="Charts") make=add("cs-create","New chart group",()=>createChartGroup());
+      if(title==="Notebook") make=add("sb-section","New Notebook section",()=>{
+        if(appWorkspace()!=="pinboard") setAppWorkspace("pinboard");
+        newNotebookSection();
+      });
+      if(title==="Layouts") make=add("sb-layout","New layout",showLayoutGallery);
+      const back=action("sb-back","Close "+title,()=>close(true));
+      back.innerHTML='<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+      const label=mkEl("span","sb-label",title);
+      label.append(fold.querySelector(".ap-count").cloneNode(true));
+      line.append(fold,label,make,back);
+      return line;
+    }
+    function close(restore=false) {
+      if(!opener)return;
+      const button=opener;
+      if (panel.dataset.sbList==="Charts" && chartPicks.active())chartPicks.finish(false);
+      opener=null;
+      delete panel.dataset.sbList;
+      button.setAttribute("aria-expanded","false");
+      hideTip();
+      if(restore)button.focus({preventScroll:true});
+    }
+    function currentRow(list) {
+      return list.querySelector("input[data-group-rename],.ps-pinrow.ps-project-active") ||
+        list.querySelector(".ps-project-active") || list.querySelector('.gv-view[aria-pressed=true]');
+    }
+    function reveal(list) {
+      const active=currentRow(list);
+      if(!active||!active.offsetHeight)return;
+      const r=active.getBoundingClientRect(), bounds=list.getBoundingClientRect();
+      if(r.top<bounds.top+10||r.bottom>bounds.bottom-10)
+        list.scrollTop+=r.top-bounds.top-(bounds.height-r.height)/2;
+    }
+    function peek(button,section,keyboard) {
+      if(opener===button){close(true);return}
+      close();
+      opener=button;
+      button.setAttribute("aria-expanded","true");
+      panel.dataset.sbList=section;
+      const list=panel.querySelector('.cd-list[data-section="'+section+'"]');
+      reveal(list);
+      if(keyboard)(currentRow(list)||list.querySelector("button")||list.parentNode.querySelector(".sb-plus")).focus({preventScroll:true});
+    }
+    function install() {
+      panel=el("ps-project-panel");
+      rail=mkEl("nav","sb-rail");
+      rail.setAttribute("aria-label","Document shortcuts");
+      panel.before(rail);
+      for(const expanding of [false,true]) {
+        const b=action(expanding?"sb-expand":"sb-collapse",expanding?"Expand Documents":"Collapse Documents",e=>{
+          close();
+          el("pd-nav").click();
+          if(!e.detail)document.querySelector(expanding?".sb-collapse":".sb-expand").focus({preventScroll:true});
+        });
+        b.innerHTML=toggleIcon;
+        b.setAttribute("aria-controls",panel.id);
+        (expanding?rail:panel.querySelector(".ps-project-heading")).append(b);
+      }
+      for(const [ws,title] of [["chart","Charts"],["pinboard","Notebook"],["layout","Layouts"],["data","Data"]]){
+        const data=ws==="data";
+        const b=action("sb-workspace",data?"View project data":"Browse "+title,e=>{
+          if(data){close();setAppWorkspace("data")}
+          else peek(b,title,!e.detail);
+        });
+        b.dataset.sbWorkspace=ws;
+        const svg=panel.querySelector('[data-ps-workspace="'+ws+'"] svg').cloneNode(true);
+        b.append(svg);
+        if(!data){
+          b.setAttribute("aria-expanded","false");
+          b.setAttribute("aria-controls",panel.id);
+        }
+        rail.append(b);
+      }
+      panel.addEventListener("click",e=>{
+        if(!opener)return;
+        const target=e.target.closest(".ps-project-item,.gv-view");
+        // A second click on the current Notebook section only folds its pages.
+        if (target?.closest('[data-section="Charts"]') && (chartPicks.active() || e.ctrlKey || e.metaKey || e.shiftKey)) return;
+        if(target && !target.matches("[data-project-board-id].ps-project-active"))close(!e.detail);
+      },true);
+      const outside=e=>{
+        if(!opener||panel.contains(e.target)||rail.contains(e.target)||e.target.closest("#mp-paste-dialog,#mp-export-dialog,#ps-contextmenu"))return;
+        if(e.target.closest('[role="menu"],[role="menuitem"]'))return;
+        close();
+      };
+      document.addEventListener("pointerdown",outside,true);
+      document.addEventListener("focusin",outside,true);
+      document.addEventListener("keydown",e=>{
+        if(opener && !RAIL_CHART_DRAG?.armed && !e.target.closest("#mp-paste-dialog,#mp-export-dialog,#ps-contextmenu") && e.key==="Escape" && !e.target.closest('input,textarea,[role="menu"]')){
+          e.preventDefault();
+          e.stopPropagation();
+          close(true);
+        }
+      },true);
+      // Only bring the selection into view on reopening. Ordinary scrolling
+      // and disclosure arrows must leave the user's position alone.
+      let expanded=body.matches(".pd-desktop.pd-has-nav");
+      new MutationObserver(()=>{
+        const now=body.matches(".pd-desktop.pd-has-nav");
+        if(now||body.matches(".pd-full,:not(.pd-desktop)"))close();
+        if(now&&!expanded)requestAnimationFrame(()=>{
+          for(const list of panel.querySelectorAll(".cd-list"))reveal(list);
+        });
+        expanded=now;
+      }).observe(body,{attributes:true,attributeFilter:["class"]});
+    }
+    function sync(where) {
+      if(!rail)install();
+      for(const b of rail.querySelectorAll(".sb-workspace")){
+        if(b.dataset.sbWorkspace===where)b.setAttribute("aria-current","page");
+        else b.removeAttribute("aria-current");
+      }
+    }
+    return {heading,add,sync};
+  })();
+
+  // Selection belongs to Documents, never to a chart, a saved project or a Notebook page.
+  const chartPicks = (() => {
+    let owner, origin, workspace, anchor, count, tools, select, section;
+    const ids=new Set();
+    const active=()=>!!owner && owner===PROJECT && origin===PROJECT.activeChart && workspace===appWorkspace();
+    const selected=id=>active() && ids.has(id);
+    const all=()=>chartGroups().flatMap(chartsIn);
+    const chosen=()=>all().filter(doc=>ids.has(doc.id));
+    const label=n=>n===1?"1 chart":n+" charts";
+    const paths={
+      move:"M3 18V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM8 13h8m-3-3 3 3-3 3",
+      duplicate:"M8 8h13v13H8zM4 16H3V3h13v1",
+      export:"M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6"
+    };
+    function button(cls,name,act,tip) {
+      const b=mkEl("button",cls,name);
+      b.type="button";
+      b.onclick=e=>{e.stopPropagation();hideTip();act(e)};
+      if(tip){setTip(b,tip);b.setAttribute("aria-label",tip)}
+      return b;
+    }
+    function checkbox(docs,name) {
+      const b=button("mp-box","",()=>toggleSet(docs),name);
+      b.setAttribute("role","checkbox");
+      return b;
+    }
+    function checked(b,docs) {
+      const n=docs.filter(d=>ids.has(d.id)).length;
+      b.setAttribute("aria-checked",!n?"false":n===docs.length?"true":"mixed");
+      b.disabled=!docs.length;
+    }
+    function reset() {
+      owner=origin=workspace=anchor=null;
+      ids.clear();
+    }
+    function begin() {
+      reset();
+      owner=PROJECT;
+      workspace=appWorkspace();
+      origin=PROJECT.activeChart;
+    }
+    function finish(restore=true) {
+      reset();paint();
+      if(restore)select?.focus({preventScroll:true});
+    }
+    function toggleSet(docs) {
+      const remove=docs.every(d=>ids.has(d.id));
+      for(const d of docs)remove ? ids.delete(d.id) : ids.add(d.id);
+      anchor=null;
+      paint();
+    }
+    function pick(event,doc) {
+      const additive=event.metaKey||event.ctrlKey;
+      if(!section||(!active()&&!event.shiftKey&&!additive))return false;
+      event.preventDefault();
+      hideTip();
+      const rows=Array.from(section.querySelectorAll("[data-project-chart-id]"),b=>b.dataset.projectChartId);
+      if(!active()){
+        begin();
+        if(workspace==="chart" && !emptyChartGroup() && rows.includes(origin)){
+          anchor=origin;
+          if(additive && origin!==doc.id)ids.add(origin);
+        }
+      }
+      if(event.shiftKey){
+        const start=rows.indexOf(anchor),end=rows.indexOf(doc.id);
+        if(!additive)ids.clear();
+        if(start<0){anchor=doc.id;ids.add(doc.id)}
+        else for(const id of rows.slice(Math.min(start,end),Math.max(start,end)+1))ids.add(id);
+      }else{
+        if(ids.has(doc.id))ids.delete(doc.id);else ids.add(doc.id);
+        anchor=doc.id;
+      }
+      paint();
+      return true;
+    }
+    function paint() {
+      if(!section?.isConnected)return;
+      const on=active(),docs=all();
+      section.toggleAttribute("data-mp",on);
+      select.textContent=on?"Done":"Select";
+      select.setAttribute("aria-pressed",String(on));
+      select.setAttribute("aria-label",on?"Finish selecting charts":"Select charts");
+      setTip(select,on?"Finish selecting charts (Esc)":"Select charts to move, duplicate, format or export");
+      count.textContent=ids.size+" selected";
+      const box=section.querySelector(".sb-head .mp-box");
+      checked(box,docs);
+      for(const b of tools.children)b.disabled=!ids.size;
+      const paste=tools.querySelector(".mp-paste");
+      paste.hidden=!STYLE_CLIPBOARD;
+      if(STYLE_CLIPBOARD){
+        paste.querySelector("small").textContent="From "+STYLE_SOURCE;
+        const tip="Paste formatting from "+STYLE_SOURCE+" to "+label(ids.size);
+        paste.setAttribute("aria-label",tip);
+        setTip(paste,tip);
+      }
+      for(const h of section.querySelectorAll("[data-group-name]")){
+        const group=h.dataset.groupName;
+        const groupBox=h.querySelector(".mp-box");
+        if(!groupBox)continue;
+        checked(groupBox,chartsIn(group));
+        const view=h.querySelector(".gv-view");
+        const tip=on?h.querySelector(".gv-fold").getAttribute("aria-label"):view.dataset.mpLabel;
+        view.setAttribute("aria-label",tip);setTip(view,tip);
+      }
+      for(const row of section.querySelectorAll("[data-project-chart-id]")){
+        if(on)row.setAttribute("aria-pressed",String(ids.has(row.dataset.projectChartId)));
+        else row.removeAttribute("aria-pressed");
+      }
+    }
+    function mount(root) {
+      section=root.querySelector('.ap-docs[data-section="Charts"]');
+      if(!section)return;
+      if(!active())reset();
+      for(const id of ids)if(!chartById(id))ids.delete(id);
+      const head=section.querySelector(".sb-head");
+      if(!head)return;
+      select=button("mp-select","Select",()=>{
+        if(active())return finish();
+        begin();paint();
+      });
+      count=mkEl("span","mp-count");
+      count.setAttribute("role","status");
+      const docs=all();
+      head.querySelector(".cs-create").before(checkbox(docs,"Select all "+label(docs.length)),count,select);
+      tools=mkEl("div","mp-tools");
+      tools.setAttribute("role","group");
+      tools.setAttribute("aria-label","Selected chart actions");
+      for(const [key,text,fn] of [["move","Move",menu],["duplicate","Duplicate",duplicate],["export","Export",exportSelected]]){
+        const b=button("mp-"+key,text,fn);
+        b.innerHTML='<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="'+paths[key]+'"/></svg>'+text;
+        if(key!=="duplicate")b.setAttribute("aria-haspopup",key==="move"?"menu":"dialog");
+        tools.append(b);
+      }
+      const paste=button("mp-paste","",pasteSelected);
+      paste.innerHTML='<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="14" height="6" rx="1.5"/><path d="M17 6h3v6l-10 2v2"/><rect x="8.5" y="16" width="3" height="6" rx="1"/></svg><span>Paste formatting<small></small></span>';
+      tools.append(paste);
+      section.append(tools);
+      for(const h of section.querySelectorAll("[data-group-name]")){
+        const group=h.dataset.groupName,view=h.querySelector(".gv-view");
+        view.dataset.mpLabel=view.getAttribute("aria-label");
+        h.append(checkbox(chartsIn(group),"Select all charts in "+group));
+        h.addEventListener("contextmenu",e=>{
+          if(!active())return;
+          e.preventDefault();e.stopImmediatePropagation();
+        },true);
+      }
+      for(const row of section.querySelectorAll("[data-project-chart-id]")){
+        const mark=mkEl("span","mp-mark");
+        mark.setAttribute("aria-hidden","true");row.prepend(mark);
+      }
+      paint();
+    }
+    function menu(e) {
+      const r=e.currentTarget.getBoundingClientRect();
+      menuAt(r.left,r.bottom+4);
+    }
+    function menuAt(x,y) {
+      if(!active()||!ids.size)return;
+      const docs=chosen();
+      const items=[{label:"New group…",key:"mp-new",action:()=>move({group:nextGroupName()},true)},"separator"];
+      for(const name of chartGroups()){
+        const same=docs.every(doc=>chartGroupOf(doc)===name);
+        items.push({label:(same?"✓ ":"")+name,key:"mp-to-"+name,disabled:same,tip:"Already in this group",
+          action:()=>move({group:name})});
+      }
+      showContextMenu(x,y,items);
+    }
+    function context(e,doc){
+      if(!active())return false;
+      if(!ids.has(doc.id)){
+        ids.clear();ids.add(doc.id);anchor=doc.id;
+        paint();
+      }
+      showContextMenu(e.clientX,e.clientY,[
+        {label:"Move to group…",key:"mp-move",action:()=>menuAt(e.clientX,e.clientY)},
+        {label:"Duplicate",key:"mp-duplicate",action:duplicate},
+        {label:"Export…",key:"mp-export",action:exportSelected},
+        ...(STYLE_CLIPBOARD?["separator",{label:"Paste formatting to "+label(ids.size),key:"mp-paste",action:pasteSelected}]:[])
+      ]);
+      return true;
+    }
+    function duplicate(){
+      if(!active()||!ids.size)return;
+      settlePendingEdits();
+      const copies=chosen().map(insertDocumentCopy);
+      ids.clear();
+      for(const copy of copies)ids.add(copy.id);
+      anchor=copies[0].id;
+      persist();syncAll();
+      showToast(copies.length===1?"Copy selected.":copies.length+" copies selected.");
+      tools.querySelector(".mp-duplicate").focus({preventScroll:true});
+    }
+    function move(target,fresh=false) {
+      if(!active()||!ids.size)return;
+      settlePendingEdits();
+      const group=target.group,batch=chosen(),current=selected(PROJECT.activeChart);
+      const entering=appWorkspace()==="chart" && emptyChartGroup() && chartTabScope()===group;
+      if(fresh)chartGroups().push(group);
+      const rest=PROJECT.charts.filter(c=>!ids.has(c.id));
+      // Preserve the original visual order, including across folders. A menu
+      // move appends, while a drag uses the indicated boundary exactly.
+      let index=rest.length;
+      if(target.doc)index=rest.indexOf(target.doc)+Number(target.slot==="after");
+      else if(target.slot==="first"){
+        const first=rest.findIndex(c=>chartGroupOf(c)===group);
+        if(first>=0)index=first;
+      }
+      for(const c of batch)c.group=group;
+      rest.splice(index,0,...batch);
+      PROJECT.charts=rest;
+      reset();
+      delete collapsedGroups()[group];
+      if(current)recordVisit(activeChart());
+      persist();
+      if(entering)viewChartGroup(group,batch[0]);
+      else syncAll();
+      if(fresh)startGroupRename(group);
+      else{
+        const row=Array.from(section.querySelectorAll("[data-project-chart-id]")).find(n=>n.dataset.projectChartId===batch[0].id);
+        if(row)requestAnimationFrame(()=>{if(row.isConnected)row.scrollIntoView({block:"nearest",inline:"nearest"})});
+        showToast("Moved "+label(batch.length)+" to "+group+".");
+      }
+    }
+    function exportSelected(){
+      if(active()&&ids.size)exportChartSet(chosen());
+    }
+    window.addEventListener("keydown",e=>{
+      if(!active()||RAIL_CHART_DRAG?.armed||e.defaultPrevented||document.querySelector("dialog[open]"))return;
+      if(!section?.offsetWidth||el("ps-contextmenu").style.display==="block")return;
+      if(e.target.closest?.('input,textarea,select,[contenteditable=true],[role=menu],#ps-contextmenu'))return;
+      if(e.key==="Escape"){
+        e.stopImmediatePropagation();e.preventDefault();finish();
+      }else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="a"&&section.contains(e.target)){
+        e.stopImmediatePropagation();e.preventDefault();
+        for(const doc of all())ids.add(doc.id);
+        paint();
+      }
+    },true);
+    function pasteSelected(){
+      if(active()&&ids.size&&STYLE_CLIPBOARD)pasteChartSet(chosen(),STYLE_CLIPBOARD);
+    }
+    function hasTargets(){
+      return STYLE_CLIPBOARD && active() && ids.size>(ids.has(PROJECT.activeChart)?1:0);
+    }
+    function pasteOption(){
+      return {label:"Paste to "+ids.size+" selected "+(ids.size===1?"chart":"charts"),key:"mp-paste",action:pasteSelected};
+    }
+    return {mount,active,pick,selected,move,context,finish,refresh:paint,hasTargets,pasteOption,canDrag:doc=>!active()||ids.has(doc.id)};
+  })();
+
+  // A separate renderer draws each selected figure. No live chart switch,
+  // edits, temporary Notebook pages or snapshots from a previous data revision.
+  function selectedFigureSource(chart,mode) {
+    const {payload,settings}=window.notebookInput(chart);
+    if(!payload)throw Error("Finish setting up this chart or deselect it.");
+    const {frame,host}=window.firstChartRender(payload,settings);
+    try {
+      return chartExportSourceLive(mode,{host,payload,chart});
+    } finally {
+      frame.remove();
+    }
+  }
+  function exportChartSet(charts) {
+    if(!charts.length||el("mp-export-dialog"))return;
+    settlePendingEdits();
+    const prefs=exportPrefs(),many=charts.length>1;
+    const session=PROJECT,gen=PROJECT_GEN;
+    const modal=mkEl("dialog");
+    modal.id="mp-export-dialog";
+    modal.setAttribute("aria-labelledby","mp-title");
+    modal.innerHTML='<form><h2 id="mp-title"></h2><p class="mp-sub"></p>'+
+      '<ol aria-label="Charts to export"></ol>'+
+      '<div class="mp-fields"><label class="mp-filename">File name<span><input maxlength="96" required><bdi></bdi></span></label>'+
+      '<label>Format<select name="format"><option value="png">PNG</option><option value="svg">SVG</option><option value="pdf">PDF</option><option value="jpg">JPEG</option><option value="tif">TIFF</option></select></label>'+
+      '<label>Background<select name="bg"><option value="shown">As shown</option><option value="white">White</option><option value="transparent">Transparent</option></select></label>'+
+      '<label>Resolution<select name="dpi"><option value="96">96 dpi</option><option value="150">150 dpi</option><option value="300">300 dpi</option><option value="600">600 dpi</option></select></label></div>'+
+      '<p class="mp-status" role="status" aria-live="polite"></p>'+
+      '<footer><button type="button">Cancel</button><button type="submit"></button></footer></form>';
+    const form=modal.querySelector("form"),filename=form.querySelector("input");
+    const {format,dpi,bg}=form.elements;
+    const cancel=form.querySelector("button"),save=form.querySelector("button[type=submit]");
+    const status=form.querySelector(".mp-status");
+    form.querySelector("h2").textContent=many?"Export "+charts.length+" charts":"Export chart";
+    form.querySelector(".mp-sub").textContent=many?"One file per chart, in sidebar order, in a single ZIP.":"Download a copy of the selected chart.";
+    const list=form.querySelector("ol");
+    for(const doc of charts){
+      const item=mkEl("li");
+      item.append(mkEl("span","",doc.name),mkEl("small","",chartGroupOf(doc)));
+      list.append(item);
+    }
+    filename.value=cleanExportBase(many?(PROJECT.name||"Pandion")+" charts":charts[0].name);
+    format.value=prefs.format;
+    dpi.value=String(prefs.dpi);
+    bg.value=prefs.background;
+    const extension=()=>many?"zip":format.value;
+    function settings(){
+      const jpg=format.value==="jpg";
+      bg.disabled=jpg;
+      bg.value=jpg?"white":prefs.background;
+      dpi.parentElement.hidden=["svg","pdf"].includes(format.value);
+      form.querySelector("bdi").textContent="."+extension();
+      save.textContent=many?"Export ZIP":"Export";
+    }
+    format.onchange=settings;
+    bg.onchange=()=>{prefs.background=bg.value};
+    settings();
+    cancel.onclick=()=>modal.close();
+    modal.onclose=()=>modal.remove();
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      if(save.disabled)return;
+      const type=format.value,ext=extension(),background=bg.value;
+      const name=cleanExportBase(filename.value.replace(/\.zip$/i,""))+"."+ext;
+      const entries=[];
+      status.classList.remove("mp-error");
+      for(const b of [filename,format,dpi,bg,save])b.disabled=true;
+      save.textContent="Preparing…";
+      let current;
+      try{
+        let file,total=0;
+        for(const [i,doc] of charts.entries()){
+          if(!modal.open)return;
+          current=doc;
+          status.textContent="Preparing "+(i+1)+" of "+charts.length+" · "+doc.name;
+          await new Promise(resolve=>setTimeout(resolve,18));
+          if(!modal.open)return;
+          if(session!==PROJECT||gen!==PROJECT_GEN)throw Error("The project changed. Select the charts again.");
+          const source=selectedFigureSource(doc,background);
+          file=await exportBlobFor(type,source,Number(dpi.value));
+          if(!file?.size)throw Error("This chart could not be exported.");
+          if(many){
+            total+=file.size;
+            if(total>512*1024*1024)throw Error("Choose a lower resolution or export fewer charts at once.");
+            const number=String(i+1).padStart(Math.max(2,String(charts.length).length),"0");
+            entries.push({name:number+" "+cleanExportBase(doc.name)+"."+type,data:new Uint8Array(await file.arrayBuffer())});
+          }
+        }
+        if(!modal.open)return;
+        current=null;
+        if(many)file=new Blob([zipStoreBytes(entries)],{type:exportMime("zip")});
+        await saveExportBlob(file,name,ext);
+        modal.close();
+        showToast(exportedNotice(name));
+      }catch(error){
+        if(!modal.open)return;
+        status.classList.add("mp-error");
+        status.textContent=(current?current.name+" — ":"")+(error.message||"Export failed. Try another format.");
+        for(const b of [filename,format,dpi,save])b.disabled=false;
+        settings();
+      }
+    };
+    document.body.append(modal);
+    modal.showModal();
+    format.focus({preventScroll:true});
+  }
+
   function syncProjectNavigator() {
     var root = el("ps-project-nav");
+    documentsRail.remember(root)
     root.innerHTML = "";
     var navSuffixes = documentNameSuffixes(PROJECT.charts);
     function docRow(doc, wantLayout, icon, indent) {
       var b = mkEl("button", "ps-project-item" +
-        (doc.id === PROJECT.activeChart && appWorkspace() !== "data"
+        (doc === workspaceDocument()
          ? " ps-project-active" : "") +
         (indent ? " ps-project-item-grouped" : ""));
       b.type = "button";
@@ -40992,19 +43004,23 @@
         b.setAttribute("aria-label", doc.name + ", " + navNote);
       }
       b.appendChild(navName);
-      b.addEventListener("click", function () {
-        narrowCloseAfterNavigation();   // punch list 17
+      b.addEventListener("click", function (e) {
+        if (!wantLayout && chartPicks.pick(e,doc)) return;
+        if (!wantLayout) { viewChartGroup(chartGroupOf(doc), doc, false); return; }
+        narrowCloseAfterNavigation();
         switchChart(doc.id);
       });
       b.addEventListener("contextmenu", function (e) {
         e.preventDefault();
+        if (!wantLayout && chartPicks.context(e,doc)) return;
         showDocumentContextMenu(e.clientX, e.clientY, doc.id);
       });
       // Charts group by drag; layouts do not group at all.
       if (!wantLayout)
         b.addEventListener("pointerdown", function (e) {
           if (e.button !== 0) return;
-          railChartDragStart(e, doc.id);
+          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && chartPicks.canDrag(doc))
+            railChartDragStart(e, doc.id);
         });
       return b;
     }
@@ -41040,58 +43056,17 @@
         wrap.appendChild(input);
         return wrap;
       }
-      var h = mkEl("button", "ps-project-ghead");
-      h.type = "button";
-      h.setAttribute("data-group-name", name);
-      h.setAttribute("aria-expanded", collapsed ? "false" : "true");
-      // ONE container rule across the rail (Torry, Aug 10 2026): no
-      // chevron, an identity glyph, and the ROW is the toggle. A section
-      // wears its notebook; a group of charts wears the chart glyph with a
-      // second card behind it, so the two containers rhyme without being
-      // the same picture.
-      var ghIco = mkEl("span", "ps-nav-icon");
-      ghIco.innerHTML = RAIL_ICON_CHART_GROUP;
-      h.appendChild(ghIco);
-      h.appendChild(mkEl("span", "ps-project-gname", name));
-      if (collapsed)
-        h.appendChild(mkEl("span", "ps-project-gcount", String(memberCount)));
-      h.addEventListener("click", function () {
+      return chartViewRow(name, memberCount, collapsed, function (closed) {
         var folds = collapsedGroups();
-        var showing = !folds[name] || !!GROUP_FORCE_OPEN[name];
-        delete GROUP_FORCE_OPEN[name];   // an explicit click always wins
-        if (showing) folds[name] = 1; else delete folds[name];
-        persist(); syncProjectNavigator();
+        if (closed) folds[name] = 1; else delete folds[name];
+        persist(false);
+        syncProjectNavigator();
       });
-      h.addEventListener("contextmenu", function (e) {
-        e.preventDefault();
-        showGroupContextMenu(e.clientX, e.clientY, name);
-      });
-      return h;
     }
     function chartsSection() {
       var wrap = mkEl("div", "ps-project-group");
       wrap.appendChild(mkEl("div", "ps-project-group-label", "Charts"));
       var found = 0, i, c;
-      // Ungrouped first, exactly the flat rail: a project with no groups
-      // renders identically to the pre-groups build (the spec's
-      // byte-identical guarantee, pinned by chart-groups-check case 1).
-      for (i = 0; i < PROJECT.charts.length; i++) {
-        c = PROJECT.charts[i];
-        if (isLayoutTab(c) || chartGroupOf(c)) continue;
-        found++;
-        wrap.appendChild(docRow(c, false, RAIL_ICON_CHART, false));
-      }
-      // Activation CHANGE arms the one-shot force-open for the newly
-      // active chart's folded group; anything else leaves the user's
-      // explicit fold state alone.
-      var activeNow = appWorkspace() !== "data" ? PROJECT.activeChart : null;
-      if (activeNow !== GROUP_LAST_ACTIVE) {
-        GROUP_LAST_ACTIVE = activeNow;
-        var activeDoc = activeNow ? chartById(activeNow) : null;
-        var ag = activeDoc ? chartGroupOf(activeDoc) : "";
-        GROUP_FORCE_OPEN = {};
-        if (ag && collapsedGroups()[ag]) GROUP_FORCE_OPEN[ag] = 1;
-      }
       var names = chartGroups();
       for (var g = 0; g < names.length; g++) {
         var name = names[g];
@@ -41100,14 +43075,20 @@
           if (chartGroupOf(PROJECT.charts[i]) === name)
             members.push(PROJECT.charts[i]);
         found += members.length;
-        var collapsed = !!collapsedGroups()[name];
-        var showMembers = !collapsed || !!GROUP_FORCE_OPEN[name];
+        var collapsed = !!collapsedGroups()[name] && !RAIL_CHART_DRAG?.opened.has(name);
+        var showMembers = !collapsed;
         wrap.appendChild(groupHeader(name, members.length, !showMembers));
         if (showMembers)
           for (i = 0; i < members.length; i++)
             wrap.appendChild(docRow(members[i], false, RAIL_ICON_CHART, true));
       }
-      if (!found) {
+      for (i = 0; i < PROJECT.charts.length; i++) {
+        c = PROJECT.charts[i];
+        if (isLayoutTab(c) || chartGroupOf(c)) continue;
+        found++;
+        wrap.appendChild(docRow(c, false, RAIL_ICON_CHART, false));
+      }
+      if (!found && !names.length) {
         var empty = mkEl("div", "ps-slot-empty", "No charts yet");
         empty.style.padding = "5px 12px";
         wrap.appendChild(empty);
@@ -41250,7 +43231,7 @@
           // where the dot and the tip cannot reach.
           prow.setAttribute("aria-label", "Page " + (idx + 1) + ", " +
             pinPageLabel(pin, idx) +
-            (st.state === "changed" ? ", source chart has changed" :
+            (st.drawing ? ", source rendering differs" : st.analysis ? ", source analysis has changed" : st.state === "changed" ? ", source chart has changed" :
              st.state === "gone" ? ", source chart is gone" : "") +
             (pin.note ? ", has a note" : ""));
           prow.addEventListener("click", function () {
@@ -41284,6 +43265,8 @@
     chartsSection();
     notebookSection();
     layoutsSection();
+    documentsRail.arrange(root);
+    chartPicks.mount(root);
   }
   function inspectorStat(label, value) {
     return '<div class="ps-inspector-stat"><span>' + escHtml(label) +
@@ -42546,6 +44529,7 @@
     else if (ws === "pinboard") syncPinInspector();
   }
   function syncAppShell() {
+    if(window.PDsync) window.PDsync();
     var ws = appWorkspace(), c = workspaceDocument(ws), t = PROJECT.table;
     workspaceScrollSync(ws);
     // The coach mark teaches "click the chart"; when the chart leaves the
@@ -42601,7 +44585,7 @@
         : "Keep something first - pages export as PDF, SVG, PNG or JPG");
     var docName = PROJECT.name || (t && t.name) || "Untitled project";
     el("ps-doc-name").textContent = docName;
-    document.title = docName + " \u00b7 Pandion Plots";
+    document.title = docName + " · Pandion Studio · Release candidate";
     if (ws === "pinboard") {
       var pinsN = projectPins().length;
       elOrSink("ps-workspace-title").textContent = "Notebook";
@@ -42663,7 +44647,7 @@
         MODULES[c.module] ? MODULES[c.module].label : "Chart";
       el("ps-inspector-title").textContent = "Chart setup";
       el("ps-inspector-subtitle").textContent =
-        "Data roles; select chart parts to style below";
+        "Select a chart element to edit its style.";
       // The chart's own shape, from the payload the shell already builds:
       // what is plotted and how much of it. An instruction is not a status.
       el("ps-status-context").textContent = chartStatusText(c);
@@ -42742,7 +44726,7 @@
   // Returns an ordered list of [label, value] so one description drives all
   // three surfaces (Diagnostics, the copy, the export caption) and they can
   // never disagree about what drew the chart.
-  function chartProvenance(c) {
+  function chartProvenance(c, reportPayload) {
     c = c || activeChartTab();
     if (!c || isLayoutTab(c)) return [];
     var mod = c.module, rr = rolesFor(mod) || {}, out = [];
@@ -42753,7 +44737,7 @@
     // cell) or never drawn for this chart type are not claimed, and roles a
     // chart type ignores (a pie's group and panel) are not listed as splits.
     var drawn = null;
-    try { var bp = buildPayload(); drawn = bp && bp.payload; } catch (eP) { drawn = null; }
+    try { if(reportPayload)drawn=reportPayload;else{var bp = buildPayload(); drawn = bp && bp.payload;} } catch (eP) { drawn = null; }
     var gtDrawn = drawn && typeof drawn.graphType === "string" ? drawn.graphType : "";
     var pieLike = mod === "freqplotbuilder" && /^(pie|donut)$/.test(gtDrawn);
     var paretoLike = mod === "freqplotbuilder" && gtDrawn === "pareto";
@@ -42849,11 +44833,11 @@
     var statsNote = "";
     try {
       var hostS = hostEl();
-      if (c === activeChartTab() && hostS && typeof hostS.__gb2_statsNote === "function")
+      if (!reportChart && c === activeChartTab() && hostS && typeof hostS.__gb2_statsNote === "function")
         statsNote = String(hostS.__gb2_statsNote() || "").trim();
     } catch (eSn) { statsNote = ""; }
     if (statsNote) out.push(["Statistics", statsNote]);
-    out.push(["Drawn with", "Pandion Plots " + APP_VERSION]);
+    out.push(["Drawn with", "Pandion Studio " + APP_VERSION]);
     return out;
   }
   // One sentence for a figure caption. The same facts, joined, because a
@@ -43048,6 +45032,7 @@
   // nothing, so the feature is discoverable before it has bad news; a
   // finding turns it amber, which is the colour the panel itself uses.
   var CHECK_TIMER = null;
+  window.studioScheduleCheck=scheduleChartCheck;
   function scheduleChartCheck() {
     if (CHECK_TIMER) clearTimeout(CHECK_TIMER);
     // After the render settles. The lint reads rendered geometry (colours
@@ -43077,8 +45062,10 @@
     if (!found.length) {
       btn.setAttribute("data-state", "ok");
       btn.textContent = "Checks passed";
+      // T04 (teaching audit, Dec 2026): a pass means the check found no
+      // problem of its own kind, not that the chart or the model is right.
       setTip(btn, "This chart was run against " + rep.total +
-        " checks for its graph type and passed them all. Click to read them.");
+        " checks for its graph type and none found a problem. A passed check only means it found nothing of its kind, not that the chart is right. Click to read what each one looked for.");
       return;
     }
     // Amber is reserved for a FAULT. Some checks are notes rather than
@@ -43153,6 +45140,7 @@
   }
 
   function syncAll() {
+    window.NR?.onSync(appWorkspace());
     var ws = appWorkspace(), doc = workspaceDocument(ws);
     var setupHidden = ws !== "data" && (!doc || isLayoutTab(doc));
     syncTabs();
@@ -43408,6 +45396,10 @@
     PROJECT.charts = [seedStatPrefs({ id: "c1", name: "Chart 1",
       module: "plotbuilder", roles: {}, options: {}, styleStamp: false })];
     PROJECT.activeChart = "c1";
+    PROJECT.ui.chartTabGroup = firstChartGroup;
+    PROJECT.ui.chartGroupOrder = [firstChartGroup];
+    PROJECT.ui.groupVisits = [];
+    PROJECT.ui.collapsedGroups = Object.create(null);
     PROJECT.ui.lastChart = "c1";
     PROJECT.ui.lastLayout = null;
     layHistoryClear();
@@ -43415,8 +45407,9 @@
     chartHistoryClear();
   }
   function adoptCSV(name, parsed) {
+    var replaced = captureReplacedProject();
+    if (guardReplacement(replaced, null, function () { adoptCSV(name, parsed); })) return;
     PROJECT_CHOSEN = true;
-    var replaced = captureReplacedProject();    // item 13
     dataHistoryClear();
     PROJECT.id = newProjectId();
     PROJECT.name = name || "Untitled project";
@@ -43439,6 +45432,7 @@
           normType(parsed.typeList[ti]) || PROJECT.table.types[PROJECT.table.order[ti]];
       retype(PROJECT.table);
     }
+    firstChart.apply(parsed);
     validateRoles();
     persist();
     syncAll();
@@ -43448,8 +45442,9 @@
     offerReplacedProjectBack(replaced, name || "that file");
   }
   function adoptOMV(parsed) {
+    var replaced = captureReplacedProject();
+    if (guardReplacement(replaced, null, function () { adoptOMV(parsed); })) return;
     PROJECT_CHOSEN = true;
-    var replaced = captureReplacedProject();    // item 13
     dataHistoryClear();
     PROJECT.id = newProjectId();
     PROJECT.name = parsed.name || "Untitled project";
@@ -43774,6 +45769,7 @@
   var PASTE_STALE_MSG = "The pasted text has changed since this preview. " +
     "Press Preview again to check your edits before importing.";
   function renderImportPreview(name, text) {
+    firstChart.leave();
     // A different file is a different question; only a re-render of the SAME
     // text keeps the answer the user gave.
     if (String(text || "") !== IMPORT_SOURCE_TEXT) {
@@ -43896,6 +45892,7 @@
     // A Delimiter / First row re-render of an already-stale paste preview
     // must not bring Import data back.
     syncPastePreviewStale();
+    firstChart.offer();
   }
   // The dialog shows what is being imported: the paste box while pasting,
   // and only the file's preview once a file (opened, dropped or fetched
@@ -44056,6 +46053,7 @@
   var LOADER_LAST_FOCUS = null;
   var LOADER_FROM_WELCOME = false;
   function openLoader(keepImport) {
+    firstChart.leave();
     // Punch list item 1. The loader sits at z-index 9999 and the start centre
     // at 13000, so on a cold load EVERY path through here used to render
     // underneath it: the CSV and xlsx import previews, and - worse - the
@@ -44078,6 +46076,7 @@
     syncLoaderMode();
     shellSetPageModal(true);
     window.setTimeout(function () {
+      if (el("ps-loader").classList.contains("fc-active")) return;
       var first = shellDialogTabbables(el("ps-loader"))[0];
       try { if (first) first.focus(); } catch (ignore) {}
     }, 0);
@@ -44120,6 +46119,7 @@
     else if (msg.textContent === PASTE_STALE_MSG) msg.textContent = "";
   }
   function closeLoader() {
+    firstChart.leave();
     PENDING_LINK_SOURCE = null;   // a cancelled link import tags nothing later
     el("ps-loader").style.display = "none";
     shellRefreshPageModal();
@@ -44145,8 +46145,9 @@
   // chart carries styleStamp false, so a default chart style dresses
   // it exactly like any other new chart.
   function adoptBlankProject() {
+    var replaced = captureReplacedProject();
+    if (guardReplacement(replaced, null, function () { adoptBlankProject(); })) return;
     PROJECT_CHOSEN = true;
-    var replaced = captureReplacedProject();    // item 13
     dataHistoryClear();
     PROJECT.id = newProjectId();
     PROJECT.name = "Untitled project";
@@ -44172,8 +46173,537 @@
     closeLoader();
     setAppWorkspace("data");
     offerReplacedProjectBack(replaced, "a blank project");
+    BLANK_START = { ticket:saveTicket(), json:JSON.stringify(projectSnapshot()) };
   }
+// Private Studio preview. A draft stays in this dialog until a single native import.
+const firstChart=(()=>{
+  const [csv,types]=["student_id,class_year,residence,chronotype,study_method,study_spot,caffeine,exam_score,sleep_hours,screen_hours,gpa,stress_wk1,stress_wk6,stress_wk12,q1_belonging,q2_support,q3_workload,q4_facilities,q5_recommend\r\nS001,First-year,On campus,Early bird,Cramming,Library,0 cups,79,8.1,4.7,3.27,5.9,9.0,4.3,4,3,2,4.0,3\r\nS002,Sophomore,On campus,Somewhere between,Cramming,Dorm room,1 cup,50,6.6,4.9,2.66,2.2,4.3,7.0,1,1,5,1.0,2\r\nS003,Sophomore,Off campus,Night owl,Mixed,Coffee shop,1 cup,77,5.6,7.2,2.84,2.4,3.9,5.5,4,4,2,4.0,3\r\nS004,Junior,On campus,Night owl,Spaced,Outdoors,1 cup,62,7.2,8.6,2.65,6.3,4.1,5.8,3,4,2,5.0,3\r\nS005,Senior,On campus,Early bird,Mixed,Dorm room,2-3 cups,84,6.2,2.3,3.23,3.9,4.9,7.0,4,5,3,2.0,3\r\nS006,First-year,On campus,Somewhere between,Mixed,Dorm room,4+ cups,49,5.2,7.9,3.15,2.1,3.2,5.6,3,4,1,4.0,4\r\nS007,Sophomore,On campus,Somewhere between,Spaced,Dorm room,1 cup,70,6.7,7.6,3.16,3.7,4.3,7.9,4,5,3,4.0,3\r\nS008,Sophomore,On campus,Night owl,Mixed,Coffee shop,0 cups,65,7.4,5.8,2.42,2.6,4.7,4.0,5,5,3,5.0,3\r\nS009,First-year,Off campus,Early bird,Cramming,Library,0 cups,53,7.8,2.5,3.24,4.6,2.7,4.9,5,5,2,4.0,5\r\nS010,First-year,On campus,Somewhere between,Mixed,Dorm room,0 cups,51,6.5,6.6,1.96,3.0,4.0,4.9,4,3,2,2.0,4\r\nS011,First-year,On campus,Night owl,Mixed,Library,2-3 cups,73,8.2,4.3,2.62,7.0,5.2,6.5,3,2,5,3.0,1\r\nS012,Senior,Off campus,Somewhere between,Spaced,Coffee shop,1 cup,59,6.8,14.0,1.94,7.3,7.2,9.1,2,5,5,2.0,1\r\nS013,Junior,On campus,Night owl,Cramming,Dorm room,1 cup,58,6.3,4.7,2.72,5.3,5.8,,3,4,2,3.0,2\r\nS014,Senior,On campus,Night owl,Mixed,Library,2-3 cups,71,7.3,3.6,3.56,2.5,5.1,2.8,4,3,3,4.0,4\r\nS015,First-year,On campus,Somewhere between,Spaced,Coffee shop,2-3 cups,83,6.8,4.1,3.9,4.3,7.8,7.2,3,3,4,1.0,1\r\nS016,Senior,Off campus,Somewhere between,Cramming,Library,2-3 cups,73,6.2,3.4,2.54,2.7,5.4,7.7,3,3,4,,2\r\nS017,First-year,On campus,Early bird,Spaced,Library,0 cups,82,8.2,2.5,3.08,6.3,5.5,8.2,5,5,3,3.0,3\r\nS018,Junior,Off campus,Night owl,Cramming,Outdoors,4+ cups,62,6.5,7.4,2.87,7.3,4.0,5.3,1,2,5,2.0,1\r\nS019,Senior,Off campus,Somewhere between,Mixed,Coffee shop,0 cups,59,7.2,8.3,3.05,2.7,1.9,4.9,5,5,3,3.0,4\r\nS020,First-year,On campus,Night owl,Cramming,Library,1 cup,56,7.0,3.9,2.98,4.0,5.8,5.1,5,4,1,5.0,3\r\nS021,Junior,On campus,Somewhere between,Mixed,Library,0 cups,78,7.9,5.7,2.9,3.0,3.7,5.8,3,4,5,4.0,1\r\nS022,Senior,Off campus,Somewhere between,Spaced,Dorm room,0 cups,78,9.3,4.7,3.94,2.7,4.0,5.8,4,5,2,5.0,4\r\nS023,Sophomore,Off campus,Somewhere between,Mixed,Outdoors,1 cup,60,7.8,3.1,3.12,4.7,4.3,5.1,3,4,4,1.0,1\r\nS024,Sophomore,On campus,Somewhere between,Cramming,Library,1 cup,55,,7.3,2.38,4.9,5.8,5.1,4,4,4,2.0,3\r\nS025,First-year,On campus,Night owl,Mixed,Coffee shop,0 cups,78,7.6,3.9,3.61,3.2,4.9,7.7,4,5,1,3.0,4\r\nS026,First-year,On campus,Somewhere between,Spaced,Dorm room,2-3 cups,76,7.3,5.0,2.94,6.2,5.5,5.7,2,3,2,3.0,3\r\nS027,First-year,On campus,Early bird,Cramming,Coffee shop,0 cups,75,9.6,5.0,3.32,2.1,4.3,5.9,5,5,2,3.0,4\r\nS028,Sophomore,On campus,Somewhere between,Mixed,Library,0 cups,91,8.5,3.2,3.09,2.9,0.0,2.7,5,5,2,5.0,3\r\nS029,Sophomore,Off campus,Early bird,Cramming,Library,0 cups,62,7.1,2.2,2.56,7.1,4.3,6.5,1,3,3,5.0,3\r\nS030,First-year,On campus,Night owl,Cramming,Coffee shop,2-3 cups,57,5.5,4.4,3.13,5.9,4.7,7.8,2,4,3,1.0,3\r\nS031,Sophomore,On campus,Somewhere between,Spaced,Dorm room,0 cups,76,8.1,7.4,2.85,6.7,6.7,8.0,4,5,2,5.0,5\r\nS032,First-year,On campus,Somewhere between,Mixed,Coffee shop,0 cups,72,9.2,7.0,3.74,5.9,5.3,7.6,4,2,2,5.0,4\r\nS033,Sophomore,Off campus,Night owl,Spaced,Coffee shop,1 cup,61,6.4,5.4,3.45,4.7,4.0,3.6,5,4,3,5.0,4\r\nS034,Sophomore,Off campus,Somewhere between,Cramming,Coffee shop,2-3 cups,77,6.9,4.4,2.47,2.9,6.7,5.6,5,4,3,5.0,3\r\nS035,First-year,On campus,Night owl,Mixed,Dorm room,4+ cups,52,5.3,4.5,2.59,4.3,8.4,9.8,2,3,2,4.0,4\r\nS036,Sophomore,Off campus,Early bird,Mixed,Outdoors,1 cup,68,6.2,2.5,2.95,6.1,5.5,8.9,3,4,4,3.0,3\r\nS037,Junior,Off campus,Early bird,Mixed,Library,0 cups,61,6.8,3.6,2.59,3.6,5.4,6.0,5,4,2,4.0,3\r\nS038,First-year,On campus,Night owl,Mixed,Dorm room,2-3 cups,56,7.6,4.0,2.94,6.4,5.3,8.4,4,4,3,4.0,3\r\nS039,First-year,On campus,Early bird,Mixed,Library,1 cup,74,7.5,5.0,2.85,6.2,4.4,8.4,4,4,2,4.0,3\r\nS040,Junior,Off campus,Somewhere between,Cramming,Dorm room,2-3 cups,47,7.0,4.5,2.03,7.8,5.0,6.9,3,4,3,3.0,3\r\nS041,Senior,Off campus,Somewhere between,Mixed,Dorm room,2-3 cups,76,8.0,6.2,3.62,3.6,4.2,5.4,5,3,2,4.0,4\r\nS042,First-year,On campus,Somewhere between,Mixed,Outdoors,2-3 cups,67,5.7,4.8,3.41,7.2,4.9,10.0,3,2,3,3.0,4\r\nS043,First-year,On campus,Night owl,Cramming,Outdoors,2-3 cups,76,8.2,4.6,3.88,3.7,6.9,6.7,4,3,3,4.0,4\r\nS044,Sophomore,On campus,Night owl,Spaced,Outdoors,2-3 cups,74,5.3,4.9,2.77,6.9,7.4,9.4,3,2,4,2.0,1\r\nS045,Sophomore,On campus,Night owl,Cramming,Coffee shop,1 cup,62,7.2,6.7,3.27,4.3,5.0,6.5,5,4,3,4.0,4\r\nS046,Senior,Off campus,Early bird,Cramming,Dorm room,1 cup,56,8.6,6.6,3.78,5.3,6.2,6.4,2,5,3,2.0,4\r\nS047,Senior,Off campus,Night owl,Spaced,Dorm room,0 cups,52,7.1,8.3,2.5,7.1,7.9,6.4,2,2,2,1.0,3\r\nS048,First-year,On campus,Somewhere between,Spaced,Dorm room,0 cups,85,7.6,6.4,3.83,3.7,3.9,4.9,5,3,4,3.0,5\r\nS049,Sophomore,On campus,Early bird,Mixed,Library,2-3 cups,61,6.8,5.5,2.6,5.3,5.6,4.9,2,2,4,2.0,3\r\nS050,Junior,Off campus,Somewhere between,Spaced,Outdoors,4+ cups,67,6.0,7.8,2.1,4.4,4.5,4.4,4,2,2,2.0,3\r\nS051,Sophomore,Off campus,Early bird,Cramming,Library,2-3 cups,62,7.0,5.2,3.0,3.8,3.2,6.8,2,1,5,3.0,2\r\nS052,Sophomore,Off campus,Somewhere between,Mixed,Coffee shop,1 cup,65,8.5,6.3,3.47,3.1,5.2,7.1,4,5,2,5.0,4\r\nS053,Sophomore,On campus,Somewhere between,Mixed,Coffee shop,1 cup,73,6.5,7.5,3.65,8.3,5.8,8.5,4,4,5,3.0,5\r\nS054,Junior,Off campus,Somewhere between,Spaced,Dorm room,2-3 cups,99,7.0,2.6,3.96,7.8,5.9,8.2,4,5,3,4.0,3\r\nS055,Sophomore,Off campus,Somewhere between,Spaced,Library,2-3 cups,100,6.9,3.7,3.22,3.4,5.6,4.5,5,4,3,5.0,4\r\nS056,Sophomore,Off campus,Somewhere between,Cramming,Coffee shop,1 cup,82,7.4,2.9,4.0,4.4,2.5,5.3,3,4,3,4.0,3\r\nS057,Senior,Off campus,Early bird,Mixed,Coffee shop,2-3 cups,52,5.7,10.2,2.43,3.9,7.6,7.7,3,3,3,2.0,3\r\nS058,Junior,On campus,Somewhere between,Spaced,Dorm room,1 cup,79,7.8,3.4,3.08,2.2,4.2,8.3,3,2,2,4.0,3\r\nS059,Senior,Off campus,Night owl,Spaced,Dorm room,2-3 cups,60,7.3,3.8,2.74,4.6,,4.2,5,5,4,3.0,5\r\nS060,Sophomore,On campus,Somewhere between,Cramming,Coffee shop,1 cup,57,6.5,10.5,2.88,5.9,5.4,5.5,3,3,2,3.0,2\r\nS061,Junior,Off campus,Somewhere between,Spaced,Coffee shop,1 cup,55,6.9,5.2,3.33,5.5,4.7,4.6,4,4,2,3.0,3\r\nS062,Sophomore,On campus,Somewhere between,Spaced,Library,2-3 cups,59,4.5,7.4,2.48,6.7,7.5,,2,3,5,2.0,2\r\nS063,Junior,Off campus,Night owl,Mixed,Library,0 cups,67,7.2,14.0,3.06,2.8,2.3,3.9,5,5,3,4.0,4\r\nS064,Sophomore,Off campus,Somewhere between,Spaced,Dorm room,1 cup,68,5.4,6.1,2.91,5.8,7.1,7.6,2,4,3,3.0,3\r\nS065,First-year,On campus,Night owl,Spaced,Dorm room,1 cup,65,6.3,6.6,2.31,6.3,4.1,9.4,2,2,5,3.0,2\r\nS066,First-year,On campus,Somewhere between,Spaced,Library,4+ cups,77,5.8,3.4,3.55,4.5,6.9,7.1,4,3,2,4.0,2\r\nS067,Junior,Off campus,Early bird,Cramming,Coffee shop,2-3 cups,60,7.2,5.1,3.1,3.4,4.3,2.1,4,3,4,4.0,5\r\nS068,Junior,On campus,Somewhere between,Cramming,Library,0 cups,55,5.0,7.1,2.84,3.7,6.3,8.4,3,3,5,2.0,2\r\nS069,First-year,On campus,Night owl,Spaced,Dorm room,0 cups,71,6.2,11.8,2.71,4.3,4.8,8.4,3,4,4,4.0,4\r\nS070,Sophomore,On campus,Somewhere between,Spaced,Dorm room,2-3 cups,81,8.4,2.1,4.0,4.7,4.0,6.9,4,5,2,3.0,5\r\nS071,Junior,On campus,Somewhere between,Cramming,Outdoors,1 cup,68,7.2,3.2,3.39,6.0,6.7,5.7,5,4,2,5.0,4\r\nS072,Senior,Off campus,Night owl,Spaced,Library,0 cups,75,6.5,6.0,3.47,3.0,6.3,8.7,4,4,3,4.0,4\r\nS073,Senior,Off campus,Somewhere between,Spaced,Library,1 cup,92,7.5,3.8,4.0,2.1,4.3,7.6,3,5,2,4.0,4\r\nS074,Sophomore,Off campus,Somewhere between,Cramming,Dorm room,2-3 cups,62,6.5,4.8,3.37,3.8,1.6,4.1,3,4,3,2.0,4\r\nS075,Senior,Off campus,Night owl,Cramming,Library,1 cup,64,6.9,4.5,2.74,4.5,6.5,4.5,3,4,3,3.0,4\r\nS076,First-year,On campus,Somewhere between,Mixed,Dorm room,2-3 cups,56,6.6,11.8,3.13,4.6,7.4,8.2,3,4,4,1.0,3\r\nS077,Senior,Off campus,Somewhere between,Mixed,Library,0 cups,77,8.5,5.4,3.38,5.0,4.0,7.1,4,5,2,3.0,5\r\nS078,First-year,Off campus,Early bird,Mixed,Coffee shop,4+ cups,58,6.9,,3.24,7.4,9.3,8.1,3,3,4,2.0,5\r\nS079,First-year,On campus,Early bird,Cramming,Coffee shop,1 cup,55,6.2,6.9,3.32,4.1,3.5,5.1,2,4,5,4.0,5\r\nS080,Sophomore,Off campus,Somewhere between,Mixed,Library,2-3 cups,57,6.5,8.4,2.86,3.3,4.8,7.1,4,2,3,5.0,3\r\nS081,Sophomore,On campus,Night owl,Mixed,Outdoors,2-3 cups,84,6.2,4.4,3.25,5.5,4.1,5.5,4,3,4,5.0,4\r\nS082,Senior,On campus,Early bird,Mixed,Library,1 cup,85,6.9,3.5,2.95,8.0,7.2,8.8,2,4,3,2.0,3\r\nS083,First-year,Off campus,Early bird,Spaced,Library,0 cups,83,8.3,3.0,3.35,4.6,2.9,2.9,4,5,2,4.0,4\r\nS084,First-year,On campus,Somewhere between,Mixed,Coffee shop,1 cup,47,6.6,4.6,2.65,3.9,4.1,4.3,4,4,3,2.0,4\r\nS085,Junior,Off campus,Early bird,Spaced,Library,2-3 cups,78,6.1,6.0,2.5,8.1,8.3,6.7,3,3,3,4.0,2\r\nS086,Junior,On campus,Night owl,Spaced,Coffee shop,1 cup,78,6.1,7.4,3.28,4.4,6.2,4.3,3,4,4,4.0,3\r\nS087,First-year,On campus,Night owl,Cramming,Coffee shop,1 cup,65,8.2,5.6,3.86,3.7,3.8,5.0,5,4,4,5.0,3\r\nS088,Sophomore,On campus,Somewhere between,Spaced,Dorm room,1 cup,68,5.2,6.1,2.74,4.1,6.2,5.1,5,3,2,4.0,2\r\nS089,Senior,On campus,Night owl,Mixed,Coffee shop,1 cup,62,6.6,9.2,3.48,3.6,4.2,7.3,5,4,4,4.0,4\r\nS090,Sophomore,On campus,Early bird,Mixed,Dorm room,0 cups,61,8.6,7.6,2.89,2.9,4.9,4.8,5,4,3,5.0,4\r\nS091,Senior,Off campus,Somewhere between,Cramming,Coffee shop,2-3 cups,68,7.0,6.1,3.44,1.5,2.6,5.9,5,5,1,4.0,5\r\nS092,Junior,On campus,Early bird,Mixed,Library,0 cups,59,9.7,3.2,3.31,4.6,3.4,4.5,5,5,4,5.0,5\r\nS093,Senior,Off campus,Early bird,Cramming,Library,0 cups,75,9.0,4.5,3.39,3.8,4.5,5.0,4,4,3,5.0,5\r\nS094,Sophomore,On campus,Night owl,Cramming,Library,2-3 cups,94,6.5,8.0,3.1,7.2,8.2,9.4,5,5,3,5.0,4\r\nS095,Junior,Off campus,Early bird,Spaced,Library,2-3 cups,75,7.1,2.8,2.99,9.2,7.5,9.1,4,4,1,3.0,4\r\nS096,Sophomore,Off campus,Somewhere between,Mixed,Outdoors,1 cup,79,7.1,7.4,3.22,4.6,2.3,4.6,5,5,2,2.0,5\r\nS097,Junior,On campus,Night owl,Cramming,Coffee shop,1 cup,81,6.3,5.7,2.9,8.5,5.4,,3,1,4,2.0,3\r\nS098,Junior,Off campus,Night owl,Cramming,Coffee shop,0 cups,61,7.5,4.4,3.02,3.9,6.9,5.8,3,4,4,2.0,3\r\nS099,Junior,On campus,Early bird,Cramming,Library,1 cup,69,9.5,6.5,2.67,4.7,3.9,6.1,1,4,4,2.0,1\r\nS100,Junior,On campus,Night owl,Cramming,Coffee shop,2-3 cups,52,5.6,6.7,2.86,3.7,6.5,4.5,4,4,3,3.0,4\r\nS101,First-year,On campus,Somewhere between,Cramming,Library,0 cups,45,7.1,7.9,2.32,3.9,4.8,6.2,4,5,2,3.0,4\r\nS102,First-year,On campus,Early bird,Spaced,Library,1 cup,74,8.0,2.7,3.12,5.6,4.8,7.8,3,4,2,4.0,3\r\nS103,Junior,On campus,Somewhere between,Spaced,Dorm room,2-3 cups,72,6.4,2.8,,5.7,6.5,7.3,5,3,2,3.0,3\r\nS104,First-year,On campus,Somewhere between,Mixed,Outdoors,1 cup,58,7.3,5.4,2.64,5.6,4.4,5.6,2,4,1,3.0,4\r\nS105,Senior,Off campus,Early bird,Spaced,Dorm room,1 cup,64,7.0,2.9,3.18,3.2,2.0,3.1,3,4,1,3.0,4\r\nS106,First-year,On campus,Somewhere between,Mixed,Library,0 cups,55,7.8,3.6,2.83,6.0,2.5,3.2,4,3,3,3.0,5\r\nS107,Sophomore,On campus,Night owl,Mixed,Outdoors,2-3 cups,50,7.0,5.1,2.29,5.8,4.0,6.2,5,4,2,4.0,3\r\nS108,Sophomore,On campus,Early bird,Spaced,Dorm room,1 cup,77,8.5,6.8,3.81,4.2,0.4,2.3,5,4,3,4.0,3\r\nS109,Sophomore,Off campus,Early bird,Mixed,Coffee shop,1 cup,63,8.1,3.0,3.66,3.2,5.5,6.4,5,5,2,5.0,5\r\nS110,Sophomore,On campus,Somewhere between,Mixed,Library,0 cups,89,8.0,4.0,3.16,2.4,1.3,4.0,4,4,2,3.0,3\r\nS111,First-year,On campus,Night owl,Mixed,Dorm room,2-3 cups,61,5.5,6.5,2.5,2.8,4.9,6.6,2,5,4,3.0,4\r\nS112,Sophomore,Off campus,Early bird,Cramming,Coffee shop,0 cups,71,6.8,5.2,3.19,3.9,6.5,6.6,4,5,4,4.0,4\r\nS113,Sophomore,On campus,Early bird,Cramming,Dorm room,1 cup,66,6.1,6.5,2.95,6.2,8.7,7.6,2,3,4,2.0,3\r\nS114,Sophomore,Off campus,Somewhere between,Mixed,Coffee shop,0 cups,70,5.9,6.8,2.61,4.2,3.9,6.9,4,2,4,3.0,4\r\nS115,Senior,Off campus,Somewhere between,Spaced,Library,1 cup,96,8.5,3.8,3.69,5.1,4.1,8.1,4,3,2,3.0,3\r\nS116,Senior,Off campus,Night owl,Mixed,Library,1 cup,83,5.1,7.4,3.44,6.5,7.9,10.0,4,5,3,3.0,4\r\nS117,Senior,On campus,Somewhere between,Spaced,Coffee shop,0 cups,61,8.5,5.0,2.89,5.6,5.1,7.1,4,4,3,3.0,3\r\nS118,First-year,On campus,Early bird,Cramming,Library,1 cup,69,7.6,4.5,3.99,3.0,1.3,5.4,5,3,2,4.0,4\r\nS119,Senior,Off campus,Early bird,Mixed,Coffee shop,2-3 cups,68,7.2,5.9,3.11,3.0,5.5,5.4,2,4,3,4.0,4\r\nS120,Senior,Off campus,Early bird,Cramming,Coffee shop,1 cup,61,8.4,4.5,3.16,1.7,3.4,6.8,4,5,4,3.0,4\r\nS121,Sophomore,Off campus,Somewhere between,Mixed,Coffee shop,2-3 cups,69,6.9,7.7,2.82,6.1,6.7,10.0,2,4,5,2.0,1\r\nS122,First-year,On campus,Somewhere between,Cramming,Coffee shop,1 cup,65,6.7,4.7,2.95,4.2,6.1,2.7,5,4,3,4.0,2\r\nS123,Senior,Off campus,Somewhere between,Spaced,Dorm room,2-3 cups,85,7.2,7.1,3.58,4.6,6.0,5.8,5,5,5,5.0,5\r\nS124,Senior,Off campus,Somewhere between,Mixed,Coffee shop,4+ cups,57,6.4,8.0,2.53,6.3,1.4,8.8,4,5,2,4.0,4\r\nS125,Junior,On campus,Night owl,Cramming,Library,1 cup,61,7.5,7.9,2.42,3.7,4.4,7.2,2,4,4,3.0,3\r\nS126,First-year,On campus,Somewhere between,Mixed,Library,0 cups,67,7.9,3.6,2.35,3.3,3.3,7.7,5,3,2,3.0,4\r\nS127,First-year,On campus,Night owl,Cramming,Coffee shop,2-3 cups,64,5.8,5.6,2.57,7.0,5.7,6.9,2,2,3,3.0,5\r\nS128,Sophomore,Off campus,Somewhere between,Spaced,Dorm room,1 cup,59,6.7,3.2,3.75,1.8,4.3,6.7,5,4,3,3.0,5\r\nS129,Senior,On campus,Night owl,Cramming,Coffee shop,2-3 cups,70,6.4,4.7,2.95,4.1,4.6,5.6,5,4,4,3.0,3\r\nS130,Junior,Off campus,Early bird,Spaced,Library,1 cup,78,7.0,3.8,2.86,7.6,4.6,8.9,4,4,1,4.0,4\r\nS131,Junior,On campus,Early bird,Cramming,Dorm room,1 cup,58,8.2,7.1,2.91,1.6,5.2,7.5,3,5,2,,3\r\nS132,First-year,On campus,Somewhere between,Cramming,Coffee shop,1 cup,47,5.8,9.6,2.86,6.7,5.6,7.9,2,4,4,3.0,4\r\nS133,Junior,On campus,Early bird,Spaced,Coffee shop,1 cup,71,7.4,11.1,3.28,5.9,4.9,7.6,3,4,3,3.0,3\r\nS134,Sophomore,On campus,Somewhere between,Cramming,Library,2-3 cups,75,6.2,4.7,3.13,3.9,10.0,6.3,3,3,3,4.0,4\r\nS135,Sophomore,On campus,Somewhere between,Cramming,Coffee shop,2-3 cups,60,6.4,4.9,2.72,3.5,4.0,4.0,3,1,3,3.0,3\r\nS136,Senior,On campus,Somewhere between,Spaced,Coffee shop,4+ cups,61,5.8,4.9,2.65,7.3,6.0,7.9,1,2,5,2.0,4\r\nS137,Junior,On campus,Night owl,Cramming,Outdoors,0 cups,42,4.9,9.5,1.9,3.3,6.2,9.3,3,3,4,3.0,2\r\nS138,Sophomore,Off campus,Early bird,Mixed,Library,0 cups,67,7.7,9.1,2.59,4.5,4.8,4.5,5,5,3,4.0,5\r\nS139,Senior,Off campus,Somewhere between,Cramming,Dorm room,1 cup,62,8.9,6.0,3.05,4.0,2.8,3.3,4,3,3,3.0,3\r\nS140,Junior,On campus,Night owl,Mixed,Dorm room,2-3 cups,58,6.0,5.6,3.28,5.4,7.3,7.3,3,2,4,2.0,3\r\nS141,First-year,On campus,Night owl,Cramming,Library,4+ cups,48,6.1,6.6,2.12,6.0,5.5,7.5,3,2,3,1.0,2\r\nS142,Senior,Off campus,Night owl,Cramming,Dorm room,1 cup,52,,7.0,2.06,6.8,4.5,8.4,1,3,4,1.0,3\r\nS143,Junior,Off campus,Night owl,Spaced,Outdoors,0 cups,80,6.2,5.6,2.89,0.3,1.5,4.8,5,5,2,5.0,5\r\nS144,First-year,On campus,Early bird,Mixed,Dorm room,1 cup,71,8.2,6.1,3.45,3.6,4.0,7.5,4,5,4,3.0,4\r\nS145,Sophomore,On campus,Night owl,Mixed,Dorm room,0 cups,61,7.9,4.8,2.9,3.9,3.8,3.0,5,5,3,5.0,5\r\nS146,First-year,On campus,Early bird,Cramming,Library,2-3 cups,73,5.9,2.5,3.14,8.9,8.8,7.8,3,3,3,4.0,4\r\nS147,Junior,Off campus,Night owl,Cramming,Dorm room,1 cup,59,6.9,7.1,2.41,5.5,6.3,6.8,4,3,4,1.0,2\r\nS148,Sophomore,Off campus,Somewhere between,Spaced,Coffee shop,2-3 cups,69,7.6,6.9,2.32,1.7,8.0,5.8,4,4,5,1.0,3\r\nS149,First-year,On campus,Night owl,Mixed,Coffee shop,0 cups,64,8.7,3.6,2.53,3.3,6.9,4.6,3,4,1,5.0,3\r\nS150,Junior,Off campus,Early bird,Cramming,Library,1 cup,47,8.8,3.3,2.81,6.1,3.2,,4,5,1,3.0,3\r\nS151,First-year,Off campus,Somewhere between,Cramming,Dorm room,0 cups,57,7.5,3.7,3.06,2.3,2.8,3.5,4,5,3,3.0,4\r\nS152,Senior,Off campus,Somewhere between,Mixed,Dorm room,0 cups,70,6.5,4.6,2.56,1.8,2.8,4.3,5,5,3,4.0,4\r\nS153,Sophomore,On campus,Somewhere between,Spaced,Coffee shop,4+ cups,56,5.1,8.9,2.67,4.0,9.1,5.9,3,4,3,4.0,4\r\nS154,Sophomore,Off campus,Somewhere between,Cramming,Dorm room,0 cups,63,6.2,4.6,3.14,5.2,4.3,4.3,4,5,3,5.0,5\r\nS155,Sophomore,On campus,Night owl,Mixed,Coffee shop,4+ cups,67,6.5,8.2,3.12,6.4,3.9,6.5,5,5,2,3.0,5\r\nS156,First-year,On campus,Somewhere between,Cramming,Coffee shop,2-3 cups,57,7.2,4.8,2.64,4.3,6.7,7.0,5,4,3,3.0,4\r\nS157,Sophomore,On campus,Night owl,Mixed,Coffee shop,4+ cups,79,7.2,5.2,2.52,4.1,6.2,5.9,2,3,2,3.0,4\r\nS158,Junior,On campus,Somewhere between,Cramming,Outdoors,1 cup,63,5.9,5.9,2.79,6.2,2.7,5.2,4,5,2,1.0,5\r\nS159,Sophomore,On campus,Early bird,Spaced,Library,1 cup,76,8.5,8.4,2.54,3.9,4.4,7.1,4,4,4,3.0,4\r\nS160,Sophomore,Off campus,Early bird,Mixed,Coffee shop,0 cups,54,8.5,5.0,3.45,1.2,2.3,3.2,5,3,5,2.0,2\r\nS161,Senior,Off campus,Somewhere between,Spaced,Library,4+ cups,71,7.9,4.8,3.06,3.2,6.8,7.1,4,5,3,2.0,5\r\nS162,First-year,On campus,Night owl,Spaced,Library,2-3 cups,70,7.6,6.4,3.09,5.7,7.5,5.3,3,3,5,2.0,2\r\nS163,Sophomore,On campus,Night owl,Mixed,Dorm room,4+ cups,47,6.3,5.1,3.04,8.7,5.1,8.1,1,3,5,2.0,2\r\n",{"student_id":"id","class_year":"nominal","residence":"nominal","chronotype":"nominal","study_method":"nominal","study_spot":"nominal","caffeine":"ordinal","exam_score":"continuous","sleep_hours":"continuous","screen_hours":"continuous","gpa":"continuous","stress_wk1":"continuous","stress_wk6":"continuous","stress_wk12":"continuous","q1_belonging":"ordinal","q2_support":"ordinal","q3_workload":"ordinal","q4_facilities":"ordinal","q5_recommend":"ordinal"}]
+  let source,session,root,observer,returnHome=false
+  const loader=()=>el('ps-loader')
+  const find=s=>root.querySelector(s)
+  const paths={
+    back:'M20 12H4m7-7-7 7 7 7',next:'M4 12h16m-7-7 7 7-7 7',left:'M14.5 6l-6 6 6 6',right:'M9.5 6l6 6-6 6',
+    close:'M6 6l12 12M18 6 6 18',tick:'M4 12l5 5 11-11',down:'M6 9l6 6 6-6',pencil:'M15 5l4 4M4 20l5-1L21 7l-4-4L5 15z',
+    tune:'M3 6h5m4 0h9M3 12h12m4 0h2M3 18h4m4 0h10M8 4v4m9 2v4m-8 2v4',
+    table:'M3 4h18v16H3zM3 9h18M3 14h18M9 9v11',folder:'M2 18V5h7l2 2h10v3M2 19l3-9h17l-3 9z',
+    lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+    info:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 11v6M12 7v.3',
+    id:'M3 5h18v14H3zM6 15q2-4 5 0M10 10a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M14 10h4m-4 4h3',
+    continuous:'M3 17 17 3l4 4L7 21zM7 13l2 2m2-6 2 2m2-6 2 2',
+    ordinal:'M5 20v-6h2v6zm6 0V9h2v11zm6 0V4h2v16z',
+    nominal:'M10 15a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm12 0a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm-6-9a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
+    swap:'M5 8h14l-4-4m4 12H5l4 4',reset:'M3 11a9 9 0 1 1 2 7M3 4v7h7'
+  }
+  const icon=(k,w=17)=>'<svg aria-hidden="true" width="'+w+'" height="'+w+'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>'
+  const esc=s=>escHtml(String(s))
+  const fmt=n=>n.toLocaleString('en-US')
+  const btn=(action,txt,cls='',name='')=>'<button type="button" data-fc="'+action+'" class="fc-btn '+cls+'"'+(name?' aria-label="'+esc(name)+'" title="'+esc(name)+'"':'')+'>'+txt+'</button>'
+  const options=(choices,key)=>choices.map(([v,label])=>'<option value="'+esc(v)+'"'+(v===key?' selected':'')+'>'+esc(label)+'</option>').join('')
+  function wire(){
+    const b=document.createElement('button')
+    b.type='button';b.className='ps-tour-link';b.id='first-chart-again'
+    b.textContent='Try your first chart'
+    b.addEventListener('click',sample)
+    el('ps-welcome-tour').after(b)
+    loader().addEventListener('keydown',e=>{
+      if(!session||e.key!=='Escape')return
+      e.preventDefault();e.stopImmediatePropagation()
+      if(session.stage===2)back()
+      else cancel()
+    },true)
+  }
+  function sample(){
+    // Always read the actual local sample as a CSV, never the prepared twelve-chart project.
+    const f=new File([csv],'Student wellbeing.csv',{type:'text/csv'})
+    openLoader()
+    el('ps-import-delimiter').value='auto';el('ps-import-header').value='yes';el('ps-import-encoding').value='UTF-8'
+    source=f;returnHome=true
+    readPickedFile(f)
+  }
+  function leave(){
+    observer?.disconnect()
+    if(!root)return
+    returnHome=false
+    root.remove();root=null;session=null
+    loader().classList.remove('fc-active')
+    loader().setAttribute('aria-labelledby','ps-loader-title')
+    loader().setAttribute('aria-describedby','ps-loader-description')
+  }
+  function cancel(){
+    const goHome=returnHome
+    closeLoader()
+    if(goHome)showWelcome(true)
+  }
+  function offer(){
+    const pending=IMPORT_PENDING,file=IMPORT_SOURCE_FILE
+    // Keep the native loader for workbooks, pastes, linked, large or irregular tables.
+    if(!pending||!file||XLSX_SHEETS||PENDING_LINK_SOURCE||importIsBig())return
+    const {parsed:p}=pending
+    if(p.headerGuess||p.header.length>90||p.rows.length>10000||p.header.length*p.rows.length>160000)return
+    const sample=p.rows.length===163&&p.header.length===19&&p.header.every(k=>Object.hasOwn(types,k))&&
+      (file===source||IMPORT_SOURCE_TEXT.replace(/\r\n/g,'\n').trim()===csv.replace(/\r\n/g,'\n').trim())
+    returnHome=file===source
+    const warning=el('ps-import-preview').querySelector('.ps-import-summary')
+    const warnings=Array.from(warning?.querySelectorAll('.ps-import-warning')||[],n=>n.textContent.replace(/^\s*·\s*/,''))
+    const columns=p.header.map((name,i)=>{
+      let type=p.typeList[i]
+      if(sample)type=types[name]
+      else if(/(^|[ _-])(id|identifier)$/i.test(name)&&p.rows.length>1){
+        const ids=new Set(p.rows.map(row=>String(row[i]??'').trim()))
+        if(!ids.has('')&&ids.size===p.rows.length)type='id'
+      }
+      p.typeList[i]=type
+      const orig=el('ps-import-preview').querySelector('[data-import-type="'+i+'"]')
+      if(orig)orig.value=type
+      return {name,i}
+    })
+    session={stage:1,pending,p,sample,file,columns,warnings,settings:false,plans:[],index:0}
+    root=document.createElement('div');root.id='fc'
+    root.innerHTML='<div class="fc-bar"><div class="fc-logo"><svg aria-hidden="true" width="26" height="26"><use href="#ps-pandion-wing"></use></svg>Pandion Studio</div>'+
+      '<div class="fc-steps"><span id="fc-one"><i>1</i>Import data</span><b></b><span id="fc-two"><i>2</i>First chart</span></div>'+
+      btn('cancel','Cancel '+icon('close',15),'fc-cancel')+'</div><div class="fc-scroll"><div class="fc-body"></div></div>'
+    loader().append(root)
+    loader().classList.add('fc-active')
+    loader().setAttribute('aria-labelledby','fc-heading')
+    loader().removeAttribute('aria-describedby')
+    root.addEventListener('click',handle)
+    root.addEventListener('change',change)
+    review()
+    if(window.startFormatExample && file===source && sample){
+      delete window.startFormatExample
+      choose()
+      if(session?.preview)finish('create')
+    }
+  }
+  function stage(n,html){
+    observer?.disconnect()
+    session.stage=n
+    root.dataset.step=String(n)
+    find('#fc-one i').innerHTML=n===1?'1':icon('tick',15)
+    for(const [i,id] of ['#fc-one','#fc-two'].entries()){
+      const step=find(id)
+      if(n===i+1)step.setAttribute('aria-current','step')
+      else step.removeAttribute('aria-current')
+    }
+    find('.fc-body').innerHTML=html
+    find('.fc-scroll').scrollTop=0
+    const head=find('#fc-heading')
+    head.tabIndex=-1
+    requestAnimationFrame(()=>head.isConnected&&head.focus({preventScroll:true}))
+  }
+  function makeTable(){
+    const {pending:{name},p}=session
+    const map=Object.create(null)
+    p.header.forEach((k,i)=>map[k]=p.typeList[i])
+    return buildTable(name,p.header,p.rows,map,null,null,null,null,null,null,true)
+  }
+  function profile(c){
+    const s=session,col=s.t.columns[c.name],type=s.p.typeList[c.i]
+    const values=col.filter(x=>x!=null&&x!==''&&!(typeof x==='number'&&!Number.isFinite(x)))
+    const missing=col.length-values.length
+    const counts=new Map()
+    for(const v of values)counts.set(v,(counts.get(v)||0)+1)
+    const unique=counts.size
+    const label=type==='continuous'?'numeric values':'categories'
+    const info=fmt(unique)+' distinct '+(type==='id'?'IDs':label)+', '+fmt(missing)+' missing'
+    let hist=''
+    if(type==='id'){
+      hist='<span class="fc-unique">'+fmt(unique)+' unique</span>'
+    }else if(unique){
+      const num=type==='continuous'
+      let bars=[]
+      if(num){
+        const low=Math.min(...values),hi=Math.max(...values)
+        bars=Array(hi===low?1:Math.min(18,unique)).fill(0)
+        for(const v of values)bars[Math.min(bars.length-1,Math.floor((v-low)/(hi-low||1)*bars.length))]++
+      }else if(type==='ordinal'&&s.t.levels[c.name]?.length){
+        const map=new Map(Array.from(counts,([v,n])=>[String(v),n]))
+        bars=s.t.levels[c.name].map(k=>map.get(String(k))||0).slice(0,15)
+      }else bars=Array.from(counts.values()).sort((a,b)=>b-a).slice(0,15)
+      const max=Math.max(1,...bars),w=Math.min(num?18:15,100/bars.length)
+      hist='<svg width="100" height="24" viewBox="0 0 100 24" aria-hidden="true">'+bars.map((v,i)=>{
+        const h=v?Math.max(1,Math.round(21*v/max)):0
+        return '<rect x="'+(i*w)+'" y="'+(23-h)+'" width="'+(w-(num?1:3))+'" height="'+h+'" rx="1"/>'
+      }).join('')+'</svg>'
+    }else hist='No values'
+    return {hist,info,missing}
+  }
+  function review(){
+    const s=session
+    stage(1,'<section class="fc-card">'+
+      '<header class="fc-file"><div class="fc-doc">'+icon('table',25)+'</div><div class="fc-filename"><div><h1 id="fc-heading">'+esc(s.file.name)+'</h1>'+(s.sample?'<span class="fc-tag">Sample data</span>':'')+'</div><p id="fc-meta"></p></div>'+
+      '<div class="fc-actions">'+btn('file',icon('folder')+'Change file')+btn('settings',icon('tune')+'Import settings')+'</div></header>'+
+      '<div class="fc-miss-detail" hidden></div><div class="fc-settings" hidden></div>'+
+      (s.warnings.length?'<div class="fc-caution" role="alert">'+s.warnings.map(esc).join('<br>')+'</div>':'')+
+      '<div class="fc-tools"><h2>Data preview</h2><div class="fc-pages"><span id="fc-pos"></span>'+btn('prev',icon('left'),'fc-page','Previous columns')+btn('next',icon('right'),'fc-page','Next columns')+'</div></div>'+
+      '<div class="fc-grid" tabindex="0" role="region" aria-label="First six rows of data"><table><thead><tr></tr></thead><tbody></tbody></table></div>'+
+      '<div class="fc-hint" role="status"></div>'+
+      '<footer class="fc-foot"><div class="fc-local">'+icon('lock',15)+'Analyzed on this device</div><div class="fc-actions">'+btn('data','Open in Data','fc-flat')+btn('choose','Choose a chart '+icon('next'),'fc-main')+'</div></footer></section>')
+    const drawer=find('.fc-settings')
+    for(const id of ['delimiter','header','encoding']){
+      const orig=el('ps-import-'+id),label=orig.parentNode.cloneNode(true),copy=label.querySelector('select')
+      copy.id='fc-'+id;copy.value=orig.value
+      copy.addEventListener('change',()=>{
+        orig.value=copy.value
+        orig.dispatchEvent(new Event('change',{bubbles:true}))
+      })
+      drawer.append(label)
+    }
+    drawer.append(Object.assign(document.createElement('span'),{textContent:'Changing these settings reads the file again and resets column types.'}))
+    find('[data-fc="settings"]').setAttribute('aria-expanded','false')
+    table()
+    const box=find('.fc-grid')
+    observer=new ResizeObserver(()=>sizeColumns())
+    observer.observe(box);box.addEventListener('scroll',pageLabel,{passive:true})
+    sizeColumns()
+  }
+  function sizeColumns(){
+    if(session?.stage!==1)return
+    const grid=find('.fc-grid'),n=Math.max(1,Math.min(session.columns.length,Math.floor((grid.clientWidth-48)/136)))
+    session.perPage=n;session.cell=Math.min(255,(grid.clientWidth-48)/n)
+    grid.style.setProperty('--fc-cell',session.cell+'px')
+    pageLabel()
+  }
+  function pageLabel(){
+    if(session?.stage!==1)return
+    const s=session,g=find('.fc-grid'),start=Math.max(0,Math.round(g.scrollLeft/s.cell)),total=s.columns.length
+    find('#fc-pos').textContent='Columns '+(start+1)+'–'+Math.min(total,start+s.perPage)+' of '+total
+    find('[data-fc="prev"]').disabled=g.scrollLeft<2
+    find('[data-fc="next"]').disabled=g.scrollLeft+g.clientWidth>=g.scrollWidth-2
+  }
+  function table(){
+    const s=session,{p,columns}=s
+    s.t=makeTable()
+    const omissions=[]
+    let missing=0
+    find('.fc-grid thead tr').innerHTML='<th scope="col">#</th>'+columns.map(c=>{
+      const type=p.typeList[c.i],item=profile(c)
+      missing+=item.missing
+      if(item.missing)omissions.push([c.name,item.missing])
+      return '<th scope="col" data-kind="'+type+'"><div class="fc-colname" title="'+esc(c.name)+'">'+esc(c.name)+'</div>'+
+        '<div class="fc-type">'+icon(type,15)+'<select data-type="'+c.i+'" aria-label="Type for '+esc(c.name)+'">'+options(VAR_TYPES.map(x=>[x.key,x.label]),type)+'</select>'+icon('down',13)+'</div>'+
+        '<div class="fc-profile" title="'+esc(item.info)+'" aria-label="'+esc(item.info)+'">'+item.hist+'</div></th>'
+    }).join('')
+    const meta=find('#fc-meta')
+    meta.textContent=fmt(p.rows.length)+' rows   ·   '+columns.length+' columns   ·   '
+    if(!missing)meta.append('No missing values')
+    else{
+      const toggle=document.createElement('button')
+      toggle.type='button'
+      toggle.className='fc-missing'
+      toggle.innerHTML=fmt(missing)+' missing '+(missing===1?'value':'values')+icon('down',14)
+      toggle.setAttribute('aria-expanded','false')
+      toggle.addEventListener('click',()=>{
+        const show=toggle.getAttribute('aria-expanded')==='false'
+        toggle.setAttribute('aria-expanded',String(show))
+        find('.fc-miss-detail').hidden=!show
+      })
+      meta.append(toggle)
+    }
+    find('.fc-miss-detail').hidden=true
+    find('.fc-miss-detail').innerHTML='<strong>Missing values by column</strong><div>'+omissions.map(([k,n])=>'<span>'+esc(k)+' <b>'+fmt(n)+'</b></span>').join('')+'</div>'
+    find('.fc-grid tbody').innerHTML=p.rows.slice(0,6).map((row,r)=>'<tr><th scope="row">'+(1+r)+'</th>'+columns.map(c=>{
+      const value=row[c.i]??''
+      return '<td title="'+esc(value)+'">'+(value===''?'<span class="fc-blank">Missing</span>':esc(value))+'</td>'
+    }).join('')+'</tr>').join('')
+    const ids=columns.filter(c=>p.typeList[c.i]==='id')
+    find('.fc-hint').innerHTML=icon('info',17)+'<span>'+(ids.length===1?'<strong>'+esc(ids[0].name)+'</strong> identifies rows. It stays in your data and is left out of chart suggestions.':ids.length?'ID columns stay in your data and are left out of chart suggestions.':'You can change a column’s type under its name before importing.')+'</span>'
+    const available=plans().length>0
+    find('[data-fc="choose"]').innerHTML=available?'Choose a chart '+icon('next'):'Set up manually '+icon('next')
+    if(!available)find('.fc-hint').innerHTML=icon('info')+'Choose a column type above or open the full chart setup to use these data.'
+  }
+
+
+  // Rank by compatible measurement types, never by effect, fit or significance.
+  const goal={
+    means:['Compare groups','plotbuilder'],scatter:['Explore a relationship','xyplotbuilder'],
+    hist:['See a distribution','distplotbuilder'],counts:['Count categories','freqplotbuilder']
+  }
+  function plans(){
+    const s=session,t=s.t
+    const vars=t.order.map(k=>({name:k,type:t.types[k],unique:new Set(t.columns[k].filter(x=>x!=null&&x!==''&&!(typeof x==='number'&&!Number.isFinite(x)))).size}))
+    const numbers=vars.filter(v=>v.type==='continuous'&&v.unique>0).map(v=>v.name)
+    const groups=vars.filter(v=>['nominal','ordinal'].includes(v.type)&&v.unique>1&&v.unique<=12).map(v=>v.name)
+    s.numbers=numbers;s.groups=groups
+    const pick=(list,preferred)=>s.sample&&list.includes(preferred)?preferred:list[0]
+    const list=[]
+    if(numbers.length&&groups.length)list.push({kind:'means',x:pick(groups,'study_method'),y:pick(numbers,'exam_score'),style:'bar',error:'ci95'})
+    if(numbers.length>1){
+      const x=pick(numbers,'sleep_hours')
+      list.push({kind:'scatter',x,y:pick(numbers.filter(k=>k!==x),'gpa'),fit:false})
+    }
+    if(numbers.length)list.push({kind:'hist',x:pick(numbers,'screen_hours'),bins:'auto'})
+    if(groups.length&&list.length<3)list.push({kind:'counts',x:groups[0]})
+    return list
+  }
+  const shortNames={sleep_hours:'Sleep',screen_hours:'Screen time',exam_score:'Exam score',gpa:'GPA',
+    stress_wk1:'Week 1 stress',stress_wk6:'Week 6 stress',stress_wk12:'Week 12 stress',q1_belonging:'Belonging',q2_support:'Support',
+    q3_workload:'Workload',q4_facilities:'Facilities',q5_recommend:'Recommendation'}
+  function short(k,sample=session.sample){
+    return sample&&Object.hasOwn(shortNames,k)?shortNames[k]:k.replace(/_/g,' ').replace(/^./,a=>a.toUpperCase())
+  }
+  function axis(k,sample=session.sample){
+    return (sample&&({exam_score:'Exam score (points)',sleep_hours:'Sleep (hours)',screen_hours:'Daily screen time (hours)'})[k])||short(k,sample)
+  }
+  function title(d,sample=session.sample){
+    const small=k=>short(k,sample).replace(/^[A-Z](?=[a-z])/,a=>a.toLowerCase())
+    if(d.kind==='means')return short(d.y,sample)+' by '+small(d.x)
+    if(d.kind==='scatter')return short(d.x,sample)+' and '+small(d.y)
+    return d.kind==='counts'?'Counts by '+small(d.x):short(d.x,sample)+' distribution'
+  }
+  function thumb(kind){
+    const bar=(x,h,w,color)=>'<rect x="'+x+'" y="'+(32-h)+'" width="'+w+'" height="'+h+'" rx="1" fill="'+color+'"/>'
+    const art=kind==='scatter'?[[7,27],[10,20],[15,23],[18,12],[20,19],[24,14],[27,7],[31,11],[33,5]].map(([x,y])=>'<circle cx="'+x+'" cy="'+y+'" r="2.3" fill="#2872bd"/>').join(''):
+      kind==='hist'?[5,11,18,26,21,12,7].map((h,i)=>bar(3+5*i,h,4,'#267da6')).join(''):
+      [13,24,18].map((h,i)=>bar(5+11*i,h,8,['#3066a2','#1d897f','#c4763f'][i])).join('')
+    return '<svg aria-hidden="true" width="39" height="36" viewBox="0 0 40 36">'+art+'<path d="M2 33H39" stroke="#aac0d7"/></svg>'
+  }
+  function choose(){
+    const s=session
+    if(!s.plans.length)s.plans=plans()
+    if(!s.plans.length)return finish('manual')
+    stage(2,'<section class="fc-card fc-design">'+
+      '<div class="fc-side"><h1 id="fc-heading">Choose a chart</h1><p class="fc-sub">Suggestions for '+esc(s.pending.name)+'</p>'+
+      '<div class="fc-goals" role="group" aria-label="Suggested charts">'+s.plans.map((d,i)=>
+        btn('goal'+i,thumb(d.kind)+'<span><strong>'+goal[d.kind][0]+'</strong><small></small></span><i>'+icon('tick',14)+'</i>','fc-goal')).join('')+
+      '</div><div class="fc-fields"></div></div>'+
+      '<div class="fc-preview"><div class="fc-preview-head"><div class="fc-name"><input id="fc-name" aria-label="Chart name" maxlength="110" spellcheck="false">'+btn('rename',icon('pencil',15),'fc-icon','Edit chart name')+'</div><span class="fc-live">Preview</span></div>'+
+      '<div class="fc-pic"></div><div class="fc-result" aria-live="polite" aria-atomic="true"></div></div>'+
+      '<footer class="fc-foot">'+btn('back',icon('back')+'Back to data','fc-flat','Back to data')+'<div class="fc-actions">'+btn('manual','Set up manually','fc-flat')+
+       btn('create','Create chart '+icon('next'),'fc-main')+'</div></footer></section>')
+    find('#fc-name').addEventListener('input',e=>{current().label=e.target.value})
+    find('#fc-name').addEventListener('keydown',e=>{if(e.key==='Enter')e.target.blur()})
+    find('#fc-name').addEventListener('blur',e=>{e.target.value=current().label?.trim()||title(current())})
+    controls()
+  }
+  function current(){return session.plans[session.index]}
+  function controls(focus){
+    const s=session,d=current()
+    const field=(key,label,opts,which=d[key])=>'<label class="fc-field"><span>'+label+'</span><span class="fc-select"><select data-key="'+key+'">'+options(opts,which)+'</select>'+icon('down',16)+'</span></label>'
+    const column=(key,label,list)=>field(key,label,list.map(k=>[k,short(k)]))
+    for(const [i,v] of s.plans.entries()){
+      const b=find('[data-fc="goal'+i+'"]')
+      b.setAttribute('aria-pressed',String(i===s.index))
+      b.querySelector('small').textContent=title(v)
+    }
+    let f=''
+    if(d.kind==='means'){
+      f=column('y','Measure',s.numbers)+column('x','Group by',s.groups)
+      f+='<div class="fc-pair">'+field('style','Show',[['bar','Bars'],['dot','Dots'],['box','Box plots']])+
+        (d.style==='box'?'':field('error','Error bars',[['ci95','95% CI'],['se','±1 SE'],['sd','±1 SD'],['none','None']]))+'</div>'
+    }else if(d.kind==='scatter'){
+      f=column('x','Horizontal axis',s.numbers)+column('y','Vertical axis',s.numbers)+
+        '<div class="fc-line"><label><input type="checkbox" data-key="fit" '+(d.fit?'checked':'')+'>Linear fit</label>'+btn('swap',icon('swap',16)+'Swap axes','fc-flat')+'</div>'
+    }else if(d.kind==='hist'){
+      f=column('x','Measure',s.numbers)+field('bins','Number of bins',[['auto','Automatic'],['6','6'],['10','10'],['15','15'],['20','20']])
+    }else f=column('x','Count by',s.groups)
+    find('.fc-fields').innerHTML=f
+    const input=find('#fc-name')
+    input.value=d.label?.trim()||title(d)
+    const ctx=document.createElement('canvas').getContext('2d')
+    ctx.font=getComputedStyle(input).font||'600 19px sans-serif'
+    input.style.setProperty('--title-size',Math.ceil(ctx.measureText(input.value).width+17)+'px')
+    if(focus)find(focus)?.focus({preventScroll:true})
+    preview()
+  }
+  function proposal(d){
+    const s=session,mod=goal[d.kind][1],m=MODULES[mod],tpl=window.PS_TEMPLATES[mod].payload
+    const roles=d.y?{xvar:d.x,yvar:d.y}:{var:d.x}
+    const spec={xTitleOverride:true,xTitle:axis(d.x),yTitleOverride:true,yTitle:d.y?axis(d.y):s.sample?'Students':'Count',
+      chartGridMajorColor:'#dae2ed',chartGridMajorThickness:.9}
+    if(d.kind==='means'){
+      Object.assign(spec,{graphType:d.style,summaryFunc:'mean',errorBarType:d.error,categoryGap:.34,
+        errorBarThickness:1.7,errorBarColor:'#1a304a',barValueLabels:false,linePointSize:6,
+        showDataPoints:d.style==='dot',pointSize:3,pointOpacity:.38,pointOutlineWidth:0,pointSpreadWidth:.52})
+    }else if(d.kind==='scatter'){
+      Object.assign(spec,{graphType:'scatter',xyShowFit:d.fit,xyFitType:'linear',xyPointOpacity:.67,xyPointSize:4.5,
+        xyPointColorMatch:false,xyPointColor:'#2967a5',xyPointOutlineWidth:.55,xyPointOutlineColor:'#ffffff'})
+    }else if(d.kind==='hist'){
+      Object.assign(spec,{graphType:'histogram',histStat:'count',histBins:d.bins==='auto'?-1:Number(d.bins),histColor:'#3069a6',histOutlineWidth:1.3,histOpacity:.92})
+    }else Object.assign(spec,{graphType:'bar',freqStat:'count',categoryGap:.32})
+    if(!d.y){delete spec.yTitleOverride;delete spec.yTitle}
+    const opts=m.optsFrom(spec,tpl)
+    opts.spec=spec
+    const result=m.build(s.t,roles,opts)
+    const c=result.channels
+    if(!c||result.error)return null
+    const n=d.kind==='scatter'?c.xyPoints.xs.length:c.bars.reduce((acc,b)=>acc+b.n,0)
+    if(!n)return null
+    if(d.kind==='means'||d.kind==='counts'){
+      const colors=['#31639b','#21847d','#bc6942','#7964a6','#a13d5a','#826323']
+      if(c.xCategories.length<=colors.length)spec.categoryStyles=c.xCategories.map((x,i)=>({original:x,color:colors[i]}))
+    }
+    const payload=Object.assign(structuredClone(tpl),spec,c,{textScale:1.15,plotWidth:FIT_MAX_W,plotHeight:FIT_MAX_H,
+      chartSpec:JSON.stringify({...spec,plotWidth:FIT_MAX_W,plotHeight:FIT_MAX_H}),styleAutoApply:false})
+    let note
+    if(d.kind==='means'){
+      const meaning={none:'',ci95:'95% confidence intervals',se:'±1 standard error',sd:'±1 standard deviation'}
+      const error=c.bars.some(b=>b.n>=2&&b.se>0)?meaning[d.error]:''
+      note=d.style==='box'?'Boxes show the middle 50% of values. The center line marks the median.':
+        (d.style==='dot'?'Individual values and group means':'Group means')+(error?' with '+error:'')+
+        (error&&c.bars.some(b=>b.n<2)?' where available':'')
+      if(c.bars.length<2)note+=' · Only one group has data'
+    }else if(d.kind==='scatter'){
+      note=d.fit?(c.xyFits?.length?'Points with a fitted straight line':'No line could be fitted to these points'):'Each point represents one '+(s.sample?'student':'row')
+    }else note=d.kind==='hist'?'Counts within each interval':'Number of rows per category'
+    return {payload,n,note,mod,spec,roles}
+  }
+  function preview(){
+    const s=session,pic=find('.fc-pic'),info=find('.fc-result'),create=find('[data-fc="create"]')
+    s.preview=null;create.disabled=true;pic.replaceChildren();info.replaceChildren()
+    let frame
+    try{
+      const a=proposal(current())
+      if(!a){info.textContent='No usable rows for this chart. Try a different variable.';return}
+      const render=window.firstChartRender(a.payload)
+      frame=render.frame
+      const img=new Image()
+      img.alt=title(current())+'. '+a.note
+      img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(render.host.__gb2_serializeSvg())
+      pic.append(img)
+      const total=s.p.rows.length
+      info.innerHTML='<span>'+esc(a.note)+'</span><span class="fc-included">'+icon('table',15)+fmt(a.n)+' of '+fmt(total)+(s.sample?' students':' rows')+
+        (a.n!==total?' · '+fmt(total-a.n)+' missing':'')+'</span>'
+      s.preview=a
+      create.disabled=false
+    }catch(e){
+      console.error('Chart preview',e)
+      info.textContent='Preview unavailable. You can still use the full chart setup.'
+    }finally{frame?.remove()}
+  }
+  function back(){
+    const draft=session
+    review()
+    draft.plans.length&&find('[data-fc="choose"]').focus({preventScroll:true})
+  }
+  function finish(route){
+    const s=session
+    if(!s||s.pending!==IMPORT_PENDING||s.file!==IMPORT_SOURCE_FILE||pastePreviewIsStale())return
+    if(route==='create'){
+      if(!s.preview)return
+      s.preview.name=find('#fc-name').value.trim()||title(current())
+    }
+    s.route=route
+    el('ps-import-use').click()
+  }
+  function apply(parsed){
+    const s=session
+    if(!s?.route||s.p!==parsed)return
+    PROJECT.ui.workspace=s.route==='data'?'data':'chart'
+    PROJECT.ui.dataOpen=s.route==='data'
+    if(s.route!=='create')return
+    const {mod,roles,spec,name}=s.preview,chart=activeChart()
+    if(window.startBarFormatting&&s.sample&&mod==='plotbuilder'){
+      roles.groupVar='residence'
+      delete spec.categoryStyles
+      Object.assign(spec,{groupTitleOverride:true,groupTitle:'Residence',
+        categoryGap:.30,barGap:.055,barOpacity:.44,barBorderWidth:0,
+        showDataPoints:true,pointSize:5.5,pointOpacity:.76,pointSpreadWidth:.29,
+        pointColorMatch:true,pointOutlineWidth:.65,pointOutlineColor:'#ffffff',
+        errorBarColorMatch:false,errorBarColor:'#162f4a',errorBarThickness:1.8,errorBarCapSize:35})
+    }
+    chart.name=name;chart.module=mod;chart.styleStamp=true
+    const d=current()
+    chart.firstChart={kind:d.kind,sample:s.sample,x:d.x,y:d.y||'',auto:name===title(d)}
+    coachDismiss()
+    const id=PROJECT.id
+    setTimeout(()=>{
+      if(id!==PROJECT.id||appWorkspace()!=='chart'||loader().style.display==='flex')return
+      const area=el('ps-workcard')
+      if(area){area.tabIndex=-1;area.focus({preventScroll:true});hideTip()}
+    },75)
+    chart.roles[mod]={...roles}
+    const st=chart.options[mod]||{}
+    chart.options[mod]={...st,...spec,chartSpec:JSON.stringify({...parseSpec(st.chartSpec),...spec})}
+  }
+  function change(e){
+    const s=session,node=e.target
+    if(node.hasAttribute('data-type')){
+      const i=+node.dataset.type
+      s.p.typeList[i]=node.value
+      el('ps-import-preview').querySelector('[data-import-type="'+i+'"]').value=node.value
+      s.plans=[];s.index=0
+      table()
+      find('[data-type="'+i+'"]').focus({preventScroll:true})
+      return
+    }
+    const k=node.dataset.key
+    if(k){
+      const d=current(),other=k==='x'?'y':'x'
+      if(d.kind==='scatter'&&['x','y'].includes(k)&&d[other]===node.value)d[other]=d[k]
+      d[k]=node.type==='checkbox'?node.checked:node.value
+      // An explicit document name survives further option and axis changes.
+      controls('[data-key="'+k+'"]')
+    }
+  }
+  function handle(e){
+    const action=e.target.closest('[data-fc]')?.dataset.fc
+    if(!action)return
+    const s=session
+    if(action==='cancel')return cancel()
+    if(action==='file')return el('ps-file').click()
+    if(action==='settings'){
+      s.settings=!s.settings
+      find('.fc-settings').hidden=!s.settings
+      find('[data-fc="settings"]').setAttribute('aria-expanded',String(s.settings))
+    }
+    if(action==='prev'||action==='next'){
+      find('.fc-grid').scrollBy({left:s.perPage*s.cell*(action==='prev'?-1:1),behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'instant':'smooth'})
+    }
+    if(action==='choose')return choose()
+    if(action==='back')return back()
+    if(['manual','data','create'].includes(action))return finish(action)
+    if(action.startsWith('goal')){s.index=+action.slice(4);controls()}
+    if(action==='rename'){find('#fc-name').focus();find('#fc-name').select()}
+    if(action==='swap'){
+      const d=current()
+      ;[d.x,d.y]=[d.y,d.x]
+      controls('[data-fc="swap"]')
+    }
+  }
+  // Follow later role edits in Studio. Never overwrite titles the researcher has edited.
+  function refresh(chart){
+    const a=chart?.firstChart
+    if(!a||typeof a!=='object'||typeof a.sample!=='boolean'||!Object.hasOwn(goal,a.kind)||goal[a.kind][1]!==chart.module)return
+    const r=chart.roles?.[chart.module],st=chart.options?.[chart.module]
+    if(!r||!st||typeof a.x!=='string'||typeof a.y!=='string')return
+    const x=r.xvar||r.var,y=r.yvar||''
+    if(!x||a.y&&!y||typeof x!=='string'||typeof y!=='string'||(x===a.x&&y===a.y))return
+    const spec=parseSpec(st.chartSpec)
+    const update=(key,oldCol,newCol)=>{
+      if(oldCol===newCol||!newCol)return
+      const id=key+'Title'
+      if((spec[id+'Override']??st[id+'Override'])&&(spec[id]??st[id])===axis(oldCol,a.sample)){
+        spec[id]=st[id]=axis(newCol,a.sample)
+      }
+    }
+    update('x',a.x,x);update('y',a.y,y)
+    if(a.auto&&title(a,a.sample)!==chart.name)a.auto=false
+    a.x=x;a.y=y
+    if(a.auto)chart.name=title(a,a.sample)
+    st.chartSpec=JSON.stringify(spec)
+  }
+  function summary(payload){
+    const details=el('pd-filedetails')
+    if(!details)return
+    let label=''
+    const c=activeChartTab()
+    if(c?.firstChart&&c.module==='plotbuilder'&&payload){
+      const facts=Object.fromEntries(chartProvenance(c,payload))
+      if(facts.Summary==='Mean'){
+        const errors={'Standard error':'±1 SE','Standard deviation':'±1 SD','95% confidence interval':'95% CI','99% confidence interval':'99% CI'}
+        label='Mean'+(errors[facts['Error bars']]?'  ·  '+errors[facts['Error bars']]:'')
+      }else if(payload.graphType==='box')label='Median  ·  Quartiles'
+    }
+    if(label)details.dataset.fcSummary=label
+    else delete details.dataset.fcSummary
+  }
+  return {apply,offer,sample,wire,leave,refresh,summary}
+})()
+
+
   function wireLoader() {
+    firstChart.wire();
     el("ps-load").addEventListener("click", openLoaderWithChooser);
     el("ps-loader-close").addEventListener("click", closeLoader);
     el("ps-loader").addEventListener("click", function (e) {
@@ -44417,13 +46947,14 @@
   function hideWelcome() {
     var welcome = document.getElementById("ps-welcome");
     if (!welcome) return;
+    window.learningLibrary?.dismiss();
     welcome.style.display = "none";
     shellRefreshPageModal();
     var prior = WELCOME_LAST_FOCUS;
     WELCOME_LAST_FOCUS = null;
-    shellRestoreFocus(prior);
+    shellRestoreFocus(prior, el("pd-home"));
     BOOT_RESTORED = true;
-    try { window.sessionStorage.setItem(PS_WELCOME_SESSION_KEY, "1"); }
+    try { window.__trialSession.setItem(PS_WELCOME_SESSION_KEY, "1"); }
     catch (e) {}
   }
   function recentTimeLabel(iso) {
@@ -44443,7 +46974,112 @@
   // anywhere, so this is the same answer B18 gave for Recents: capture the
   // outgoing project first, then offer it back. Only fires when the project
   // being replaced has real work in it and no file copy to fall back on.
+  // A current primary autosave is safe for a reload, but opening another
+  // project replaces that slot. Only a file or an independent saved copy
+  // can protect the outgoing version across a project change.
+  var REPLACING = null, REPLACE_APPROVAL = null;
+  function recentMatches(prev, incoming) {
+    if (!prev || !prev.json || !localCurrent() || VIEW_ONLY) return false;
+    try {
+      var snap = JSON.parse(prev.json);
+      // The next autosave occupies the first of three places in Recents.
+      // A name, a stale entry or one about to fall off the end is insufficient.
+      return recentProjects().slice(0, incoming && incoming.id === prev.id ? 3 : 2)
+        .some(function (entry) {
+          return entry.id === prev.id && entry.snapshot && sameSavedContent(snap, entry.snapshot);
+        });
+    } catch (e) { return false; }
+  }
+  function guardReplacement(prev, incoming, proceed) {
+    if (isCurrent(REPLACE_APPROVAL)) return false;
+    if (REPLACING) return true;
+    if (!prev || fileCurrent() || (VIEW_ONLY && PROJECT_REV === 0)) return false;
+    checkRecoveryOwner();
+    if (AUTOSAVE_DISPLACED && localCurrent()) return false;
+    if (incoming && incoming.id === prev.id && prev.json) {
+      try { if (sameSavedContent(JSON.parse(prev.json), incoming)) return false; }
+      catch (e) { /* ask before replacing */ }
+      // Same-id reopens would overwrite even a good Recent. Bank the
+      // sibling first, never claiming it until the storage write succeeds.
+      if (localCurrent() && !VIEW_ONLY) {
+        prev.keptAs = keepReplacedInRecents(prev);
+        if (prev.keptAs) return false;
+      }
+    } else if (localCurrent() && !VIEW_ONLY && prev.id === PROJECT.id && prev.json &&
+               prev.json.length <= RECENTS_MAX_BYTES) {
+      // On first import the renderer can initialize roles, the Notebook
+      // and column widths after the initial save. Re-store this exact
+      // snapshot and verify it can be recovered, even if a write fails.
+      if (recentMatches(prev, incoming)) return false;
+      rememberRecent(JSON.parse(prev.json), prev.json);
+      if (recentMatches(prev, incoming)) return false;
+    }
+
+    var ticket = saveTicket();
+    var modal = rescueDialog("Keep your changes?");
+    var box = modal.box, keep = modal.close;
+    REPLACING = box;
+    box.classList.add("rc-replace");
+    box.setAttribute("aria-describedby", "rc-replace-why");
+    modal.note.id = "rc-replace-why";
+    modal.note.textContent = "Opening another project could lose your changes to “" +
+      (prev.name || "Untitled project") + "”. Pandion can’t confirm a separate copy of this version.";
+    var hint = mkEl("p", "rc-replace-hint",
+      "To keep this version, save a copy and check the file. Then open the other project again.");
+    var actions = mkEl("div", "rc-replace-actions");
+    var discard = mkEl("button", "rc-replace-discard", "Open anyway");
+    var save = mkEl("button", "rc-replace-save", "Save a copy");
+    keep.textContent = "Keep editing";
+    keep.className = "rc-replace-keep";
+    discard.type = save.type = "button";
+    actions.append(keep, save, discard);
+    box.append(hint, actions);
+    keep.focus();
+    // The link metadata belongs only to the pending open, including when
+    // the importing caller clears its state while waiting for a response.
+    var source = PENDING_LINK_SOURCE, locked = PENDING_LINK_LOCKED;
+    var pending = VIEW_ONLY_PENDING, carried = VIEW_ONLY_CARRIED;
+    function resolve(action) {
+      if (REPLACING !== box) return;
+      REPLACING = null;
+      box.close();
+      box.remove();
+      if (action === "open" && isCurrent(ticket)) {
+        PENDING_LINK_SOURCE = source; PENDING_LINK_LOCKED = locked;
+        VIEW_ONLY_PENDING = pending; VIEW_ONLY_CARRIED = carried;
+        REPLACE_APPROVAL = ticket;
+        try { proceed(); } finally { REPLACE_APPROVAL = null; }
+        return;
+      }
+      PENDING_LINK_SOURCE = null; PENDING_LINK_LOCKED = false;
+      VIEW_ONLY_PENDING = VIEW_ONLY_CARRIED = false;
+      if (el("ps-loader").getClientRects().length) closeLoader();
+      if (el("ps-welcome").getClientRects().length) hideWelcome();
+      var focus = el("ps-save");
+      if (!focus.getClientRects().length) focus = el("ps-narrow-menu");
+      if (focus) focus.focus({ preventScroll:true });
+      if (action === "save") {
+        FILE_HANDLE = null;
+        saveProjectFile();
+      } else if (action === "open") showToast("The project changed. Please open the other project again.");
+    }
+    keep.onclick = function () { resolve("keep"); };
+    discard.onclick = function () { resolve("open"); };
+    save.onclick = function () { resolve("save"); };
+    box.oncancel = function (e) { e.preventDefault(); resolve("keep"); };
+    box.onclose = function () { resolve("keep"); };
+    box.addEventListener("keydown", function (e) {
+      if (e.key !== "Tab") return;
+      if (e.shiftKey && document.activeElement === keep) { e.preventDefault(); discard.focus(); }
+      else if (!e.shiftKey && document.activeElement === discard) { e.preventDefault(); keep.focus(); }
+    });
+    return true;
+  }
+
   function captureReplacedProject() {
+    commitOpenEditors();
+    settlePendingEdits();
+    persistFlush();
     // PP-07 (Dec 2026 persistence audit). "There IS a file copy" used to be
     // enough to skip this, but a file copy only covers the work when it is
     // CURRENT. Edit a saved project, then open the same file again, and
@@ -44461,16 +47097,20 @@
     // an edited table, a computed column, or a filter - anything that would
     // actually be a loss. Unsaved edits to a saved project are that by
     // definition, whatever they touched.
-    if (!unsavedEdits && !projectHasWork()) return null;
-    settlePendingEdits();
+    if (!unsavedEdits && !projectHasWork() && !PROJECT_CHOSEN && isCurrent(BOOT_PLACEHOLDER)) return null;
     try {
       var snap = projectSnapshot();
-      return { json: JSON.stringify(snap),
+      var json = JSON.stringify(snap);
+      if (!unsavedEdits && BLANK_START && isCurrent(BLANK_START.ticket) &&
+          sameSavedContent(JSON.parse(BLANK_START.json), JSON.parse(json))) return null;
+      return { json: json,
                id: snap && snap.id,
                name: PROJECT.name || "the previous project",
                charts: PROJECT.charts.length,
                unsavedFile: unsavedEdits ? (FILE_LABEL || projectFileName()) : "" };
-    } catch (e) { return null; }
+    } catch (e) {
+      return { id:PROJECT.id, name:PROJECT.name, charts:PROJECT.charts.length };
+    }
   }
   // PP-07, second half. When the incoming project has the SAME id as the one
   // it replaces (the same file opened again, or its Recents entry), the
@@ -44496,7 +47136,7 @@
         fileLabel: "", hasFile: false, snapshot: carries ? snap : null
       });
       if (!carries) return "";
-      window.localStorage.setItem(PS_RECENT_KEY, JSON.stringify(list.slice(0, 3)));
+      window.__trialLocal.setItem(PS_RECENT_KEY, JSON.stringify(list.slice(0, 3)));
       return snap.name;
     } catch (e) { return ""; }
   }
@@ -44662,7 +47302,7 @@
     if (n) hideRecalcPanel(true);
   }
   function offerReplacedProjectBack(prev, whatOpened, note) {
-    if (!prev) { if (note) showToast(note, true); return; }
+    if (!prev || !prev.json) { if (note) showToast(note, true); return; }
     var noun = prev.charts === 1 ? " document" : " documents";
     // The toast expires and the toolbar Undo does not cover this, so it read
     // as the only way back. There usually IS a second one, because the
@@ -44671,12 +47311,9 @@
     // route. Claimed only when it is actually true, since a project the
     // recents ladder could not carry has no entry to go back to.
     var inRecents = false, keptAs = "";
-    if (prev.id === PROJECT.id) keptAs = keepReplacedInRecents(prev);   // PP-07
-    else try {
-      inRecents = recentProjects().some(function (r) {
-        return r.id === prev.id && !!r.snapshot;
-      });
-    } catch (e) {}
+    if (prev.id === PROJECT.id) keptAs = prev.keptAs || "";
+    else inRecents = recentMatches(prev, PROJECT);
+    var openedAt = saveTicket();
     var what = prev.unsavedFile
       ? prev.name + " had changes not saved to " + prev.unsavedFile + "."
       : prev.name + " (" + prev.charts + noun + ") was not saved to a file.";
@@ -44688,9 +47325,10 @@
                     ? " It is in Recent projects on the start screen if you " +
                       "want it later."
                     : "") + (note ? " " + note : ""),
-      function () {
+      function restoreOutgoing() {
         var snap = null;
         try { snap = JSON.parse(prev.json); } catch (e) { snap = null; }
+        if (!isCurrent(openedAt) && guardReplacement(captureReplacedProject(), snap, restoreOutgoing)) return;
         if (!snap || !applySnapshot(snap)) {
           showToast("That project could not be brought back", true);
           return;
@@ -44710,27 +47348,14 @@
     var list = recentProjects(), item = null;
     for (var i = 0; i < list.length; i++) if (list[i].id === id) item = list[i];
     if (!item) return;
-    // B18. This replaced live work immediately, cleared the history, nulled
-    // the file association and persisted - which also overwrote the autosave
-    // key with the newly opened project. If the current project had never
-    // been saved to a .pand, it was simply gone. The app deliberately has no
-    // confirm() anywhere, so the house answer is the same as everywhere else
-    // that destroys work: do it, and offer it back. The outgoing project is
-    // captured whole BEFORE the swap and restored verbatim on Undo.
-    var replacingUnsaved = FILE_SAVED_REV == null && !!PROJECT.table;
-    var outgoing = null, outgoingName = "";
-    if (replacingUnsaved) {
-      try {
-        outgoing = JSON.stringify(projectSnapshot());
-        outgoingName = PROJECT.name || "the previous project";
-      } catch (e) { outgoing = null; }
-    }
     // t3-54. An entry with no inline snapshot is not broken, it is just too
     // big to have been carried; say so and offer the file it came from.
     if (!item.snapshot) {
       reopenRecentFromFile(item);
       return;
     }
+    var outgoing = captureReplacedProject();
+    if (guardReplacement(outgoing, item.snapshot, function () { openRecentProject(id); })) return;
     if (!applySnapshot(item.snapshot)) {
       showToast("That recent project is damaged and could not be opened. Your open project has not been changed.", true);
       return;
@@ -44747,26 +47372,7 @@
     // the next Save writes back to the same file. Before this, every reopen
     // silently became a Save As.
     reconnectRecentFile(item);
-    if (outgoing) {
-      showUndoToast("Opened " + (item.name || "project") + ". " +
-                    outgoingName + " was not saved to a file.", function () {
-        var snap = null;
-        try { snap = JSON.parse(outgoing); } catch (e) { snap = null; }
-        if (!snap || !applySnapshot(snap)) {
-          showToast("That project could not be brought back", true);
-          return;
-        }
-        dataHistoryClear();
-        PROJECT_REV = 0; PROJECT_GEN++;
-        FILE_SAVED_REV = null;
-        FILE_LABEL = null;
-        FILE_HANDLE = null;
-        validateRoles();
-        persist(false);
-        syncAll(); render();
-        showToast("Back in " + outgoingName);
-      });
-    }
+    offerReplacedProjectBack(outgoing, item.name || "project");
   }
   // t3-54. Restores the file association after a reopen. Permission may have
   // lapsed (the browser scopes it to a session), so this ASKS, and a refusal
@@ -44792,7 +47398,7 @@
   function adoptRecentHandle(handle, item) {
     FILE_HANDLE = handle;
     FILE_LABEL = item.fileLabel || (handle.name || "");
-    FILE_SAVED_REV = PROJECT_REV;
+    // File access alone cannot confirm the bytes of this revision.
     syncAll();
     showToast("Connected to " + (FILE_LABEL || "the file on disk"));
   }
@@ -44850,7 +47456,7 @@
       // failed. Then "saved just now" was true of the snapshot and false of
       // everything the user had done since, which is the reading that matters.
       var stale = false;
-      try { stale = window.localStorage.getItem(PS_STALE_KEY) === "1"; }
+      try { stale = window.__trialLocal.getItem(PS_STALE_KEY) === "1"; }
       catch (e2) {}
       el("ps-welcome-continue-meta").textContent =
         (PROJECT.name || "Untitled project") + " \u00b7 " +
@@ -44864,7 +47470,14 @@
     root.innerHTML = "";
     // Nothing to pick up, nothing to show: the examples take the space.
     var section = el("ps-recent-section");
-    if (section) section.hidden = !BOOT_RESTORED && !list.length;
+    var slots = tabSlots();
+    if (section) section.hidden = !BOOT_RESTORED && !list.length && !slots.length;
+    if (slots.length) {
+      var copies = mkEl("button", "ps-recent-item", "Tab copies (" + slots.length + ")");
+      copies.type = "button";
+      copies.onclick = tabCopyMenu;
+      root.appendChild(copies);
+    }
     for (var i = 0; i < list.length; i++) {
       (function (item) {
         var b = mkEl("button", "ps-recent-item");
@@ -44901,12 +47514,12 @@
     // the start center or the preference normally resumes immediately.
     if (!force && !RECOVERY_NOTE) {
       if (BOOT_RESTORED && APP_PREFS.startup === "resume") {
-        try { window.sessionStorage.setItem(PS_WELCOME_SESSION_KEY, "1"); }
+        try { window.__trialSession.setItem(PS_WELCOME_SESSION_KEY, "1"); }
         catch (ignore0) {}
         return;
       }
       try {
-        if (window.sessionStorage.getItem(PS_WELCOME_SESSION_KEY) === "1") return;
+        if (window.__trialSession.getItem(PS_WELCOME_SESSION_KEY) === "1") return;
       } catch (e) {}
     }
     if (el("ps-welcome").style.display !== "flex")
@@ -44924,6 +47537,7 @@
     if (!title || document.getElementById("ps-doc-rename")) return;
     var input = document.createElement("input");
     input.id = "ps-doc-rename";
+    input.setAttribute("aria-label", "Project name");
     input.className = "ps-doc-rename";
     input.type = "text";
     input.value = PROJECT.name || "Untitled project";
@@ -44948,6 +47562,13 @@
     });
     input.addEventListener("blur", function () { commit(false); });
     input.focus(); input.select();
+  }
+  function startStudioSample() {
+    var example = {"version":5,"name":"Student wellbeing","sourceUrl":"","setupUrl":"","charts":[{"id":"c1","name":"Exam score by study method","module":"plotbuilder","roles":{"plotbuilder":{"xvar":"study_method","yvar":"exam_score","groupVar":"residence"}},"options":{"plotbuilder":{"xTitleOverride":true,"xTitle":"Study method","yTitleOverride":true,"yTitle":"Exam score (points)","chartGridMajorColor":"#dae2ed","chartGridMajorThickness":0.9,"graphType":"bar","summaryFunc":"mean","errorBarType":"ci95","categoryGap":0.3,"errorBarThickness":1.8,"errorBarColor":"#162f4a","barValueLabels":false,"linePointSize":6,"showDataPoints":true,"pointSize":5.5,"pointOpacity":0.76,"pointOutlineWidth":0.65,"pointSpreadWidth":0.29,"groupTitleOverride":true,"groupTitle":"Residence","barGap":0.055,"barOpacity":0.44,"barBorderWidth":0,"pointColorMatch":true,"pointOutlineColor":"#ffffff","errorBarColorMatch":false,"errorBarCapSize":35,"chartSpec":"{\"xTitleOverride\":true,\"xTitle\":\"Study method\",\"yTitleOverride\":true,\"yTitle\":\"Exam score (points)\",\"chartGridMajorColor\":\"#dae2ed\",\"chartGridMajorThickness\":0.9,\"graphType\":\"bar\",\"summaryFunc\":\"mean\",\"errorBarType\":\"ci95\",\"categoryGap\":0.3,\"errorBarThickness\":1.8,\"errorBarColor\":\"#162f4a\",\"barValueLabels\":false,\"linePointSize\":6,\"showDataPoints\":true,\"pointSize\":5.5,\"pointOpacity\":0.76,\"pointOutlineWidth\":0.65,\"pointSpreadWidth\":0.29,\"groupTitleOverride\":true,\"groupTitle\":\"Residence\",\"barGap\":0.055,\"barOpacity\":0.44,\"barBorderWidth\":0,\"pointColorMatch\":true,\"pointOutlineColor\":\"#ffffff\",\"errorBarColorMatch\":false,\"errorBarCapSize\":35}"}},"styleStamp":true,"firstChart":{"kind":"means","sample":true,"x":"study_method","y":"exam_score","auto":true},"group":"Exam scores"},{"id":"c2","name":"Sleep and GPA","module":"xyplotbuilder","roles":{"xyplotbuilder":{"xvar":"sleep_hours","yvar":"gpa","groupVar":"residence"}},"options":{"xyplotbuilder":{"chartGridMajor":"none","chartGridMinor":"none","groupTitleOverride":true,"groupTitle":"Residence","graphType":"scatter","xyShowFit":true,"xyFitType":"linear","xyFitWidth":2,"xyPointSize":7,"xyPointOpacity":0.65,"xTitleOverride":true,"xTitle":"Sleep (hours per night)","yTitleOverride":true,"yTitle":"GPA","chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"groupTitleOverride\":true,\"groupTitle\":\"Residence\",\"graphType\":\"scatter\",\"xyShowFit\":true,\"xyFitType\":\"linear\",\"xyFitWidth\":2,\"xyPointSize\":7,\"xyPointOpacity\":0.65,\"xTitleOverride\":true,\"xTitle\":\"Sleep (hours per night)\",\"yTitleOverride\":true,\"yTitle\":\"GPA\"}"}},"styleStamp":true,"group":"Sleep"},{"id":"c3","name":"Exam scores","module":"distplotbuilder","roles":{"distplotbuilder":{"var":"exam_score"}},"options":{"distplotbuilder":{"chartGridMajor":"none","chartGridMinor":"none","graphType":"histogram","xTitleOverride":true,"xTitle":"Exam score (points)","chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"graphType\":\"histogram\",\"xTitleOverride\":true,\"xTitle\":\"Exam score (points)\"}"}},"styleStamp":true,"group":"Exam scores"},{"id":"c4","name":"Study methods","module":"freqplotbuilder","roles":{"freqplotbuilder":{"var":"study_method"}},"options":{"freqplotbuilder":{"chartGridMajor":"none","chartGridMinor":"none","graphType":"bar","xTitleOverride":true,"xTitle":"Study method","chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"graphType\":\"bar\",\"xTitleOverride\":true,\"xTitle\":\"Study method\"}"}},"styleStamp":true,"group":"Study habits"},{"id":"c5","name":"Correlation matrix","module":"corrplotbuilder","roles":{"corrplotbuilder":{"vars":["sleep_hours","screen_hours","exam_score","gpa"]}},"options":{"corrplotbuilder":{"chartGridMajor":"none","chartGridMinor":"none","graphType":"corrmixed","chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"graphType\":\"corrmixed\"}"}},"styleStamp":true,"group":"Survey"},{"id":"c6","name":"Student survey","module":"likertplotbuilder","roles":{"likertplotbuilder":{"items":["q1_belonging","q2_support","q3_workload","q4_facilities","q5_recommend"]}},"options":{"likertplotbuilder":{"chartGridMajor":"none","chartGridMinor":"none","graphType":"likertdiverging","chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"graphType\":\"likertdiverging\"}"}},"styleStamp":true,"group":"Survey"},{"id":"c7","name":"Weekly stress","module":"rmplotbuilder","roles":{"rmplotbuilder":{"measures":["stress_wk1","stress_wk6","stress_wk12"]}},"options":{"rmplotbuilder":{"chartGridMajor":"none","chartGridMinor":"none","graphType":"line","showLinePoints":true,"errorBarType":"ci95","linePointSize":8,"chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"graphType\":\"line\",\"showLinePoints\":true,\"errorBarType\":\"ci95\",\"linePointSize\":8}"}},"styleStamp":true,"group":"Wellbeing"},{"id":"c8","name":"Sleep by residence","module":"plotbuilder","roles":{"plotbuilder":{"xvar":"residence","yvar":"sleep_hours"}},"options":{"plotbuilder":{"chartGridMajor":"none","chartGridMinor":"none","graphType":"bar","errorBarType":"ci95","xTitleOverride":true,"xTitle":"Residence","yTitleOverride":true,"yTitle":"Sleep (hours)","chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"graphType\":\"bar\",\"errorBarType\":\"ci95\",\"xTitleOverride\":true,\"xTitle\":\"Residence\",\"yTitleOverride\":true,\"yTitle\":\"Sleep (hours)\"}"}},"styleStamp":true,"group":"Sleep"},{"id":"c9","name":"Screen time","module":"distplotbuilder","roles":{"distplotbuilder":{"var":"screen_hours"}},"options":{"distplotbuilder":{"chartGridMajor":"none","chartGridMinor":"none","graphType":"histogram","xTitleOverride":true,"xTitle":"Screen time (hours)","chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"graphType\":\"histogram\",\"xTitleOverride\":true,\"xTitle\":\"Screen time (hours)\"}"}},"styleStamp":true,"group":"Wellbeing"},{"id":"c10","name":"Screen time and sleep","module":"xyplotbuilder","roles":{"xyplotbuilder":{"xvar":"screen_hours","yvar":"sleep_hours"}},"options":{"xyplotbuilder":{"chartGridMajor":"none","chartGridMinor":"none","graphType":"scatter","xyShowFit":true,"xyFitType":"linear","xyPointOpacity":0.65,"xTitleOverride":true,"xTitle":"Screen time (hours)","yTitleOverride":true,"yTitle":"Sleep (hours)","chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"graphType\":\"scatter\",\"xyShowFit\":true,\"xyFitType\":\"linear\",\"xyPointOpacity\":0.65,\"xTitleOverride\":true,\"xTitle\":\"Screen time (hours)\",\"yTitleOverride\":true,\"yTitle\":\"Sleep (hours)\"}"}},"styleStamp":true,"group":"Wellbeing"},{"id":"c11","name":"GPA by study method","module":"plotbuilder","roles":{"plotbuilder":{"xvar":"study_method","yvar":"gpa"}},"options":{"plotbuilder":{"chartGridMajor":"none","chartGridMinor":"none","graphType":"box","errorBarType":"ci95","xTitleOverride":true,"xTitle":"Study method","yTitleOverride":true,"yTitle":"GPA","chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"graphType\":\"box\",\"errorBarType\":\"ci95\",\"xTitleOverride\":true,\"xTitle\":\"Study method\",\"yTitleOverride\":true,\"yTitle\":\"GPA\"}"}},"styleStamp":true,"group":"Study habits"},{"id":"c12","name":"Sleep duration","module":"distplotbuilder","roles":{"distplotbuilder":{"var":"sleep_hours"}},"options":{"distplotbuilder":{"chartGridMajor":"none","chartGridMinor":"none","graphType":"histogram","xTitleOverride":true,"xTitle":"Sleep (hours)","chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"graphType\":\"histogram\",\"xTitleOverride\":true,\"xTitle\":\"Sleep (hours)\"}"}},"styleStamp":true,"group":"Sleep"},{"id":"c13","name":"Sleep and scores","module":"xyplotbuilder","roles":{"xyplotbuilder":{"xvar":"sleep_hours","yvar":"exam_score"}},"options":{"xyplotbuilder":{"chartGridMajor":"none","chartGridMinor":"none","graphType":"scatter","xyShowFit":true,"xyFitType":"linear","xyPointOpacity":0.65,"xTitleOverride":true,"xTitle":"Sleep (hours)","yTitleOverride":true,"yTitle":"Exam score (points)","chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"graphType\":\"scatter\",\"xyShowFit\":true,\"xyFitType\":\"linear\",\"xyPointOpacity\":0.65,\"xTitleOverride\":true,\"xTitle\":\"Sleep (hours)\",\"yTitleOverride\":true,\"yTitle\":\"Exam score (points)\"}"}},"styleStamp":true,"group":"Exam scores"},{"id":"c14","name":"Stress by residence","module":"plotbuilder","roles":{"plotbuilder":{"xvar":"residence","yvar":"stress_wk1"}},"options":{"plotbuilder":{"chartGridMajor":"none","chartGridMinor":"none","graphType":"violin","errorBarType":"ci95","xTitleOverride":true,"xTitle":"Residence","yTitleOverride":true,"yTitle":"Stress in week 1","chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"graphType\":\"violin\",\"errorBarType\":\"ci95\",\"xTitleOverride\":true,\"xTitle\":\"Residence\",\"yTitleOverride\":true,\"yTitle\":\"Stress in week 1\"}"}},"styleStamp":true,"group":"Wellbeing"},{"id":"c15","name":"Grade point average","module":"distplotbuilder","roles":{"distplotbuilder":{"var":"gpa"}},"options":{"distplotbuilder":{"chartGridMajor":"none","chartGridMinor":"none","graphType":"histogram","xTitleOverride":true,"xTitle":"GPA","chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"graphType\":\"histogram\",\"xTitleOverride\":true,\"xTitle\":\"GPA\"}"}},"styleStamp":true,"group":"Study habits"},{"id":"c16","name":"Exam score and GPA","module":"xyplotbuilder","roles":{"xyplotbuilder":{"xvar":"exam_score","yvar":"gpa"}},"options":{"xyplotbuilder":{"chartGridMajor":"none","chartGridMinor":"none","graphType":"scatter","xyShowFit":true,"xyFitType":"linear","xyPointOpacity":0.65,"xTitleOverride":true,"xTitle":"Exam score (points)","yTitleOverride":true,"yTitle":"GPA","chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"graphType\":\"scatter\",\"xyShowFit\":true,\"xyFitType\":\"linear\",\"xyPointOpacity\":0.65,\"xTitleOverride\":true,\"xTitle\":\"Exam score (points)\",\"yTitleOverride\":true,\"yTitle\":\"GPA\"}"}},"styleStamp":true,"group":"Exam scores"},{"id":"c17","name":"Sleep by method","module":"plotbuilder","roles":{"plotbuilder":{"xvar":"study_method","yvar":"sleep_hours"}},"options":{"plotbuilder":{"chartGridMajor":"none","chartGridMinor":"none","graphType":"box","errorBarType":"ci95","xTitleOverride":true,"xTitle":"Study method","yTitleOverride":true,"yTitle":"Sleep (hours)","chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"graphType\":\"box\",\"errorBarType\":\"ci95\",\"xTitleOverride\":true,\"xTitle\":\"Study method\",\"yTitleOverride\":true,\"yTitle\":\"Sleep (hours)\"}"}},"styleStamp":true,"group":"Study habits"},{"id":"c18","name":"Residence","module":"freqplotbuilder","roles":{"freqplotbuilder":{"var":"residence"}},"options":{"freqplotbuilder":{"chartGridMajor":"none","chartGridMinor":"none","graphType":"bar","xTitleOverride":true,"xTitle":"Residence","chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"graphType\":\"bar\",\"xTitleOverride\":true,\"xTitle\":\"Residence\"}"}},"styleStamp":true,"group":"Survey"},{"id":"c19","name":"Sleep and stress","module":"xyplotbuilder","roles":{"xyplotbuilder":{"xvar":"sleep_hours","yvar":"stress_wk12"}},"options":{"xyplotbuilder":{"chartGridMajor":"none","chartGridMinor":"none","graphType":"scatter","xyShowFit":true,"xyFitType":"linear","xyPointOpacity":0.65,"xTitleOverride":true,"xTitle":"Sleep (hours)","yTitleOverride":true,"yTitle":"Stress in week 12","chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"graphType\":\"scatter\",\"xyShowFit\":true,\"xyFitType\":\"linear\",\"xyPointOpacity\":0.65,\"xTitleOverride\":true,\"xTitle\":\"Sleep (hours)\",\"yTitleOverride\":true,\"yTitle\":\"Stress in week 12\"}"}},"styleStamp":true,"group":"Wellbeing"},{"id":"c20","name":"Scores by residence","module":"plotbuilder","roles":{"plotbuilder":{"xvar":"residence","yvar":"exam_score"}},"options":{"plotbuilder":{"chartGridMajor":"none","chartGridMinor":"none","graphType":"bar","errorBarType":"ci95","xTitleOverride":true,"xTitle":"Residence","yTitleOverride":true,"yTitle":"Exam score (points)","chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"graphType\":\"bar\",\"errorBarType\":\"ci95\",\"xTitleOverride\":true,\"xTitle\":\"Residence\",\"yTitleOverride\":true,\"yTitle\":\"Exam score (points)\"}"}},"styleStamp":true,"group":"Exam scores"}],"pinboards":[{"id":"b1","name":"Section 1","pins":[{"id":"p1","src":"data:image/svg+xml;charset=utf-8,%3Csvg%20data-role%3D%22gb2-chart-svg%22%20class%3D%22jmv-results-svg-content%20jmv-results-svg-selection%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20style%3D%22display%3Ablock%3Boverflow%3Avisible%3Bbackground%3Atransparent%3Bposition%3Arelative%3Bz-index%3A1%3B%22%20role%3D%22img%22%20width%3D%22723.578125%22%20height%3D%22489.75%22%20viewBox%3D%220%200%20724%20490%22%20font-family%3D%22sans-serif%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22gb2-rev-glow-h%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%220%22%20gradientUnits%3D%22objectBoundingBox%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%231a5fb4%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%220.18%22%20stop-color%3D%22%2342a5f5%22%20stop-opacity%3D%220.6%22%2F%3E%3Cstop%20offset%3D%220.45%22%20stop-color%3D%22%231a5fb4%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%220.55%22%20stop-color%3D%22%231a5fb4%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%220.82%22%20stop-color%3D%22%2342a5f5%22%20stop-opacity%3D%220.6%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%231a5fb4%22%20stop-opacity%3D%220%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22gb2-rev-glow-v%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%220%22%20y2%3D%221%22%20gradientUnits%3D%22objectBoundingBox%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%231a5fb4%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%220.18%22%20stop-color%3D%22%2342a5f5%22%20stop-opacity%3D%220.6%22%2F%3E%3Cstop%20offset%3D%220.45%22%20stop-color%3D%22%231a5fb4%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%220.55%22%20stop-color%3D%22%231a5fb4%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%220.82%22%20stop-color%3D%22%2342a5f5%22%20stop-opacity%3D%220.6%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%231a5fb4%22%20stop-opacity%3D%220%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22gb2-hl-h%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%220%22%20gradientUnits%3D%22objectBoundingBox%22%3E%3Cstop%20offset%3D%220.48%22%20stop-color%3D%22%23ffffff%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%220.5%22%20stop-color%3D%22%23ffffff%22%20stop-opacity%3D%220.32%22%2F%3E%3Cstop%20offset%3D%220.52%22%20stop-color%3D%22%23ffffff%22%20stop-opacity%3D%220%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22gb2-hl-v%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%220%22%20y2%3D%221%22%20gradientUnits%3D%22objectBoundingBox%22%3E%3Cstop%20offset%3D%220.48%22%20stop-color%3D%22%23ffffff%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%220.5%22%20stop-color%3D%22%23ffffff%22%20stop-opacity%3D%220.32%22%2F%3E%3Cstop%20offset%3D%220.52%22%20stop-color%3D%22%23ffffff%22%20stop-opacity%3D%220%22%2F%3E%3C%2FlinearGradient%3E%3CclipPath%20id%3D%22gb2-violin-clip%22%3E%3Crect%20x%3D%2271%22%20y%3D%2230%22%20width%3D%22536%22%20height%3D%22390%22%2F%3E%3C%2FclipPath%3E%3CclipPath%20id%3D%22gb2-cat-data-clip-psroot%22%3E%3Crect%20x%3D%2271%22%20y%3D%2230%22%20width%3D%22536%22%20height%3D%22390%22%2F%3E%3C%2FclipPath%3E%3C%2Fdefs%3E%3Cg%20data-role%3D%22chart-shift%22%20transform%3D%22%22%3E%3Cg%20data-role%3D%22annotations-back%22%2F%3E%3Cg%20pointer-events%3D%22none%22%20data-role%3D%22inspector-bar-glow%22%2F%3E%3Cg%20pointer-events%3D%22none%22%20data-role%3D%22inspector-indicator-under%22%2F%3E%3Cg%20data-role%3D%22grid%22%2F%3E%3Cg%20clip-path%3D%22url(%23gb2-cat-data-clip-psroot)%22%3E%3Cpath%20d%3D%22M%2097.79999999999998%20216.68382352941174%20L%20154.42%20216.68382352941174%20L%20154.42%20420%20L%2097.79999999999998%20420%20Z%22%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.44%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20stroke-opacity%3D%221%22%20style%3D%22cursor%3Apointer%3B%22%20data-bar-cat%3D%22Cramming%22%20data-bar-group%3D%22On%20campus%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22110.45275228566528%22%20cy%3D%22163.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%220%22%2F%3E%3Ccircle%20cx%3D%22110.45275228566528%22%20cy%3D%22163.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%220%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22127.69963253429354%22%20cy%3D%22257.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%221%22%2F%3E%3Ccircle%20cx%3D%22127.69963253429354%22%20cy%3D%22257.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%221%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22113.13142032750342%22%20cy%3D%22231.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%222%22%2F%3E%3Ccircle%20cx%3D%22113.13142032750342%22%20cy%3D%22231.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%222%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22118.00067094650204%22%20cy%3D%22238%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%223%22%2F%3E%3Ccircle%20cx%3D%22118.00067094650204%22%20cy%3D%22238%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%223%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22140.9779352829218%22%20cy%3D%22241.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%224%22%2F%3E%3Ccircle%20cx%3D%22140.9779352829218%22%20cy%3D%22241.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%224%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22143.18828768518517%22%20cy%3D%22176.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%225%22%2F%3E%3Ccircle%20cx%3D%22143.18828768518517%22%20cy%3D%22176.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%225%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22125.6861188254458%22%20cy%3D%22234.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%226%22%2F%3E%3Ccircle%20cx%3D%22125.6861188254458%22%20cy%3D%22234.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%226%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22143.20805751028806%22%20cy%3D%22173%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%227%22%2F%3E%3Ccircle%20cx%3D%22143.20805751028806%22%20cy%3D%22173%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%227%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22131.2987435202332%22%20cy%3D%22218.49999999999997%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%228%22%2F%3E%3Ccircle%20cx%3D%22131.2987435202332%22%20cy%3D%22218.49999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%228%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22115.26355298696843%22%20cy%3D%22234.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%229%22%2F%3E%3Ccircle%20cx%3D%22115.26355298696843%22%20cy%3D%22234.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%229%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22120.13280360596707%22%20cy%3D%22241.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2210%22%2F%3E%3Ccircle%20cx%3D%22120.13280360596707%22%20cy%3D%22241.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2210%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22129.26545998628256%22%20cy%3D%22199%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2211%22%2F%3E%3Ccircle%20cx%3D%22129.26545998628256%22%20cy%3D%22199%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2211%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22135.46415971364883%22%20cy%3D%22241.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2212%22%2F%3E%3Ccircle%20cx%3D%22135.46415971364883%22%20cy%3D%22241.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2212%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22123.69237494170095%22%20cy%3D%22208.75000000000003%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2213%22%2F%3E%3Ccircle%20cx%3D%22123.69237494170095%22%20cy%3D%22208.75000000000003%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2213%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22121.77685080075445%22%20cy%3D%22114.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2214%22%2F%3E%3Ccircle%20cx%3D%22121.77685080075445%22%20cy%3D%22114.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2214%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22127.9755505281207%22%20cy%3D%22156.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2215%22%2F%3E%3Ccircle%20cx%3D%22127.9755505281207%22%20cy%3D%22156.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2215%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22118.86266397290808%22%20cy%3D%22195.75000000000003%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2216%22%2F%3E%3Ccircle%20cx%3D%22118.86266397290808%22%20cy%3D%22195.75000000000003%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2216%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22119.46850883058984%22%20cy%3D%22251%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2217%22%2F%3E%3Ccircle%20cx%3D%22119.46850883058984%22%20cy%3D%22251%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2217%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22134.05649086248283%22%20cy%3D%22273.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2218%22%2F%3E%3Ccircle%20cx%3D%22134.05649086248283%22%20cy%3D%22273.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2218%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22120.95525698216734%22%20cy%3D%22205.49999999999997%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2219%22%2F%3E%3Ccircle%20cx%3D%22120.95525698216734%22%20cy%3D%22205.49999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2219%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22116.10577618827159%22%20cy%3D%22195.75000000000003%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2220%22%2F%3E%3Ccircle%20cx%3D%22116.10577618827159%22%20cy%3D%22195.75000000000003%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2220%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22118.17859937242797%22%20cy%3D%22208.75000000000003%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2221%22%2F%3E%3Ccircle%20cx%3D%22118.17859937242797%22%20cy%3D%22208.75000000000003%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2221%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22120.25142255658434%22%20cy%3D%22221.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2222%22%2F%3E%3Ccircle%20cx%3D%22120.25142255658434%22%20cy%3D%22221.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2222%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22115.40194176268861%22%20cy%3D%22212%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2223%22%2F%3E%3Ccircle%20cx%3D%22115.40194176268861%22%20cy%3D%22212%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2223%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22131.45690212105623%22%20cy%3D%22192.49999999999997%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2224%22%2F%3E%3Ccircle%20cx%3D%22131.45690212105623%22%20cy%3D%22192.49999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2224%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22122.3440155658436%22%20cy%3D%22231.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2225%22%2F%3E%3Ccircle%20cx%3D%22122.3440155658436%22%20cy%3D%22231.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2225%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22131.3391427280521%22%20cy%3D%22267.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2226%22%2F%3E%3Ccircle%20cx%3D%22131.3391427280521%22%20cy%3D%22267.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2226%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22111.31560486968449%22%20cy%3D%22176.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2227%22%2F%3E%3Ccircle%20cx%3D%22111.31560486968449%22%20cy%3D%22176.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2227%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22114.7178771622085%22%20cy%3D%22225%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2228%22%2F%3E%3Ccircle%20cx%3D%22114.7178771622085%22%20cy%3D%22225%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2228%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22130.63530830246913%22%20cy%3D%22283.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2229%22%2F%3E%3Ccircle%20cx%3D%22130.63530830246913%22%20cy%3D%22283.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2229%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22113.27066866083675%22%20cy%3D%22264%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2230%22%2F%3E%3Ccircle%20cx%3D%22113.27066866083675%22%20cy%3D%22264%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2230%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22139.18188965020573%22%20cy%3D%22182.75000000000003%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2231%22%2F%3E%3Ccircle%20cx%3D%22139.18188965020573%22%20cy%3D%22182.75000000000003%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2231%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22124.47614822530862%22%20cy%3D%22234.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2232%22%2F%3E%3Ccircle%20cx%3D%22124.47614822530862%22%20cy%3D%22234.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2232%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22140.53110858367626%22%20cy%3D%22215.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2233%22%2F%3E%3Ccircle%20cx%3D%22140.53110858367626%22%20cy%3D%22215.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2233%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Cg%20style%3D%22cursor%3Apointer%3B%22%20data-role%3D%22error-bar%22%20data-bar-cat%3D%22Cramming%22%20data-bar-group%3D%22On%20campus%22%3E%3Cline%20x1%3D%22126.60999999999999%22%20y1%3D%22203.88414699852677%22%20x2%3D%22126.60999999999999%22%20y2%3D%22229.4835000602968%22%20stroke%3D%22%23162f4a%22%20stroke-width%3D%221.8%22%2F%3E%3Cline%20x1%3D%22116.52649999999998%22%20y1%3D%22203.88414699852677%22%20x2%3D%22136.69349999999997%22%20y2%3D%22203.88414699852677%22%20stroke%3D%22%23162f4a%22%20stroke-width%3D%221.8%22%2F%3E%3Cline%20x1%3D%22116.52649999999998%22%20y1%3D%22229.4835000602968%22%20x2%3D%22136.69349999999997%22%20y2%3D%22229.4835000602968%22%20stroke%3D%22%23162f4a%22%20stroke-width%3D%221.8%22%2F%3E%3Crect%20x%3D%22114.52649999999998%22%20y%3D%22199.88414699852677%22%20width%3D%2224.166999999999998%22%20height%3D%2233.59935306177002%22%20fill%3D%22transparent%22%2F%3E%3C%2Fg%3E%3Cpath%20d%3D%22M%20165.24666666666664%20217.08695652173915%20L%20221.86666666666665%20217.08695652173915%20L%20221.86666666666665%20420%20L%20165.24666666666664%20420%20Z%22%20fill%3D%22%23902634%22%20fill-opacity%3D%220.44%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20stroke-opacity%3D%221%22%20style%3D%22cursor%3Apointer%3B%22%20data-bar-cat%3D%22Cramming%22%20data-bar-group%3D%22Off%20campus%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22208.3850622993827%22%20cy%3D%22247.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%220%22%2F%3E%3Ccircle%20cx%3D%22208.3850622993827%22%20cy%3D%22247.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%220%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22210.59541470164606%22%20cy%3D%22182.75000000000003%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%221%22%2F%3E%3Ccircle%20cx%3D%22210.59541470164606%22%20cy%3D%22182.75000000000003%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%221%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22186.17094186385458%22%20cy%3D%22218.49999999999997%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%222%22%2F%3E%3Ccircle%20cx%3D%22186.17094186385458%22%20cy%3D%22218.49999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%222%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22193.83661991769546%22%20cy%3D%22218.49999999999997%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%223%22%2F%3E%3Ccircle%20cx%3D%22193.83661991769546%22%20cy%3D%22218.49999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%223%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22205.76570373285318%22%20cy%3D%22169.74999999999997%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%224%22%2F%3E%3Ccircle%20cx%3D%22205.76570373285318%22%20cy%3D%22169.74999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%224%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22204.90457026406034%22%20cy%3D%22267.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%225%22%2F%3E%3Ccircle%20cx%3D%22204.90457026406034%22%20cy%3D%22267.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%225%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22208.44437177469132%22%20cy%3D%22238%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%226%22%2F%3E%3Ccircle%20cx%3D%22208.44437177469132%22%20cy%3D%22238%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%226%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22191.07973213305897%22%20cy%3D%22218.49999999999997%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%227%22%2F%3E%3Ccircle%20cx%3D%22191.07973213305897%22%20cy%3D%22218.49999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%227%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22193.29008453532234%22%20cy%3D%22153.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%228%22%2F%3E%3Ccircle%20cx%3D%22193.29008453532234%22%20cy%3D%22153.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%228%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22203.61466080589847%22%20cy%3D%22225%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%229%22%2F%3E%3Ccircle%20cx%3D%22203.61466080589847%22%20cy%3D%22225%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%229%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22180.6571662945816%22%20cy%3D%22218.49999999999997%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2210%22%2F%3E%3Ccircle%20cx%3D%22180.6571662945816%22%20cy%3D%22218.49999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2210%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22191.11927178326474%22%20cy%3D%22212%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2211%22%2F%3E%3Ccircle%20cx%3D%22191.11927178326474%22%20cy%3D%22212%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2211%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22204.3778047067901%22%20cy%3D%22199%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2212%22%2F%3E%3Ccircle%20cx%3D%22204.3778047067901%22%20cy%3D%22199%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2212%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22205.12117878257885%22%20cy%3D%22176.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2213%22%2F%3E%3Ccircle%20cx%3D%22205.12117878257885%22%20cy%3D%22176.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2213%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22193.21186479252398%22%20cy%3D%22221.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2214%22%2F%3E%3Ccircle%20cx%3D%22193.21186479252398%22%20cy%3D%22221.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2214%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22181.44008002057612%22%20cy%3D%22189.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2215%22%2F%3E%3Ccircle%20cx%3D%22181.44008002057612%22%20cy%3D%22189.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2215%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22208.54322090020574%22%20cy%3D%22221.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2216%22%2F%3E%3Ccircle%20cx%3D%22208.54322090020574%22%20cy%3D%22221.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2216%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22200.89731267146774%22%20cy%3D%22218.49999999999997%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2217%22%2F%3E%3Ccircle%20cx%3D%22200.89731267146774%22%20cy%3D%22218.49999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2217%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22194.58085355109736%22%20cy%3D%22251%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2218%22%2F%3E%3Ccircle%20cx%3D%22194.58085355109736%22%20cy%3D%22251%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2218%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22195.3242276268861%22%20cy%3D%22228.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2219%22%2F%3E%3Ccircle%20cx%3D%22195.3242276268861%22%20cy%3D%22228.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2219%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22186.2113410716735%22%20cy%3D%22267.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2220%22%2F%3E%3Ccircle%20cx%3D%22186.2113410716735%22%20cy%3D%22267.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2220%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22207.8591562997256%22%20cy%3D%22234.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2221%22%2F%3E%3Ccircle%20cx%3D%22207.8591562997256%22%20cy%3D%22234.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2221%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22190.49451665809326%22%20cy%3D%22215.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2222%22%2F%3E%3Ccircle%20cx%3D%22190.49451665809326%22%20cy%3D%22215.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Cramming%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2222%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Cg%20style%3D%22cursor%3Apointer%3B%22%20data-role%3D%22error-bar%22%20data-bar-cat%3D%22Cramming%22%20data-bar-group%3D%22Off%20campus%22%3E%3Cline%20x1%3D%22194.05666666666664%22%20y1%3D%22204.58950426427833%22%20x2%3D%22194.05666666666664%22%20y2%3D%22229.58440877919995%22%20stroke%3D%22%23162f4a%22%20stroke-width%3D%221.8%22%2F%3E%3Cline%20x1%3D%22183.97316666666666%22%20y1%3D%22204.58950426427833%22%20x2%3D%22204.14016666666663%22%20y2%3D%22204.58950426427833%22%20stroke%3D%22%23162f4a%22%20stroke-width%3D%221.8%22%2F%3E%3Cline%20x1%3D%22183.97316666666666%22%20y1%3D%22229.58440877919995%22%20x2%3D%22204.14016666666663%22%20y2%3D%22229.58440877919995%22%20stroke%3D%22%23162f4a%22%20stroke-width%3D%221.8%22%2F%3E%3Crect%20x%3D%22181.97316666666666%22%20y%3D%22200.58950426427833%22%20width%3D%2224.166999999999998%22%20height%3D%2232.994904514921615%22%20fill%3D%22transparent%22%2F%3E%3C%2Fg%3E%3Cpath%20d%3D%22M%20276.4666666666667%20205.49999999999997%20L%20333.0866666666667%20205.49999999999997%20L%20333.0866666666667%20420%20L%20276.4666666666667%20420%20Z%22%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.44%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20stroke-opacity%3D%221%22%20style%3D%22cursor%3Apointer%3B%22%20data-bar-cat%3D%22Mixed%22%20data-bar-group%3D%22On%20campus%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22312.82028753943763%22%20cy%3D%22147%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%220%22%2F%3E%3Ccircle%20cx%3D%22312.82028753943763%22%20cy%3D%22147%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%220%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22321.6778854835391%22%20cy%3D%22260.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%221%22%2F%3E%3Ccircle%20cx%3D%22321.6778854835391%22%20cy%3D%22260.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%221%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22318.295383016118%22%20cy%3D%22208.75000000000003%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%222%22%2F%3E%3Ccircle%20cx%3D%22318.295383016118%22%20cy%3D%22208.75000000000003%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%222%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22306.3860690260631%22%20cy%3D%22254.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%223%22%2F%3E%3Ccircle%20cx%3D%22306.3860690260631%22%20cy%3D%22254.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%223%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22311.39284886316875%22%20cy%3D%22182.75000000000003%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%224%22%2F%3E%3Ccircle%20cx%3D%22311.39284886316875%22%20cy%3D%22182.75000000000003%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%224%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22316.2620994821674%22%20cy%3D%22189.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%225%22%2F%3E%3Ccircle%20cx%3D%22316.2620994821674%22%20cy%3D%22189.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%225%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22317.0054735579561%22%20cy%3D%22166.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%226%22%2F%3E%3Ccircle%20cx%3D%22317.0054735579561%22%20cy%3D%22166.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%226%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22291.251551611797%22%20cy%3D%22166.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%227%22%2F%3E%3Ccircle%20cx%3D%22291.251551611797%22%20cy%3D%22166.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%227%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22300.3842079921125%22%20cy%3D%22124.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%228%22%2F%3E%3Ccircle%20cx%3D%22300.3842079921125%22%20cy%3D%22124.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%228%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22298.193625414952%22%20cy%3D%22186%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%229%22%2F%3E%3Ccircle%20cx%3D%22298.193625414952%22%20cy%3D%22186%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%229%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22311.3146291203704%22%20cy%3D%22251%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2210%22%2F%3E%3Ccircle%20cx%3D%22311.3146291203704%22%20cy%3D%22251%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2210%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22291.15356204389576%22%20cy%3D%22238%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2211%22%2F%3E%3Ccircle%20cx%3D%22291.15356204389576%22%20cy%3D%22238%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2211%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22290.5674870113169%22%20cy%3D%22179.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2212%22%2F%3E%3Ccircle%20cx%3D%22290.5674870113169%22%20cy%3D%22179.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2212%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22305.1554690432099%22%20cy%3D%22202.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2213%22%2F%3E%3Ccircle%20cx%3D%22305.1554690432099%22%20cy%3D%22202.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2213%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22304.43186479252404%22%20cy%3D%22221.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2214%22%2F%3E%3Ccircle%20cx%3D%22304.43186479252404%22%20cy%3D%22221.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2214%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22295.45650745541843%22%20cy%3D%22182.75000000000003%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2215%22%2F%3E%3Ccircle%20cx%3D%22295.45650745541843%22%20cy%3D%22182.75000000000003%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2215%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22296.0623523131002%22%20cy%3D%22238%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2216%22%2F%3E%3Ccircle%20cx%3D%22296.0623523131002%22%20cy%3D%22238%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2216%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22309.4584144547325%22%20cy%3D%22147%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2217%22%2F%3E%3Ccircle%20cx%3D%22309.4584144547325%22%20cy%3D%22147%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2217%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22301.8125062259945%22%20cy%3D%22143.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2218%22%2F%3E%3Ccircle%20cx%3D%22301.8125062259945%22%20cy%3D%22143.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2218%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22289.7656630178327%22%20cy%3D%22267.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2219%22%2F%3E%3Ccircle%20cx%3D%22289.7656630178327%22%20cy%3D%22267.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2219%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22301.6947468329904%22%20cy%3D%22218.49999999999997%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2220%22%2F%3E%3Ccircle%20cx%3D%22301.6947468329904%22%20cy%3D%22218.49999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2220%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22291.2524111694102%22%20cy%3D%22221.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2221%22%2F%3E%3Ccircle%20cx%3D%22291.2524111694102%22%20cy%3D%22221.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2221%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22296.1216617884088%22%20cy%3D%22228.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2222%22%2F%3E%3Ccircle%20cx%3D%22296.1216617884088%22%20cy%3D%22228.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2222%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22319.09892612482855%22%20cy%3D%22231.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2223%22%2F%3E%3Ccircle%20cx%3D%22319.09892612482855%22%20cy%3D%22231.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2223%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22305.86016302640604%22%20cy%3D%22241.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2224%22%2F%3E%3Ccircle%20cx%3D%22305.86016302640604%22%20cy%3D%22241.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2224%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22289.82497249314133%22%20cy%3D%22257.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2225%22%2F%3E%3Ccircle%20cx%3D%22289.82497249314133%22%20cy%3D%22257.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2225%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22301.89158552640606%22%20cy%3D%22130.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2226%22%2F%3E%3Ccircle%20cx%3D%22301.89158552640606%22%20cy%3D%22130.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2226%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22303.8268794924555%22%20cy%3D%22221.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2227%22%2F%3E%3Ccircle%20cx%3D%22303.8268794924555%22%20cy%3D%22221.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2227%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22319.8818398508231%22%20cy%3D%22202.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2228%22%2F%3E%3Ccircle%20cx%3D%22319.8818398508231%22%20cy%3D%22202.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2228%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22298.2537944478738%22%20cy%3D%22231.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2229%22%2F%3E%3Ccircle%20cx%3D%22298.2537944478738%22%20cy%3D%22231.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2229%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22307.3864508281893%22%20cy%3D%22189.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2230%22%2F%3E%3Ccircle%20cx%3D%22307.3864508281893%22%20cy%3D%22189.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2230%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22301.069991707819%22%20cy%3D%22221.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2231%22%2F%3E%3Ccircle%20cx%3D%22301.069991707819%22%20cy%3D%22221.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2231%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22296.2205109139232%22%20cy%3D%22212%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2232%22%2F%3E%3Ccircle%20cx%3D%22296.2205109139232%22%20cy%3D%22212%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2232%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22291.37103012002746%22%20cy%3D%22202.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2233%22%2F%3E%3Ccircle%20cx%3D%22291.37103012002746%22%20cy%3D%22202.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2233%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22315.81527278292185%22%20cy%3D%22163.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2234%22%2F%3E%3Ccircle%20cx%3D%22315.81527278292185%22%20cy%3D%22163.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2234%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22312.15771187928675%22%20cy%3D%22267.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2235%22%2F%3E%3Ccircle%20cx%3D%22312.15771187928675%22%20cy%3D%22267.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2235%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Cg%20style%3D%22cursor%3Apointer%3B%22%20data-role%3D%22error-bar%22%20data-bar-cat%3D%22Mixed%22%20data-bar-group%3D%22On%20campus%22%3E%3Cline%20x1%3D%22305.2766666666667%22%20y1%3D%22192.12486301243166%22%20x2%3D%22305.2766666666667%22%20y2%3D%22218.87513698756834%22%20stroke%3D%22%23162f4a%22%20stroke-width%3D%221.8%22%2F%3E%3Cline%20x1%3D%22295.1931666666667%22%20y1%3D%22192.12486301243166%22%20x2%3D%22315.3601666666667%22%20y2%3D%22192.12486301243166%22%20stroke%3D%22%23162f4a%22%20stroke-width%3D%221.8%22%2F%3E%3Cline%20x1%3D%22295.1931666666667%22%20y1%3D%22218.87513698756834%22%20x2%3D%22315.3601666666667%22%20y2%3D%22218.87513698756834%22%20stroke%3D%22%23162f4a%22%20stroke-width%3D%221.8%22%2F%3E%3Crect%20x%3D%22293.1931666666667%22%20y%3D%22188.12486301243166%22%20width%3D%2224.166999999999998%22%20height%3D%2234.75027397513668%22%20fill%3D%22transparent%22%2F%3E%3C%2Fg%3E%3Cpath%20d%3D%22M%20343.91333333333336%20204.7613636363636%20L%20400.53333333333336%20204.7613636363636%20L%20400.53333333333336%20420%20L%20343.91333333333336%20420%20Z%22%20fill%3D%22%23902634%22%20fill-opacity%3D%220.44%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20stroke-opacity%3D%221%22%20style%3D%22cursor%3Apointer%3B%22%20data-bar-cat%3D%22Mixed%22%20data-bar-group%3D%22Off%20campus%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22387.1892581841564%22%20cy%3D%22169.74999999999997%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%220%22%2F%3E%3Ccircle%20cx%3D%22387.1892581841564%22%20cy%3D%22169.74999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%220%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22369.68708932441706%22%20cy%3D%22228.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%221%22%2F%3E%3Ccircle%20cx%3D%22369.68708932441706%22%20cy%3D%22228.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%221%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22362.04118109567906%22%20cy%3D%22225%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%222%22%2F%3E%3Ccircle%20cx%3D%22362.04118109567906%22%20cy%3D%22225%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%222%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22380.8925688888889%22%20cy%3D%22199%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%223%22%2F%3E%3Ccircle%20cx%3D%22380.8925688888889%22%20cy%3D%22199%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%223%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22362.0609509207819%22%20cy%3D%22221.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%224%22%2F%3E%3Ccircle%20cx%3D%22362.0609509207819%22%20cy%3D%22221.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%224%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22373.9900347359397%22%20cy%3D%22173%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%225%22%2F%3E%3Ccircle%20cx%3D%22373.9900347359397%22%20cy%3D%22173%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%225%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22382.9851618981482%22%20cy%3D%22208.75000000000003%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%226%22%2F%3E%3Ccircle%20cx%3D%22382.9851618981482%22%20cy%3D%22208.75000000000003%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%226%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22389.1838616255144%22%20cy%3D%22251%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%227%22%2F%3E%3Ccircle%20cx%3D%22389.1838616255144%22%20cy%3D%22251%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%227%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22367.6933454406722%22%20cy%3D%22202.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%228%22%2F%3E%3Ccircle%20cx%3D%22367.6933454406722%22%20cy%3D%22202.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%228%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22389.3411606687243%22%20cy%3D%22169.74999999999997%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%229%22%2F%3E%3Ccircle%20cx%3D%22389.3411606687243%22%20cy%3D%22169.74999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%229%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22387.15057809156383%22%20cy%3D%22231.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2210%22%2F%3E%3Ccircle%20cx%3D%22387.15057809156383%22%20cy%3D%22231.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2210%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22376.7082424279836%22%20cy%3D%22234.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2211%22%2F%3E%3Ccircle%20cx%3D%22376.7082424279836%22%20cy%3D%22234.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2211%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22381.7150222650892%22%20cy%3D%22163.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2212%22%2F%3E%3Ccircle%20cx%3D%22381.7150222650892%22%20cy%3D%22163.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2212%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22367.00928084019205%22%20cy%3D%22215.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2213%22%2F%3E%3Ccircle%20cx%3D%22367.00928084019205%22%20cy%3D%22215.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2213%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22367.7526549159808%22%20cy%3D%22192.49999999999997%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2214%22%2F%3E%3Ccircle%20cx%3D%22367.7526549159808%22%20cy%3D%22192.49999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2214%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22376.8853112962963%22%20cy%3D%22150.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2215%22%2F%3E%3Ccircle%20cx%3D%22376.8853112962963%22%20cy%3D%22150.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2215%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22380.2875835888203%22%20cy%3D%22199%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2216%22%2F%3E%3Ccircle%20cx%3D%22380.2875835888203%22%20cy%3D%22199%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2216%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22372.64167536008233%22%20cy%3D%22195.75000000000003%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2217%22%2F%3E%3Ccircle%20cx%3D%22372.64167536008233%22%20cy%3D%22195.75000000000003%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2217%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22363.5287888048697%22%20cy%3D%22234.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2218%22%2F%3E%3Ccircle%20cx%3D%22363.5287888048697%22%20cy%3D%22234.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2218%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22385.17660403292183%22%20cy%3D%22202.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2219%22%2F%3E%3Ccircle%20cx%3D%22385.17660403292183%22%20cy%3D%22202.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2219%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22380.3271232390261%22%20cy%3D%22192.49999999999997%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2220%22%2F%3E%3Ccircle%20cx%3D%22380.3271232390261%22%20cy%3D%22192.49999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2220%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22365.621381814129%22%20cy%3D%22244.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2221%22%2F%3E%3Ccircle%20cx%3D%22365.621381814129%22%20cy%3D%22244.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Mixed%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2221%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Cg%20style%3D%22cursor%3Apointer%3B%22%20data-role%3D%22error-bar%22%20data-bar-cat%3D%22Mixed%22%20data-bar-group%3D%22Off%20campus%22%3E%3Cline%20x1%3D%22372.72333333333336%22%20y1%3D%22192.43822307414794%22%20x2%3D%22372.72333333333336%22%20y2%3D%22217.08450419857928%22%20stroke%3D%22%23162f4a%22%20stroke-width%3D%221.8%22%2F%3E%3Cline%20x1%3D%22362.63983333333334%22%20y1%3D%22192.43822307414794%22%20x2%3D%22382.8068333333334%22%20y2%3D%22192.43822307414794%22%20stroke%3D%22%23162f4a%22%20stroke-width%3D%221.8%22%2F%3E%3Cline%20x1%3D%22362.63983333333334%22%20y1%3D%22217.08450419857928%22%20x2%3D%22382.8068333333334%22%20y2%3D%22217.08450419857928%22%20stroke%3D%22%23162f4a%22%20stroke-width%3D%221.8%22%2F%3E%3Crect%20x%3D%22360.63983333333334%22%20y%3D%22188.43822307414794%22%20width%3D%2224.166999999999998%22%20height%3D%2232.64628112443134%22%20fill%3D%22transparent%22%2F%3E%3C%2Fg%3E%3Cpath%20d%3D%22M%20455.1333333333333%20185.48000000000002%20L%20511.75333333333333%20185.48000000000002%20L%20511.75333333333333%20420%20L%20455.1333333333333%20420%20Z%22%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.44%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20stroke-opacity%3D%221%22%20style%3D%22cursor%3Apointer%3B%22%20data-bar-cat%3D%22Spaced%22%20data-bar-group%3D%22On%20campus%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22494.1458524228395%22%20cy%3D%22218.49999999999997%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%220%22%2F%3E%3Ccircle%20cx%3D%22494.1458524228395%22%20cy%3D%22218.49999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%220%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22479.57764021604936%22%20cy%3D%22192.49999999999997%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%221%22%2F%3E%3Ccircle%20cx%3D%22479.57764021604936%22%20cy%3D%22192.49999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%221%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22488.71029659636486%22%20cy%3D%22150.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%222%22%2F%3E%3Ccircle%20cx%3D%22488.71029659636486%22%20cy%3D%22150.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%222%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22478.2679609327846%22%20cy%3D%22153.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%223%22%2F%3E%3Ccircle%20cx%3D%22478.2679609327846%22%20cy%3D%22153.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%223%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22477.54435668209874%22%20cy%3D%22173%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%224%22%2F%3E%3Ccircle%20cx%3D%22477.54435668209874%22%20cy%3D%22173%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%224%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22485.21003473593964%22%20cy%3D%22173%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%225%22%2F%3E%3Ccircle%20cx%3D%22485.21003473593964%22%20cy%3D%22173%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%225%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22490.0792853549383%22%20cy%3D%22179.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%226%22%2F%3E%3Ccircle%20cx%3D%22490.0792853549383%22%20cy%3D%22179.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%226%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22496.41551430041153%22%20cy%3D%22143.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%227%22%2F%3E%3Ccircle%20cx%3D%22496.41551430041153%22%20cy%3D%22143.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%227%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22495.69191004972566%22%20cy%3D%22163.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%228%22%2F%3E%3Ccircle%20cx%3D%22495.69191004972566%22%20cy%3D%22163.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%228%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22475.39331375514405%22%20cy%3D%22228.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%229%22%2F%3E%3Ccircle%20cx%3D%22475.39331375514405%22%20cy%3D%22228.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%229%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22491.4482741135117%22%20cy%3D%22208.75000000000003%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2210%22%2F%3E%3Ccircle%20cx%3D%22491.4482741135117%22%20cy%3D%22208.75000000000003%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2210%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22482.472916776406%22%20cy%3D%22169.74999999999997%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2211%22%2F%3E%3Ccircle%20cx%3D%22482.472916776406%22%20cy%3D%22169.74999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2211%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22481.74931252572014%22%20cy%3D%22189.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2212%22%2F%3E%3Ccircle%20cx%3D%22481.74931252572014%22%20cy%3D%22189.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2212%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22469.9775277537723%22%20cy%3D%22156.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2213%22%2F%3E%3Ccircle%20cx%3D%22469.9775277537723%22%20cy%3D%22156.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2213%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22490.15836465534977%22%20cy%3D%22166.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2214%22%2F%3E%3Ccircle%20cx%3D%22490.15836465534977%22%20cy%3D%22166.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2214%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22483.84190553497945%22%20cy%3D%22199%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2215%22%2F%3E%3Ccircle%20cx%3D%22483.84190553497945%22%20cy%3D%22199%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2215%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22499.89686589334707%22%20cy%3D%22179.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2216%22%2F%3E%3Ccircle%20cx%3D%22499.89686589334707%22%20cy%3D%22179.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2216%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22471.34651651234566%22%20cy%3D%22186%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2217%22%2F%3E%3Ccircle%20cx%3D%22471.34651651234566%22%20cy%3D%22186%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2217%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22469.2934631532922%22%20cy%3D%22169.74999999999997%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2218%22%2F%3E%3Ccircle%20cx%3D%22469.2934631532922%22%20cy%3D%22169.74999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2218%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22488.007321728395%22%20cy%3D%22221.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2219%22%2F%3E%3Ccircle%20cx%3D%22488.007321728395%22%20cy%3D%22221.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2219%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22476.23553695644716%22%20cy%3D%22189.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2220%22%2F%3E%3Ccircle%20cx%3D%22476.23553695644716%22%20cy%3D%22189.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2220%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22469.91907783607684%22%20cy%3D%22221.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2221%22%2F%3E%3Ccircle%20cx%3D%22469.91907783607684%22%20cy%3D%22221.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2221%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22487.3034873028121%22%20cy%3D%22238%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2222%22%2F%3E%3Ccircle%20cx%3D%22487.3034873028121%22%20cy%3D%22238%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2222%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22489.51383970507544%22%20cy%3D%22173%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2223%22%2F%3E%3Ccircle%20cx%3D%22489.51383970507544%22%20cy%3D%22173%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2223%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22488.7902354543896%22%20cy%3D%22192.49999999999997%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2224%22%2F%3E%3Ccircle%20cx%3D%22488.7902354543896%22%20cy%3D%22192.49999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22On%20campus%22%20data-point-idx%3D%2224%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Cg%20style%3D%22cursor%3Apointer%3B%22%20data-role%3D%22error-bar%22%20data-bar-cat%3D%22Spaced%22%20data-bar-group%3D%22On%20campus%22%3E%3Cline%20x1%3D%22483.9433333333333%22%20y1%3D%22174.86237018479852%22%20x2%3D%22483.9433333333333%22%20y2%3D%22196.0976298152015%22%20stroke%3D%22%23162f4a%22%20stroke-width%3D%221.8%22%2F%3E%3Cline%20x1%3D%22473.8598333333333%22%20y1%3D%22174.86237018479852%22%20x2%3D%22494.02683333333334%22%20y2%3D%22174.86237018479852%22%20stroke%3D%22%23162f4a%22%20stroke-width%3D%221.8%22%2F%3E%3Cline%20x1%3D%22473.8598333333333%22%20y1%3D%22196.0976298152015%22%20x2%3D%22494.02683333333334%22%20y2%3D%22196.0976298152015%22%20stroke%3D%22%23162f4a%22%20stroke-width%3D%221.8%22%2F%3E%3Crect%20x%3D%22471.8598333333333%22%20y%3D%22170.86237018479852%22%20width%3D%2224.166999999999998%22%20height%3D%2229.235259630402965%22%20fill%3D%22transparent%22%2F%3E%3C%2Fg%3E%3Cpath%20d%3D%22M%20522.5799999999999%20179.21739130434784%20L%20579.1999999999999%20179.21739130434784%20L%20579.1999999999999%20420%20L%20522.5799999999999%20420%20Z%22%20fill%3D%22%23902634%22%20fill-opacity%3D%220.44%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20stroke-opacity%3D%221%22%20style%3D%22cursor%3Apointer%3B%22%20data-bar-cat%3D%22Spaced%22%20data-bar-group%3D%22Off%20campus%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22540.6880779372427%22%20cy%3D%22228.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%220%22%2F%3E%3Ccircle%20cx%3D%22540.6880779372427%22%20cy%3D%22228.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%220%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22558.2100166220849%22%20cy%3D%22166.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%221%22%2F%3E%3Ccircle%20cx%3D%22558.2100166220849%22%20cy%3D%22166.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%221%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22558.8158614797667%22%20cy%3D%22221.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%222%22%2F%3E%3Ccircle%20cx%3D%22558.8158614797667%22%20cy%3D%22221.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%222%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22537.1878160768174%22%20cy%3D%22251%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%223%22%2F%3E%3Ccircle%20cx%3D%22537.1878160768174%22%20cy%3D%22251%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%223%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22549.1168998919752%22%20cy%3D%22202.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%224%22%2F%3E%3Ccircle%20cx%3D%22549.1168998919752%22%20cy%3D%22202.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%224%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22534.686216903292%22%20cy%3D%2298.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%225%22%2F%3E%3Ccircle%20cx%3D%22534.686216903292%22%20cy%3D%2298.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%225%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22560.4599086745541%22%20cy%3D%2295%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%226%22%2F%3E%3Ccircle%20cx%3D%22560.4599086745541%22%20cy%3D%2295%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%226%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22545.61663803155%22%20cy%3D%22225%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%227%22%2F%3E%3Ccircle%20cx%3D%22545.61663803155%22%20cy%3D%22225%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%227%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22563.0010474982852%22%20cy%3D%22241.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%228%22%2F%3E%3Ccircle%20cx%3D%22563.0010474982852%22%20cy%3D%22241.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%228%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22538.7141038786007%22%20cy%3D%22199%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%229%22%2F%3E%3Ccircle%20cx%3D%22538.7141038786007%22%20cy%3D%22199%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%229%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22539.4574779543894%22%20cy%3D%22176.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2210%22%2F%3E%3Ccircle%20cx%3D%22539.4574779543894%22%20cy%3D%22176.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2210%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22554.1829892043894%22%20cy%3D%22121%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2211%22%2F%3E%3Ccircle%20cx%3D%22554.1829892043894%22%20cy%3D%22121%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2211%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22565.9745438014402%22%20cy%3D%22150.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2212%22%2F%3E%3Ccircle%20cx%3D%22565.9745438014402%22%20cy%3D%22150.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2212%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22549.9393532681754%22%20cy%3D%22166.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2213%22%2F%3E%3Ccircle%20cx%3D%22549.9393532681754%22%20cy%3D%22166.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2213%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22536.700590169753%22%20cy%3D%22176.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2214%22%2F%3E%3Ccircle%20cx%3D%22536.700590169753%22%20cy%3D%22176.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2214%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22545.6957173319614%22%20cy%3D%22212%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2215%22%2F%3E%3Ccircle%20cx%3D%22545.6957173319614%22%20cy%3D%22212%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2215%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22564.6846343432783%22%20cy%3D%22108%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2216%22%2F%3E%3Ccircle%20cx%3D%22564.6846343432783%22%20cy%3D%22108%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2216%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22540.2601615054868%22%20cy%3D%22143.75%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2217%22%2F%3E%3Ccircle%20cx%3D%22540.2601615054868%22%20cy%3D%22143.75%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2217%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22544.9918829063785%22%20cy%3D%22228.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2218%22%2F%3E%3Ccircle%20cx%3D%22544.9918829063785%22%20cy%3D%22228.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2218%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22562.5138215912207%22%20cy%3D%22166.5%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2219%22%2F%3E%3Ccircle%20cx%3D%22562.5138215912207%22%20cy%3D%22166.5%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2219%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22539.5563270799039%22%20cy%3D%22160%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2220%22%2F%3E%3Ccircle%20cx%3D%22539.5563270799039%22%20cy%3D%22160%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2220%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22548.5514542421123%22%20cy%3D%22195.75000000000003%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2221%22%2F%3E%3Ccircle%20cx%3D%22548.5514542421123%22%20cy%3D%22195.75000000000003%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2221%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.76%22%20stroke%3D%22%23ffffff%22%20stroke-width%3D%220.65%22%20cx%3D%22559.0135597307955%22%20cy%3D%22189.25%22%20r%3D%222.75%22%20data-role%3D%22data-point%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2222%22%2F%3E%3Ccircle%20cx%3D%22559.0135597307955%22%20cy%3D%22189.25%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20pointer-events%3D%22all%22%20data-point-cat%3D%22Spaced%22%20data-point-group%3D%22Off%20campus%22%20data-point-idx%3D%2222%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Cg%20style%3D%22cursor%3Apointer%3B%22%20data-role%3D%22error-bar%22%20data-bar-cat%3D%22Spaced%22%20data-bar-group%3D%22Off%20campus%22%3E%3Cline%20x1%3D%22551.3899999999999%22%20y1%3D%22159.6244205338777%22%20x2%3D%22551.3899999999999%22%20y2%3D%22198.810362074818%22%20stroke%3D%22%23162f4a%22%20stroke-width%3D%221.8%22%2F%3E%3Cline%20x1%3D%22541.3064999999999%22%20y1%3D%22159.6244205338777%22%20x2%3D%22561.4734999999998%22%20y2%3D%22159.6244205338777%22%20stroke%3D%22%23162f4a%22%20stroke-width%3D%221.8%22%2F%3E%3Cline%20x1%3D%22541.3064999999999%22%20y1%3D%22198.810362074818%22%20x2%3D%22561.4734999999998%22%20y2%3D%22198.810362074818%22%20stroke%3D%22%23162f4a%22%20stroke-width%3D%221.8%22%2F%3E%3Crect%20x%3D%22539.3064999999999%22%20y%3D%22155.6244205338777%22%20width%3D%2224.166999999999998%22%20height%3D%2247.18594154094029%22%20fill%3D%22transparent%22%2F%3E%3C%2Fg%3E%3C%2Fg%3E%3Cg%20pointer-events%3D%22none%22%20data-role%3D%22inspector-indicator-back%22%2F%3E%3Cg%3E%3Cline%20x1%3D%2271%22%20y1%3D%2229.5%22%20x2%3D%2271%22%20y2%3D%22420%22%20stroke%3D%22%23222%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22butt%22%20data-role%3D%22y-axis-line%22%2F%3E%3Cline%20x1%3D%2264.25%22%20y1%3D%22420%22%20x2%3D%2270.25%22%20y2%3D%22420%22%20stroke%3D%22%23222%22%20stroke-width%3D%221%22%20data-role%3D%22y-tick%22%2F%3E%3Ctext%20x%3D%2261.25%22%20y%3D%22425.25%22%20text-anchor%3D%22end%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2215%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3E0%3C%2Ftext%3E%3Cline%20x1%3D%2264.25%22%20y1%3D%22355%22%20x2%3D%2270.25%22%20y2%3D%22355%22%20stroke%3D%22%23222%22%20stroke-width%3D%221%22%20data-role%3D%22y-tick%22%2F%3E%3Ctext%20x%3D%2261.25%22%20y%3D%22360.25%22%20text-anchor%3D%22end%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2215%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3E20%3C%2Ftext%3E%3Cline%20x1%3D%2264.25%22%20y1%3D%22290%22%20x2%3D%2270.25%22%20y2%3D%22290%22%20stroke%3D%22%23222%22%20stroke-width%3D%221%22%20data-role%3D%22y-tick%22%2F%3E%3Ctext%20x%3D%2261.25%22%20y%3D%22295.25%22%20text-anchor%3D%22end%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2215%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3E40%3C%2Ftext%3E%3Cline%20x1%3D%2264.25%22%20y1%3D%22225%22%20x2%3D%2270.25%22%20y2%3D%22225%22%20stroke%3D%22%23222%22%20stroke-width%3D%221%22%20data-role%3D%22y-tick%22%2F%3E%3Ctext%20x%3D%2261.25%22%20y%3D%22230.25%22%20text-anchor%3D%22end%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2215%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3E60%3C%2Ftext%3E%3Cline%20x1%3D%2264.25%22%20y1%3D%22160%22%20x2%3D%2270.25%22%20y2%3D%22160%22%20stroke%3D%22%23222%22%20stroke-width%3D%221%22%20data-role%3D%22y-tick%22%2F%3E%3Ctext%20x%3D%2261.25%22%20y%3D%22165.25%22%20text-anchor%3D%22end%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2215%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3E80%3C%2Ftext%3E%3Cline%20x1%3D%2264.25%22%20y1%3D%2295%22%20x2%3D%2270.25%22%20y2%3D%2295%22%20stroke%3D%22%23222%22%20stroke-width%3D%221%22%20data-role%3D%22y-tick%22%2F%3E%3Ctext%20x%3D%2261.25%22%20y%3D%22100.25%22%20text-anchor%3D%22end%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2215%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3E100%3C%2Ftext%3E%3Cline%20x1%3D%2264.25%22%20y1%3D%2230%22%20x2%3D%2270.25%22%20y2%3D%2230%22%20stroke%3D%22%23222%22%20stroke-width%3D%221%22%20data-role%3D%22y-tick%22%2F%3E%3Ctext%20x%3D%2261.25%22%20y%3D%2235.25%22%20text-anchor%3D%22end%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2215%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3E120%3C%2Ftext%3E%3Ctext%20x%3D%2218%22%20y%3D%22225%22%20text-anchor%3D%22middle%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2217.3%22%20fill%3D%22%23000%22%20font-weight%3D%22600%22%20font-style%3D%22normal%22%20data-rotation-angle%3D%22-90%22%20data-rotation-cx%3D%2218%22%20data-rotation-cy%3D%22225%22%20transform%3D%22rotate(-90%2C18%2C225)%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3EExam%20score%20(points)%3C%2Ftext%3E%3Cline%20x1%3D%2270.25%22%20y1%3D%22420%22%20x2%3D%22607%22%20y2%3D%22420%22%20stroke%3D%22%23222%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22butt%22%20data-role%3D%22x-axis-line%22%2F%3E%3Cline%20x1%3D%22160.33333333333331%22%20y1%3D%22420.75%22%20x2%3D%22160.33333333333331%22%20y2%3D%22426.75%22%20stroke%3D%22%23222%22%20stroke-width%3D%221%22%20data-role%3D%22x-tick%22%20data-bar-cat%3D%22Cramming%22%2F%3E%3Ctext%20x%3D%22160.33333333333331%22%20y%3D%22440.43%22%20text-anchor%3D%22middle%22%20data-bar-cat%3D%22Cramming%22%20data-role%3D%22x-cat-label%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2216.1%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3ECramming%3C%2Ftext%3E%3Cline%20x1%3D%22339%22%20y1%3D%22420.75%22%20x2%3D%22339%22%20y2%3D%22426.75%22%20stroke%3D%22%23222%22%20stroke-width%3D%221%22%20data-role%3D%22x-tick%22%20data-bar-cat%3D%22Mixed%22%2F%3E%3Ctext%20x%3D%22339%22%20y%3D%22440.43%22%20text-anchor%3D%22middle%22%20data-bar-cat%3D%22Mixed%22%20data-role%3D%22x-cat-label%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2216.1%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3EMixed%3C%2Ftext%3E%3Cline%20x1%3D%22517.6666666666666%22%20y1%3D%22420.75%22%20x2%3D%22517.6666666666666%22%20y2%3D%22426.75%22%20stroke%3D%22%23222%22%20stroke-width%3D%221%22%20data-role%3D%22x-tick%22%20data-bar-cat%3D%22Spaced%22%2F%3E%3Ctext%20x%3D%22517.6666666666666%22%20y%3D%22440.43%22%20text-anchor%3D%22middle%22%20data-bar-cat%3D%22Spaced%22%20data-role%3D%22x-cat-label%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2216.1%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3ESpaced%3C%2Ftext%3E%3Ctext%20x%3D%22339%22%20y%3D%22473.75%22%20text-anchor%3D%22middle%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2217.3%22%20fill%3D%22%23000%22%20font-weight%3D%22600%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3EStudy%20method%3C%2Ftext%3E%3C%2Fg%3E%3Cg%20data-role%3D%22alignment-guides%22%2F%3E%3Cg%2F%3E%3Cg%20transform%3D%22translate(0%2C10)%22%3E%3Crect%20fill%3D%22transparent%22%20style%3D%22cursor%3Amove%3B%22%20data-role%3D%22legend-bg%22%2F%3E%3Ctext%20x%3D%22623%22%20y%3D%2234%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2215%22%20fill%3D%22%23000%22%20font-weight%3D%22600%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3EResidence%3C%2Ftext%3E%3Cg%20data-legend-row%3D%22On%20campus%22%3E%3Crect%20x%3D%22623%22%20y%3D%2248%22%20width%3D%2212%22%20height%3D%2212%22%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.44%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20stroke-opacity%3D%221%22%20stroke-dasharray%3D%22%22%20style%3D%22cursor%3Amove%3B%22%20data-role%3D%22legend-swatch%22%20data-legend-marker%3D%22fill-opacity%22%2F%3E%3Ctext%20x%3D%22641%22%20y%3D%2258.416%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2213.8%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3EOn%20campus%3C%2Ftext%3E%3C%2Fg%3E%3Cg%20data-legend-row%3D%22Off%20campus%22%3E%3Crect%20x%3D%22623%22%20y%3D%2266%22%20width%3D%2212%22%20height%3D%2212%22%20fill%3D%22%23902634%22%20fill-opacity%3D%220.44%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20stroke-opacity%3D%221%22%20stroke-dasharray%3D%22%22%20style%3D%22cursor%3Amove%3B%22%20data-role%3D%22legend-swatch%22%20data-legend-marker%3D%22fill-opacity%22%2F%3E%3Ctext%20x%3D%22641%22%20y%3D%2276.416%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2213.8%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3EOff%20campus%3C%2Ftext%3E%3C%2Fg%3E%3C%2Fg%3E%3Cg%2F%3E%3Cg%20pointer-events%3D%22none%22%20data-role%3D%22inspector-indicator%22%2F%3E%3C%2Fg%3E%3Cg%20pointer-events%3D%22none%22%20data-role%3D%22selection-group%22%2F%3E%3Crect%20fill%3D%22transparent%22%20stroke%3D%22%234a90e2%22%20stroke-width%3D%221%22%20stroke-dasharray%3D%223%2C3%22%20stroke-opacity%3D%220.6%22%20pointer-events%3D%22none%22%20style%3D%22display%3Anone%3B%22%20data-role%3D%22hover-highlight%22%2F%3E%3Crect%20fill%3D%22%231a5fb4%22%20fill-opacity%3D%220.08%22%20stroke%3D%22%231a5fb4%22%20stroke-width%3D%221%22%20stroke-dasharray%3D%223%2C2%22%20pointer-events%3D%22none%22%20style%3D%22display%3Anone%3B%22%20data-role%3D%22marquee%22%2F%3E%3Cg%20data-role%3D%22rotate-handle%22%20style%3D%22display%3A%20none%3B%22%3E%3Cline%20data-role%3D%22rh-line%22%20stroke%3D%22%231a5fb4%22%20stroke-width%3D%221%22%20stroke-dasharray%3D%222%2C2%22%20pointer-events%3D%22none%22%2F%3E%3Ccircle%20data-role%3D%22rh-circle%22%20r%3D%226%22%20fill%3D%22%23fff%22%20stroke%3D%22%231a5fb4%22%20stroke-width%3D%221.5%22%20style%3D%22cursor%3Agrab%3B%22%2F%3E%3C%2Fg%3E%3Crect%20x%3D%220%22%20y%3D%220%22%20width%3D%22100%25%22%20height%3D%22100%25%22%20fill%3D%22transparent%22%20style%3D%22cursor%3Acrosshair%3Bdisplay%3Anone%3B%22%20data-role%3D%22draw-capture%22%2F%3E%3Cg%20data-role%3D%22anatomy-overlay%22%20style%3D%22display%3Anone%3B%22%2F%3E%3C%2Fsvg%3E","natW":724,"natH":490,"w":724,"h":490,"at":1798649479607,"srcChart":"c1","srcName":"Exam score by study method","srcSig":"4274fd95","srcAlt":"Bar chart. Y axis: Exam score (points). X axis: Study method. 3 categories: Cramming, Mixed, Spaced. 2 groups: On campus, Off campus. Each bar shows a mean. Error bars show 95 percent confidence intervals.","srcDesc":"Compare Groups: study_method, exam_score, residence","srcType":"Bar","srcVars":"study_method, exam_score, residence","srcStat":"a1:a0f48f18","editableChart":{"format":1,"mod":"plotbuilder","roles":{"xvar":"study_method","yvar":"exam_score","groupVar":"residence"},"options":{"xTitleOverride":true,"xTitle":"Study method","yTitleOverride":true,"yTitle":"Exam score (points)","chartGridMajorColor":"#dae2ed","chartGridMajorThickness":0.9,"graphType":"bar","summaryFunc":"mean","errorBarType":"ci95","categoryGap":0.3,"errorBarThickness":1.8,"errorBarColor":"#162f4a","barValueLabels":false,"linePointSize":6,"showDataPoints":true,"pointSize":5.5,"pointOpacity":0.76,"pointOutlineWidth":0.65,"pointSpreadWidth":0.29,"groupTitleOverride":true,"groupTitle":"Residence","barGap":0.055,"barOpacity":0.44,"barBorderWidth":0,"pointColorMatch":true,"pointOutlineColor":"#ffffff","errorBarColorMatch":false,"errorBarCapSize":35,"chartSpec":"{\"xTitleOverride\":true,\"xTitle\":\"Study method\",\"yTitleOverride\":true,\"yTitle\":\"Exam score (points)\",\"chartGridMajorColor\":\"#dae2ed\",\"chartGridMajorThickness\":0.9,\"graphType\":\"bar\",\"summaryFunc\":\"mean\",\"errorBarType\":\"ci95\",\"categoryGap\":0.3,\"errorBarThickness\":1.8,\"errorBarColor\":\"#162f4a\",\"barValueLabels\":false,\"linePointSize\":6,\"showDataPoints\":true,\"pointSize\":5.5,\"pointOpacity\":0.76,\"pointOutlineWidth\":0.65,\"pointSpreadWidth\":0.29,\"groupTitleOverride\":true,\"groupTitle\":\"Residence\",\"barGap\":0.055,\"barOpacity\":0.44,\"barBorderWidth\":0,\"pointColorMatch\":true,\"pointOutlineColor\":\"#ffffff\",\"errorBarColorMatch\":false,\"errorBarCapSize\":35}"},"columns":["exam_score","residence","study_method"],"version":"[163,\"9d469ebd\",[\"exam_score\",\"continuous\",\"b0a9f7af\",\"6f32aa82\"],[\"residence\",\"nominal\",\"f9dde570\",\"21a7f6ec\"],[\"study_method\",\"nominal\",\"e35b621f\",\"3f273c84\"]]"},"nrSaved":{"version":1,"title":"Exam score by study method","name":"Exam score by study method","module":"plotbuilder","facts":{"Rows":"163","Analysis":"Compare Groups"},"parts":[{"headers":["Study method","Residence","n","Mean","SD","SE","Median","Mode","95% CI"],"rows":[{"cells":["Cramming","On campus","34","62.56","11.29","1.94","61.50","55.00*","[58.62, 66.50]"],"ink":"#2d5c94","targets":[["Cramming","On campus"]],"plot":{"lo":58.62,"mid":62.56,"hi":66.5,"color":"#2d5c94"}},{"cells":["Cramming","Off campus","23","62.43","8.89","1.85","62.00","62.00","[58.59, 66.28]"],"ink":"#902634","targets":[["Cramming","Off campus"]],"plot":{"lo":58.59,"mid":62.43,"hi":66.28,"color":"#902634"}},{"cells":["Mixed","On campus","36","66.00","12.16","2.03","64.50","61.00","[61.88, 70.12]"],"ink":"#2d5c94","targets":[["Mixed","On campus"]],"plot":{"lo":61.88,"mid":66,"hi":70.12,"color":"#2d5c94"}},{"cells":["Mixed","Off campus","22","66.23","8.55","1.82","67.00","57.00*","[62.44, 70.02]"],"ink":"#902634","targets":[["Mixed","Off campus"]],"plot":{"lo":62.44,"mid":66.23,"hi":70.02,"color":"#902634"}},{"cells":["Spaced","On campus","25","72.16","7.91","1.58","74.00","76.00","[68.89, 75.43]"],"ink":"#2d5c94","targets":[["Spaced","On campus"]],"plot":{"lo":68.89,"mid":72.16,"hi":75.43,"color":"#2d5c94"}},{"cells":["Spaced","Off campus","23","74.09","13.94","2.91","75.00","78.00","[68.06, 80.12]"],"ink":"#902634","targets":[["Spaced","Off campus"]],"plot":{"lo":68.06,"mid":74.09,"hi":80.12,"color":"#902634"}}],"left":2,"scale":{"left":58.59,"right":80.12},"axis":"Mean & 95% CI","help":"* Multiple modes. The smallest is shown.","key":"desc0","title":"Descriptives"},{"headers":["Effect","F","df","p","\u03b7\u00b2"],"rows":[{"cells":["Study method","12.57","2, 157","\u003c .001",".14"],"bold":3,"group":"","term":"mainEffect","scope":"categories","targets":[["Cramming","On campus"],["Cramming","Off campus"],["Mixed","On campus"],["Mixed","Off campus"],["Spaced","On campus"],["Spaced","Off campus"]]},{"cells":["Residence","0.15","1, 157",".696",".00"],"bold":-1,"group":"","term":"mainEffect","scope":"groups","targets":[["Cramming","On campus"],["Cramming","Off campus"],["Mixed","On campus"],["Mixed","Off campus"],["Spaced","On campus"],["Spaced","Off campus"]]},{"cells":["Study method \u00d7 Residence","0.13","2, 157",".880",".00"],"bold":-1,"group":"","term":"interactionEffect","scope":"interaction","targets":[["Cramming","On campus"],["Cramming","Off campus"],["Mixed","On campus"],["Mixed","Off campus"],["Spaced","On campus"],["Spaced","Off campus"]]}],"left":1,"info":"Two-way ANOVA \u00b7 Type III","key":"omnibus0","title":"Omnibus"},{"rows":[{"choice":{"head":"On campus vs Off campus","name":"Cramming","title":"Cramming \u00b7 On campus vs Off campus","stat":"t(53.62) = 0.05","test":"Welch\u2019s t","n":"34 / 23","sym":"d","effect":"0.01","p":".963","raw":".963","sig":false,"ci":"[\u22120.50, 0.53]","lines":["Welch\u2019s t(53.62) = 0.05","d = 0.01, 95% CI [\u22120.50, 0.53]","p = .963","Not significant at \u03b1 = .05"],"why":["Auto \u00b7 Pandion treats the groups as independent. Welch\u2019s t test compares their means and allows unequal variances.","These p values are unadjusted for multiple comparisons."]},"targets":[["Cramming","On campus"],["Cramming","Off campus"]],"group":"On campus vs Off campus","sig":false,"cells":["Cramming","34 / 23","t(53.62) = 0.05","0.01","[\u22120.50, 0.53]",".963"]},{"choice":{"head":"On campus vs Off campus","name":"Mixed","title":"Mixed \u00b7 On campus vs Off campus","stat":"t(54.78) = \u22120.08","test":"Welch\u2019s t","n":"36 / 22","sym":"d","effect":"\u22120.02","p":".934","raw":".934","sig":false,"ci":"[\u22120.53, 0.49]","lines":["Welch\u2019s t(54.78) = \u22120.08","d = \u22120.02, 95% CI [\u22120.53, 0.49]","p = .934","Not significant at \u03b1 = .05"],"why":["Auto \u00b7 Pandion treats the groups as independent. Welch\u2019s t test compares their means and allows unequal variances.","These p values are unadjusted for multiple comparisons."]},"targets":[["Mixed","On campus"],["Mixed","Off campus"]],"group":"On campus vs Off campus","sig":false,"cells":["Mixed","36 / 22","t(54.78) = \u22120.08","\u22120.02","[\u22120.53, 0.49]",".934"]},{"choice":{"head":"On campus vs Off campus","name":"Spaced","title":"Spaced \u00b7 On campus vs Off campus","stat":"t(34.22) = \u22120.58","test":"Welch\u2019s t","n":"25 / 23","sym":"d","effect":"\u22120.17","p":".564","raw":".564","sig":false,"ci":"[\u22120.74, 0.40]","lines":["Welch\u2019s t(34.22) = \u22120.58","d = \u22120.17, 95% CI [\u22120.74, 0.40]","p = .564","Not significant at \u03b1 = .05"],"why":["Auto \u00b7 Pandion treats the groups as independent. Welch\u2019s t test compares their means and allows unequal variances.","These p values are unadjusted for multiple comparisons."]},"targets":[["Spaced","On campus"],["Spaced","Off campus"]],"group":"On campus vs Off campus","sig":false,"cells":["Spaced","25 / 23","t(34.22) = \u22120.58","\u22120.17","[\u22120.74, 0.40]",".564"]},{"choice":{"head":"On campus","name":"Cramming vs Mixed","title":"On campus \u00b7 Cramming vs Mixed","stat":"t(67.98) = \u22121.23","test":"Welch\u2019s t","n":"34 / 36","sym":"d","effect":"\u22120.29","p":".224","raw":".224","sig":false,"ci":"[\u22120.76, 0.18]","lines":["Welch\u2019s t(67.98) = \u22121.23","d = \u22120.29, 95% CI [\u22120.76, 0.18]","p = .224","Not significant at \u03b1 = .05"],"why":["Auto \u00b7 Pandion treats the groups as independent. Welch\u2019s t test compares their means and allows unequal variances.","These p values are unadjusted for multiple comparisons."]},"targets":[["Cramming","On campus"],["Mixed","On campus"]],"group":"On campus","sig":false,"cells":["Cramming vs Mixed","34 / 36","t(67.98) = \u22121.23","\u22120.29","[\u22120.76, 0.18]",".224"]},{"choice":{"head":"On campus","name":"Cramming vs Spaced","title":"On campus \u00b7 Cramming vs Spaced","stat":"t(56.90) = \u22123.84","test":"Welch\u2019s t","n":"34 / 25","sym":"d","effect":"\u22120.98","p":"\u003c .001","raw":"\u003c .001","sig":true,"ci":"[\u22121.52, \u22120.45]","lines":["Welch\u2019s t(56.90) = \u22123.84","d = \u22120.98, 95% CI [\u22121.52, \u22120.45]","p \u003c .001","Significant at \u03b1 = .05"],"why":["Auto \u00b7 Pandion treats the groups as independent. Welch\u2019s t test compares their means and allows unequal variances.","These p values are unadjusted for multiple comparisons."]},"targets":[["Cramming","On campus"],["Spaced","On campus"]],"group":"On campus","sig":true,"cells":["Cramming vs Spaced","34 / 25","t(56.90) = \u22123.84","\u22120.98","[\u22121.52, \u22120.45]","\u003c .001"]},{"choice":{"head":"On campus","name":"Mixed vs Spaced","title":"On campus \u00b7 Mixed vs Spaced","stat":"t(58.81) = \u22122.40","test":"Welch\u2019s t","n":"36 / 25","sym":"d","effect":"\u22120.60","p":".020","raw":".020","sig":true,"ci":"[\u22121.10, \u22120.09]","lines":["Welch\u2019s t(58.81) = \u22122.40","d = \u22120.60, 95% CI [\u22121.10, \u22120.09]","p = .020","Significant at \u03b1 = .05"],"why":["Auto \u00b7 Pandion treats the groups as independent. Welch\u2019s t test compares their means and allows unequal variances.","These p values are unadjusted for multiple comparisons."]},"targets":[["Mixed","On campus"],["Spaced","On campus"]],"group":"On campus","sig":true,"cells":["Mixed vs Spaced","36 / 25","t(58.81) = \u22122.40","\u22120.60","[\u22121.10, \u22120.09]",".020"]},{"choice":{"head":"Off campus","name":"Cramming vs Mixed","title":"Off campus \u00b7 Cramming vs Mixed","stat":"t(43.00) = \u22121.46","test":"Welch\u2019s t","n":"23 / 22","sym":"d","effect":"\u22120.43","p":".152","raw":".152","sig":false,"ci":"[\u22121.02, 0.16]","lines":["Welch\u2019s t(43.00) = \u22121.46","d = \u22120.43, 95% CI [\u22121.02, 0.16]","p = .152","Not significant at \u03b1 = .05"],"why":["Auto \u00b7 Pandion treats the groups as independent. Welch\u2019s t test compares their means and allows unequal variances.","These p values are unadjusted for multiple comparisons."]},"targets":[["Cramming","Off campus"],["Mixed","Off campus"]],"group":"Off campus","sig":false,"cells":["Cramming vs Mixed","23 / 22","t(43.00) = \u22121.46","\u22120.43","[\u22121.02, 0.16]",".152"]},{"choice":{"head":"Off campus","name":"Cramming vs Spaced","title":"Off campus \u00b7 Cramming vs Spaced","stat":"t(37.36) = \u22123.38","test":"Welch\u2019s t","n":"23 / 23","sym":"d","effect":"\u22121.00","p":".002","raw":".002","sig":true,"ci":"[\u22121.61, \u22120.37]","lines":["Welch\u2019s t(37.36) = \u22123.38","d = \u22121.00, 95% CI [\u22121.61, \u22120.37]","p = .002","Significant at \u03b1 = .05"],"why":["Auto \u00b7 Pandion treats the groups as independent. Welch\u2019s t test compares their means and allows unequal variances.","These p values are unadjusted for multiple comparisons."]},"targets":[["Cramming","Off campus"],["Spaced","Off campus"]],"group":"Off campus","sig":true,"cells":["Cramming vs Spaced","23 / 23","t(37.36) = \u22123.38","\u22121.00","[\u22121.61, \u22120.37]",".002"]},{"choice":{"head":"Off campus","name":"Mixed vs Spaced","title":"Off campus \u00b7 Mixed vs Spaced","stat":"t(36.76) = \u22122.29","test":"Welch\u2019s t","n":"22 / 23","sym":"d","effect":"\u22120.68","p":".028","raw":".028","sig":true,"ci":"[\u22121.28, \u22120.07]","lines":["Welch\u2019s t(36.76) = \u22122.29","d = \u22120.68, 95% CI [\u22121.28, \u22120.07]","p = .028","Significant at \u03b1 = .05"],"why":["Auto \u00b7 Pandion treats the groups as independent. Welch\u2019s t test compares their means and allows unequal variances.","These p values are unadjusted for multiple comparisons."]},"targets":[["Mixed","Off campus"],["Spaced","Off campus"]],"group":"Off campus","sig":true,"cells":["Mixed vs Spaced","22 / 23","t(36.76) = \u22122.29","\u22120.68","[\u22121.28, \u22120.07]",".028"]}],"headers":["Comparison","n","Statistic","d","95% CI","p"],"left":1,"info":"Welch\u2019s t  \u00b7  Unadjusted  \u00b7  \u03b1 = .05","interactive":true,"help":"Sample sizes follow the comparison order. Intervals describe effect sizes. Bold p values meet the selected threshold.","key":"pairs0","title":"Compare pairs"}],"notes":[["Source chart","Exam score by study method \u00b7 Compare Groups"],["Data","Student wellbeing"],["Variables","study_method \u00b7 exam_score \u00b7 residence"],["Error bars","95% confidence interval"],["Descriptives","Mode is the most frequent value: a dash means every value occurs once, an asterisk means several values tie and the smallest is shown. Values excluded in the data are left out of this table; hidden bars stay listed."],["Omnibus","Two-way ANOVA with interaction, Type III sums of squares, over the visible chart."],["Compare pairs","Each pair runs Welch's t-test (Auto's choice) on its own two cells; the p values are not adjusted."]]}},{"id":"p2","src":"data:image/svg+xml;charset=utf-8,%3Csvg%20data-role%3D%22gb2-chart-svg%22%20class%3D%22jmv-results-svg-content%20jmv-results-svg-selection%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20style%3D%22display%3Ablock%3Boverflow%3Avisible%3Bbackground%3Atransparent%3Bposition%3Arelative%3Bz-index%3A1%3B%22%20role%3D%22img%22%20width%3D%22723.578125%22%20height%3D%22488.07000732421875%22%20viewBox%3D%220%200%20724%20488%22%20font-family%3D%22sans-serif%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22gb2-rev-glow-h%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%220%22%20gradientUnits%3D%22objectBoundingBox%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%231a5fb4%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%220.18%22%20stop-color%3D%22%2342a5f5%22%20stop-opacity%3D%220.6%22%2F%3E%3Cstop%20offset%3D%220.45%22%20stop-color%3D%22%231a5fb4%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%220.55%22%20stop-color%3D%22%231a5fb4%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%220.82%22%20stop-color%3D%22%2342a5f5%22%20stop-opacity%3D%220.6%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%231a5fb4%22%20stop-opacity%3D%220%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22gb2-rev-glow-v%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%220%22%20y2%3D%221%22%20gradientUnits%3D%22objectBoundingBox%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%231a5fb4%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%220.18%22%20stop-color%3D%22%2342a5f5%22%20stop-opacity%3D%220.6%22%2F%3E%3Cstop%20offset%3D%220.45%22%20stop-color%3D%22%231a5fb4%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%220.55%22%20stop-color%3D%22%231a5fb4%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%220.82%22%20stop-color%3D%22%2342a5f5%22%20stop-opacity%3D%220.6%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%231a5fb4%22%20stop-opacity%3D%220%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22gb2-hl-h%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%220%22%20gradientUnits%3D%22objectBoundingBox%22%3E%3Cstop%20offset%3D%220.48%22%20stop-color%3D%22%23ffffff%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%220.5%22%20stop-color%3D%22%23ffffff%22%20stop-opacity%3D%220.32%22%2F%3E%3Cstop%20offset%3D%220.52%22%20stop-color%3D%22%23ffffff%22%20stop-opacity%3D%220%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22gb2-hl-v%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%220%22%20y2%3D%221%22%20gradientUnits%3D%22objectBoundingBox%22%3E%3Cstop%20offset%3D%220.48%22%20stop-color%3D%22%23ffffff%22%20stop-opacity%3D%220%22%2F%3E%3Cstop%20offset%3D%220.5%22%20stop-color%3D%22%23ffffff%22%20stop-opacity%3D%220.32%22%2F%3E%3Cstop%20offset%3D%220.52%22%20stop-color%3D%22%23ffffff%22%20stop-opacity%3D%220%22%2F%3E%3C%2FlinearGradient%3E%3CclipPath%20id%3D%22gb2-violin-clip%22%3E%3Crect%20x%3D%2260%22%20y%3D%2230%22%20width%3D%22547%22%20height%3D%22390%22%2F%3E%3C%2FclipPath%3E%3CclipPath%20id%3D%22gb2-xy-data-clip-p0%22%3E%3Crect%20x%3D%2260%22%20y%3D%2230%22%20width%3D%22547%22%20height%3D%22390%22%2F%3E%3C%2FclipPath%3E%3C%2Fdefs%3E%3Cg%20data-role%3D%22chart-shift%22%20transform%3D%22%22%3E%3Cg%20data-role%3D%22annotations-back%22%2F%3E%3Cg%20pointer-events%3D%22none%22%20data-role%3D%22inspector-bar-glow%22%2F%3E%3Cg%20pointer-events%3D%22none%22%20data-role%3D%22inspector-indicator-under%22%2F%3E%3Cg%20data-role%3D%22grid%22%2F%3E%3Cg%3E%3Ccircle%20cx%3D%22429.22499999999997%22%20cy%3D%22136.59999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22360.84999999999997%22%20cy%3D%22189.46666666666664%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22315.26666666666665%22%20cy%3D%22173.86666666666667%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22388.2%22%20cy%3D%22190.33333333333331%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22342.6166666666667%22%20cy%3D%22140.06666666666666%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22297.0333333333333%22%20cy%3D%22147%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22365.40833333333336%22%20cy%3D%22146.13333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22397.31666666666666%22%20cy%3D%22210.26666666666665%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22415.55%22%20cy%3D%22139.2%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22356.29166666666663%22%20cy%3D%22250.13333333333335%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22433.7833333333333%22%20cy%3D%22192.93333333333334%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22369.96666666666664%22%20cy%3D%22251.86666666666667%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22347.175%22%20cy%3D%22184.26666666666665%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22392.7583333333333%22%20cy%3D%22111.4666666666667%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22369.96666666666664%22%20cy%3D%2282%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22342.6166666666667%22%20cy%3D%22199.86666666666667%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22433.7833333333333%22%20cy%3D%22153.06666666666666%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22356.29166666666663%22%20cy%3D%22171.26666666666668%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22388.2%22%20cy%3D%22155.66666666666669%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22379.08333333333337%22%20cy%3D%22161.7333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22420.10833333333335%22%20cy%3D%22168.66666666666669%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22483.925%22%20cy%3D%2278.53333333333336%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22415.55%22%20cy%3D%22149.59999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22406.43333333333334%22%20cy%3D%22107.13333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22392.7583333333333%22%20cy%3D%22165.20000000000002%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22497.59999999999997%22%20cy%3D%22132.26666666666665%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22447.45833333333337%22%20cy%3D%22152.2%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22383.64166666666665%22%20cy%3D%22198.13333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22310.7083333333333%22%20cy%3D%22148.73333333333335%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22429.22499999999997%22%20cy%3D%22173%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22479.3666666666666%22%20cy%3D%2295.86666666666667%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22351.73333333333335%22%20cy%3D%22121%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22374.52500000000003%22%20cy%3D%22205.9333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22301.5916666666667%22%20cy%3D%22195.53333333333336%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22342.6166666666667%22%20cy%3D%22164.33333333333334%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22369.96666666666664%22%20cy%3D%22195.53333333333336%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22406.43333333333334%22%20cy%3D%22165.20000000000002%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22401.875%22%20cy%3D%22173%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22379.08333333333337%22%20cy%3D%22244.0666666666667%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22424.66666666666663%22%20cy%3D%22106.26666666666665%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22319.82500000000005%22%20cy%3D%22124.4666666666667%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22433.7833333333333%22%20cy%3D%2283.73333333333335%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22301.5916666666667%22%20cy%3D%22179.93333333333334%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22388.2%22%20cy%3D%22136.59999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22452.01666666666665%22%20cy%3D%2292.40000000000003%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22383.64166666666665%22%20cy%3D%22203.33333333333331%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22406.43333333333334%22%20cy%3D%2288.06666666666666%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22369.96666666666664%22%20cy%3D%22194.66666666666666%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22333.5%22%20cy%3D%22238%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22379.08333333333337%22%20cy%3D%22160%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22447.45833333333337%22%20cy%3D%22119.26666666666665%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22356.29166666666663%22%20cy%3D%22103.66666666666669%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22379.08333333333337%22%20cy%3D%2276.80000000000001%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22374.52500000000003%22%20cy%3D%22140.93333333333334%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22397.31666666666666%22%20cy%3D%2273.33333333333337%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22319.82500000000005%22%20cy%3D%22209.39999999999998%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22415.55%22%20cy%3D%22153.06666666666666%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22392.7583333333333%22%20cy%3D%22182.53333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22356.29166666666663%22%20cy%3D%22170.4%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22374.52500000000003%22%20cy%3D%22131.39999999999998%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22265.125%22%20cy%3D%22205.06666666666666%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22388.2%22%20cy%3D%22154.79999999999995%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22306.15%22%20cy%3D%22167.79999999999998%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22347.175%22%20cy%3D%22219.8%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22324.3833333333333%22%20cy%3D%22112.33333333333337%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22388.2%22%20cy%3D%22151.33333333333331%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22287.9166666666667%22%20cy%3D%22173.86666666666667%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22342.6166666666667%22%20cy%3D%22185.13333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22442.90000000000003%22%20cy%3D%2273.33333333333337%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22388.2%22%20cy%3D%22126.19999999999999%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22356.29166666666663%22%20cy%3D%22119.26666666666665%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22401.875%22%20cy%3D%2273.33333333333337%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22356.29166666666663%22%20cy%3D%22127.93333333333334%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22374.52500000000003%22%20cy%3D%22182.53333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22360.84999999999997%22%20cy%3D%22148.73333333333335%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22447.45833333333337%22%20cy%3D%22127.06666666666666%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22374.52500000000003%22%20cy%3D%22139.2%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22342.6166666666667%22%20cy%3D%22132.26666666666665%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22356.29166666666663%22%20cy%3D%22172.13333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22342.6166666666667%22%20cy%3D%22138.33333333333331%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22374.52500000000003%22%20cy%3D%22164.33333333333334%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22438.3416666666667%22%20cy%3D%22129.66666666666669%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22360.84999999999997%22%20cy%3D%22190.33333333333331%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22338.05833333333334%22%20cy%3D%22203.33333333333331%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22338.05833333333334%22%20cy%3D%22135.73333333333335%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22433.7833333333333%22%20cy%3D%2285.4666666666667%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22297.0333333333333%22%20cy%3D%22182.53333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22360.84999999999997%22%20cy%3D%22118.40000000000003%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22452.01666666666665%22%20cy%3D%22169.53333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22379.08333333333337%22%20cy%3D%22121.86666666666667%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22502.1583333333333%22%20cy%3D%22133.13333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22470.25%22%20cy%3D%22126.19999999999999%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22356.29166666666663%22%20cy%3D%22151.33333333333331%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22383.64166666666665%22%20cy%3D%22160.86666666666662%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22383.64166666666665%22%20cy%3D%22140.93333333333334%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22347.175%22%20cy%3D%22168.66666666666669%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22401.875%22%20cy%3D%22158.26666666666665%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22493.04166666666663%22%20cy%3D%22188.60000000000002%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22315.26666666666665%22%20cy%3D%22172.13333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22383.64166666666665%22%20cy%3D%22218.93333333333334%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22424.66666666666663%22%20cy%3D%22149.59999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22392.7583333333333%22%20cy%3D%22191.2%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22379.08333333333337%22%20cy%3D%22144.39999999999998%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22415.55%22%20cy%3D%22174.73333333333332%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22379.08333333333337%22%20cy%3D%22221.5333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22447.45833333333337%22%20cy%3D%2289.80000000000001%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22429.22499999999997%22%20cy%3D%22102.80000000000001%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22424.66666666666663%22%20cy%3D%22146.13333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22310.7083333333333%22%20cy%3D%22203.33333333333331%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22369.96666666666664%22%20cy%3D%22143.5333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22338.05833333333334%22%20cy%3D%22164.33333333333334%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22328.94166666666666%22%20cy%3D%22193.8%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22447.45833333333337%22%20cy%3D%22100.20000000000005%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22292.475%22%20cy%3D%22121.86666666666667%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22447.45833333333337%22%20cy%3D%22169.53333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22406.43333333333334%22%20cy%3D%2274.19999999999999%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22388.2%22%20cy%3D%22150.46666666666664%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22442.90000000000003%22%20cy%3D%22146.13333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22374.52500000000003%22%20cy%3D%22175.60000000000002%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22365.40833333333336%22%20cy%3D%22164.33333333333334%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22388.2%22%20cy%3D%22109.73333333333335%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22351.73333333333335%22%20cy%3D%22200.73333333333335%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22401.875%22%20cy%3D%22210.26666666666665%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22420.10833333333335%22%20cy%3D%22216.33333333333331%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22324.3833333333333%22%20cy%3D%22197.26666666666665%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22365.40833333333336%22%20cy%3D%2295%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22351.73333333333335%22%20cy%3D%22164.33333333333334%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22379.08333333333337%22%20cy%3D%22172.13333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22433.7833333333333%22%20cy%3D%22167.79999999999998%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22324.3833333333333%22%20cy%3D%22172.13333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22397.31666666666666%22%20cy%3D%22135.73333333333335%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22342.6166666666667%22%20cy%3D%22148.73333333333335%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22351.73333333333335%22%20cy%3D%22184.26666666666665%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22324.3833333333333%22%20cy%3D%22190.33333333333331%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22283.35833333333335%22%20cy%3D%22255.33333333333334%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22410.9916666666667%22%20cy%3D%22195.53333333333336%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22465.69166666666666%22%20cy%3D%22155.66666666666669%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22333.5%22%20cy%3D%22135.73333333333335%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22338.05833333333334%22%20cy%3D%22236.26666666666665%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22342.6166666666667%22%20cy%3D%22169.53333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22433.7833333333333%22%20cy%3D%22121%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22420.10833333333335%22%20cy%3D%22168.66666666666669%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22328.94166666666666%22%20cy%3D%22147.86666666666667%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22374.52500000000003%22%20cy%3D%22211.13333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22406.43333333333334%22%20cy%3D%22218.93333333333334%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22456.575%22%20cy%3D%22200.73333333333335%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22461.1333333333334%22%20cy%3D%22176.46666666666667%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22401.875%22%20cy%3D%22154.79999999999995%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22356.29166666666663%22%20cy%3D%22198.13333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22292.475%22%20cy%3D%22188.60000000000002%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22342.6166666666667%22%20cy%3D%22147.86666666666667%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22356.29166666666663%22%20cy%3D%22149.59999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22388.2%22%20cy%3D%22191.2%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22388.2%22%20cy%3D%22201.59999999999997%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22328.94166666666666%22%20cy%3D%22178.2%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22447.45833333333337%22%20cy%3D%22199.86666666666667%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22447.45833333333337%22%20cy%3D%22121%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22420.10833333333335%22%20cy%3D%22154.79999999999995%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22406.43333333333334%22%20cy%3D%22152.2%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20cx%3D%22347.175%22%20cy%3D%22156.5333333333333%22%20r%3D%2210%22%20fill%3D%22transparent%22%20stroke%3D%22none%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Cpath%20d%3D%22%20M60%2C228.6933711423731%20L62.05125%2C228.2602117551742%20L64.1025%2C227.82705236797526%20L66.15375%2C227.39389298077634%20L68.205%2C226.9607335935774%20L70.25625%2C226.52757420637843%20L72.3075%2C226.0944148191795%20L74.35875%2C225.6612554319806%20L76.41%2C225.2280960447816%20L78.46125%2C224.79493665758267%20L80.5125%2C224.36177727038375%20L82.56375%2C223.92861788318484%20L84.61500000000001%2C223.49545849598587%20L86.66624999999999%2C223.06229910878687%20L88.7175%2C222.62913972158796%20L90.76875%2C222.19598033438905%20L92.82%2C221.7628209471901%20L94.87125%2C221.3296615599912%20L96.9225%2C220.89650217279225%20L98.97375%2C220.46334278559328%20L101.025%2C220.03018339839434%20L103.07625%2C219.59702401119543%20L105.1275%2C219.16386462399646%20L107.17875%2C218.73070523679755%20L109.23%2C218.2975458495986%20L111.28125%2C217.8643864623996%20L113.3325%2C217.4312270752007%20L115.38375%2C216.99806768800178%20L117.435%2C216.56490830080287%20L119.48625%2C216.1317489136039%20L121.5375%2C215.69858952640496%20L123.58875%2C215.265430139206%20L125.64%2C214.8322707520071%20L127.69125000000001%2C214.39911136480814%20L129.7425%2C213.9659519776092%20L131.79375%2C213.53279259041028%20L133.845%2C213.0996332032113%20L135.89625%2C212.66647381601237%20L137.9475%2C212.23331442881346%20L139.99875%2C211.8001550416145%20L142.05%2C211.36699565441558%20L144.10125%2C210.93383626721663%20L146.1525%2C210.50067688001766%20L148.20375%2C210.06751749281872%20L150.255%2C209.6343581056198%20L152.30624999999998%2C209.20119871842084%20L154.3575%2C208.76803933122193%20L156.40875%2C208.334879944023%20L158.46%2C207.90172055682405%20L160.51125000000002%2C207.46856116962513%20L162.5625%2C207.03540178242616%20L164.61374999999998%2C206.60224239522722%20L166.665%2C206.1690830080283%20L168.71625%2C205.7359236208294%20L170.7675%2C205.3027642336304%20L172.81875000000002%2C204.86960484643149%20L174.87%2C204.43644545923252%20L176.92125%2C204.0032860720336%20L178.9725%2C203.57012668483466%20L181.02375%2C203.1369672976357%20L183.075%2C202.70380791043675%20L185.12625%2C202.27064852323784%20L187.1775%2C201.83748913603887%20L189.22875%2C201.40432974883998%20L191.28%2C200.97117036164101%20L193.33124999999998%2C200.5380109744421%20L195.38250000000002%2C200.1048515872431%20L197.43375%2C199.6716922000442%20L199.485%2C199.23853281284525%20L201.53625%2C198.80537342564634%20L203.5875%2C198.37221403844737%20L205.63875%2C197.93905465124845%20L207.69%2C197.50589526404946%20L209.74125%2C197.07273587685054%20L211.79250000000002%2C196.63957648965163%20L213.84375%2C196.2064171024527%20L215.89499999999998%2C195.77325771525372%20L217.94625%2C195.3400983280548%20L219.9975%2C194.90693894085587%20L222.04875%2C194.47377955365693%20L224.1%2C194.040620166458%20L226.15125%2C193.60746077925904%20L228.2025%2C193.17430139206013%20L230.25375%2C192.7411420048612%20L232.305%2C192.30798261766222%20L234.35625000000002%2C191.87482323046328%20L236.4075%2C191.44166384326437%20L238.45874999999998%2C191.0085044560654%20L240.51000000000002%2C190.57534506886648%20L242.56125%2C190.14218568166754%20L244.61249999999998%2C189.70902629446857%20L246.66375%2C189.27586690726966%20L248.71499999999997%2C188.84270752007072%20L250.76624999999999%2C188.40954813287175%20L252.81750000000002%2C187.97638874567286%20L254.86875%2C187.5432293584739%20L256.92%2C187.11006997127495%20L258.97125%2C186.67691058407598%20L261.02250000000004%2C186.24375119687707%20L263.07375%2C185.81059180967816%20L265.125%2C185.37743242247922%20L267.51927609427605%2C184.87183672922794%20L269.9135521885522%2C184.36624103597663%20L272.30782828282827%2C183.8606453427253%20L274.7021043771043%2C183.355049649474%20L277.0963804713805%2C182.84945395622276%20L279.49065656565654%2C182.34385826297148%20L281.88493265993264%2C181.8382625697202%20L284.27920875420875%2C181.3326668764689%20L286.6734848484848%2C180.8270711832176%20L289.0677609427609%2C180.32147548996633%20L291.462037037037%2C179.81587979671505%20L293.8563131313131%2C179.3102841034638%20L296.2505892255892%2C178.80468841021246%20L298.64486531986535%2C178.29909271696116%20L301.03914141414145%2C177.79349702370988%20L303.4334175084175%2C177.2879013304586%20L305.8276936026936%2C176.7823056372073%20L308.2219696969697%2C176.276709943956%20L310.6162457912458%2C175.77111425070476%20L313.0105218855219%2C175.26551855745348%20L315.404797979798%2C174.75992286420214%20L317.79907407407404%2C174.2543271709509%20L320.1933501683502%2C173.7487314776996%20L322.58762626262626%2C173.24313578444833%20L324.98190235690237%2C172.73754009119702%20L327.3761784511785%2C172.23194439794568%20L329.7704545454545%2C171.72634870469443%20L332.16473063973064%2C171.22075301144315%20L334.55900673400674%2C170.71515731819187%20L336.9532828282828%2C170.2095616249406%20L339.3475589225589%2C169.70396593168928%20L341.74183501683507%2C169.198370238438%20L344.13611111111106%2C168.69277454518672%20L346.5303872053872%2C168.18717885193547%20L348.92466329966334%2C167.68158315868413%20L351.3189393939394%2C167.17598746543288%20L353.7132154882155%2C166.67039177218155%20L356.1074915824916%2C166.16479607893027%20L358.50176767676766%2C165.65920038567896%20L360.89604377104376%2C165.15360469242768%20L363.2903198653199%2C164.64800899917643%20L365.6845959595959%2C164.14241330592515%20L368.07887205387203%2C163.63681761267384%20L370.47314814814814%2C163.13122191942261%20L372.8674242424242%2C162.62562622617128%20L375.2617003367003%2C162.12003053292%20L377.6559764309764%2C161.61443483966872%20L380.0502525252525%2C161.10883914641738%20L382.44452861952857%2C160.6032434531661%20L384.83880471380473%2C160.09764775991482%20L387.2330808080808%2C159.59205206666354%20L389.6273569023569%2C159.08645637341226%20L392.021632996633%2C158.58086068016092%20L394.41590909090905%2C158.0752649869097%20L396.81018518518516%2C157.56966929365842%20L399.20446127946127%2C157.06407360040714%20L401.5987373737374%2C156.5584779071558%20L403.99301346801343%2C156.05288221390452%20L406.3872895622896%2C155.54728652065324%20L408.7815656565656%2C155.04169082740196%20L411.17584175084176%2C154.53609513415068%20L413.57011784511786%2C154.0304994408994%20L415.9643939393939%2C153.52490374764807%20L418.35867003367%2C153.0193080543968%20L420.75294612794613%2C152.5137123611455%20L423.1472222222222%2C152.00811666789429%20L425.5414983164983%2C151.50252097464295%20L427.9357744107744%2C150.99692528139167%20L430.33005050505045%2C150.4913295881404%20L432.72432659932656%2C149.9857338948891%20L435.11860269360267%2C149.48013820163783%20L437.5128787878787%2C148.9745425083865%20L439.9071548821549%2C148.4689468151352%20L442.30143097643094%2C147.96335112188393%20L444.6957070707071%2C147.4577554286326%20L447.0899831649831%2C146.95215973538137%20L449.48425925925926%2C146.4465640421301%20L451.8785353535354%2C145.9409683488788%20L454.2728114478114%2C145.43537265562753%20L456.6670875420875%2C144.92977696237625%20L459.06136363636364%2C144.42418126912492%20L461.45563973063975%2C143.91858557587364%20L463.84991582491585%2C143.41298988262236%20L466.2441919191918%2C142.90739418937108%20L468.63846801346796%2C142.4017984961198%20L471.0327441077441%2C141.89620280286846%20L473.4270202020202%2C141.39060710961718%20L475.82129629629617%2C140.88501141636596%20L478.21557239057233%2C140.37941572311468%20L480.6098484848485%2C139.87382002986334%20L483.00412457912455%2C139.36822433661206%20L485.39840067340066%2C138.86262864336078%20L487.7926767676767%2C138.3570329501095%20L490.1869528619528%2C137.85143725685822%20L492.5812289562289%2C137.34584156360688%20L494.9755050505051%2C136.8402458703556%20L497.3697811447811%2C136.33465017710432%20L499.7640572390572%2C135.82905448385304%20L502.1583333333333%2C135.32345879060176%20L503.20674999999994%2C135.10206621492233%20L504.25516666666664%2C134.88067363924284%20L505.30358333333334%2C134.6592810635634%20L506.352%2C134.43788848788392%20L507.4004166666667%2C134.2164959122045%20L508.4488333333333%2C133.995103336525%20L509.49724999999995%2C133.77371076084557%20L510.5456666666666%2C133.55231818516614%20L511.59408333333334%2C133.33092560948666%20L512.6424999999999%2C133.10953303380717%20L513.6909166666667%2C132.88814045812774%20L514.7393333333333%2C132.66674788244825%20L515.78775%2C132.44535530676882%20L516.8361666666667%2C132.22396273108933%20L517.8845833333332%2C132.0025701554099%20L518.933%2C131.7811775797304%20L519.9814166666666%2C131.55978500405098%20L521.0298333333333%2C131.3383924283715%20L522.0782499999999%2C131.11699985269206%20L523.1266666666667%2C130.89560727701257%20L524.1750833333333%2C130.67421470133314%20L525.2235%2C130.4528221256537%20L526.2719166666666%2C130.23142954997422%20L527.3203333333333%2C130.0100369742948%20L528.3687499999999%2C129.7886443986153%20L529.4171666666666%2C129.56725182293582%20L530.4655833333334%2C129.34585924725644%20L531.514%2C129.1244666715769%20L532.5624166666666%2C128.90307409589747%20L533.6108333333333%2C128.68168152021804%20L534.6592499999999%2C128.46028894453855%20L535.7076666666667%2C128.23889636885912%20L536.7560833333333%2C128.01750379317969%20L537.8045%2C127.7961112175002%20L538.8529166666667%2C127.57471864182077%20L539.9013333333332%2C127.35332606614128%20L540.94975%2C127.13193349046179%20L541.9981666666666%2C126.91054091478242%20L543.0465833333333%2C126.68914833910287%20L544.095%2C126.4677557634235%20L545.1434166666666%2C126.24636318774401%20L546.1918333333333%2C126.02497061206452%20L547.2402500000001%2C125.80357803638503%20L548.2886666666666%2C125.5821854607056%20L549.3370833333333%2C125.36079288502611%20L550.3855%2C125.13940030934674%20L551.4339166666666%2C124.91800773366725%20L552.4823333333334%2C124.69661515798776%20L553.53075%2C124.47522258230833%20L554.5791666666667%2C124.25383000662885%20L555.6275833333333%2C124.03243743094941%20L556.6759999999999%2C123.81104485526998%20L557.7244166666667%2C123.58965227959044%20L558.7728333333334%2C123.36825970391106%20L559.82125%2C123.14686712823158%20L560.8696666666667%2C122.92547455255215%20L561.9180833333332%2C122.70408197687266%20L562.9665%2C122.48268940119317%20L564.0149166666666%2C122.26129682551374%20L565.0633333333333%2C122.03990424983431%20L566.11175%2C121.81851167415482%20L567.1601666666666%2C121.59711909847539%20L568.2085833333333%2C121.3757265227959%20L569.2570000000001%2C121.15433394711641%20L570.3054166666667%2C120.93294137143698%20L571.3538333333333%2C120.71154879575755%20L572.40225%2C120.49015622007806%20L573.4506666666666%2C120.26876364439863%20L574.4990833333333%2C120.04737106871914%20L575.5475%2C119.82597849303971%20L576.5959166666667%2C119.60458591736028%20L577.6443333333333%2C119.3831933416808%20L578.6927499999999%2C119.16180076600136%20L579.7411666666667%2C118.94040819032188%20L580.7895833333333%2C118.71901561464244%20L581.8380000000001%2C118.49762303896296%20L582.8864166666666%2C118.27623046328353%20L583.9348333333334%2C118.05483788760404%20L584.98325%2C117.8334453119246%20L586.0316666666666%2C117.61205273624512%20L587.0800833333334%2C117.39066016056569%20L588.1285%2C117.1692675848862%20L589.1769166666667%2C116.94787500920677%20L590.2253333333333%2C116.72648243352728%20L591.27375%2C116.50508985784785%20L592.3221666666667%2C116.28369728216836%20L593.3705833333333%2C116.06230470648893%20L594.419%2C115.84091213080944%20L595.4674166666666%2C115.61951955513001%20L596.5158333333334%2C115.39812697945052%20L597.5642499999999%2C115.17673440377109%20L598.6126666666667%2C114.9553418280916%20L599.6610833333334%2C114.73394925241217%20L600.7095%2C114.51255667673269%20L601.7579166666667%2C114.29116410105325%20L602.8063333333333%2C114.06977152537382%20L603.8547500000001%2C113.84837894969434%20L604.9031666666667%2C113.62698637401485%20L605.9515833333334%2C113.40559379833542%20L607%2C113.18420122265593%22%20fill%3D%22none%22%20stroke%3D%22transparent%22%20stroke-width%3D%2214%22%20stroke-linecap%3D%22round%22%20pointer-events%3D%22stroke%22%20data-role%3D%22xy-fit-hit%22%20data-bar-group%3D%22On%20campus%22%20aria-hidden%3D%22true%22%20clip-path%3D%22url(%23gb2-xy-data-clip-p0)%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Cpath%20d%3D%22%20M60%2C287.54423793057583%20L62.32475%2C286.60044193598435%20L64.6495%2C285.65664594139287%20L66.97425%2C284.7128499468014%20L69.299%2C283.7690539522099%20L71.62375%2C282.8252579576184%20L73.9485%2C281.88146196302694%20L76.27325%2C280.93766596843545%20L78.598%2C279.993869973844%20L80.92275000000001%2C279.05007397925255%20L83.2475%2C278.10627798466106%20L85.57225%2C277.16248199006964%20L87.89699999999999%2C276.21868599547815%20L90.22175%2C275.27489000088656%20L92.54650000000001%2C274.33109400629513%20L94.87125%2C273.38729801170365%20L97.196%2C272.4435020171122%20L99.52074999999999%2C271.49970602252074%20L101.8455%2C270.55591002792926%20L104.17025%2C269.6121140333378%20L106.495%2C268.6683180387463%20L108.81975%2C267.7245220441548%20L111.1445%2C266.7807260495633%20L113.46925%2C265.83693005497184%20L115.794%2C264.89313406038036%20L118.11875%2C263.9493380657889%20L120.4435%2C263.0055420711974%20L122.76825%2C262.0617460766059%20L125.093%2C261.11795008201443%20L127.41775%2C260.17415408742295%20L129.7425%2C259.23035809283147%20L132.06725%2C258.28656209824%20L134.392%2C257.3427661036485%20L136.71675%2C256.398970109057%20L139.04149999999998%2C255.45517411446556%20L141.36624999999998%2C254.51137811987408%20L143.691%2C253.5675821252826%20L146.01574999999997%2C252.62378613069112%20L148.3405%2C251.67999013609966%20L150.66525%2C250.73619414150818%20L152.99%2C249.7923981469167%20L155.31475%2C248.84860215232524%20L157.6395%2C247.90480615773373%20L159.96425%2C246.96101016314225%20L162.289%2C246.0172141685508%20L164.61374999999998%2C245.07341817395928%20L166.9385%2C244.12962217936783%20L169.26324999999997%2C243.18582618477637%20L171.588%2C242.24203019018483%20L173.91274999999996%2C241.29823419559338%20L176.2375%2C240.3544382010019%20L178.56224999999998%2C239.41064220641042%20L180.887%2C238.46684621181896%20L183.21174999999997%2C237.52305021722748%20L185.5365%2C236.57925422263597%20L187.86125%2C235.6354582280445%20L190.186%2C234.691662233453%20L192.51075%2C233.74786623886155%20L194.8355%2C232.8040702442701%20L197.16025%2C231.8602742496786%20L199.485%2C230.9164782550871%20L201.80974999999998%2C229.97268226049562%20L204.1345%2C229.02888626590413%20L206.45925%2C228.08509027131268%20L208.784%2C227.1412942767212%20L211.10875%2C226.1974982821297%20L213.43349999999998%2C225.25370228753823%20L215.75825%2C224.30990629294672%20L218.083%2C223.36611029835527%20L220.40774999999996%2C222.4223143037638%20L222.7325%2C221.47851830917233%20L225.05724999999998%2C220.53472231458085%20L227.382%2C219.59092631998934%20L229.70674999999997%2C218.64713032539788%20L232.03149999999997%2C217.7033343308064%20L234.35625000000002%2C216.75953833621494%20L236.68099999999998%2C215.81574234162343%20L239.00575%2C214.87194634703192%20L241.33049999999997%2C213.92815035244047%20L243.65525%2C212.984354357849%20L245.98000000000002%2C212.04055836325753%20L248.30474999999996%2C211.09676236866605%20L250.62949999999998%2C210.15296637407457%20L252.95424999999997%2C209.20917037948306%20L255.279%2C208.2653743848916%20L257.60374999999993%2C207.32157839030015%20L259.9285%2C206.3777823957087%20L262.25325%2C205.43398640111715%20L264.578%2C204.4901904065257%20L266.90274999999997%2C203.5463944119342%20L269.22749999999996%2C202.60259841734273%20L271.55224999999996%2C201.65880242275125%20L273.877%2C200.71500642815977%20L276.20174999999995%2C199.77121043356829%20L278.52649999999994%2C198.82741443897683%20L280.85125%2C197.88361844438532%20L283.176%2C196.93982244979387%20L285.50075000000004%2C195.99602645520238%20L287.8254999999999%2C195.05223046061087%20L290.15024999999997%2C194.10843446601942%20L292.475%2C193.16463847142796%20L294.4088383838384%2C192.37954376410286%20L296.3426767676767%2C191.5944490567778%20L298.2765151515151%2C190.8093543494528%20L300.21035353535353%2C190.0242596421277%20L302.1441919191919%2C189.2391649348027%20L304.07803030303035%2C188.4540702274776%20L306.01186868686864%2C187.66897552015251%20L307.94570707070704%2C186.88388081282747%20L309.87954545454545%2C186.09878610550243%20L311.81338383838386%2C185.31369139817735%20L313.7472222222222%2C184.5285966908523%20L315.68106060606067%2C183.74350198352724%20L317.614898989899%2C182.9584072762022%20L319.54873737373737%2C182.17331256887715%20L321.4825757575758%2C181.3882178615521%20L323.4164141414141%2C180.60312315422703%20L325.35025252525253%2C179.81802844690193%20L327.2840909090909%2C179.03293373957692%20L329.2179292929293%2C178.24783903225182%20L331.1517676767677%2C177.46274432492683%20L333.08560606060604%2C176.67764961760173%20L335.01944444444445%2C175.89255491027671%20L336.9532828282828%2C175.10746020295161%20L338.88712121212126%2C174.32236549562654%20L340.8209595959596%2C173.5372707883015%20L342.75479797979796%2C172.75217608097645%20L344.6886363636363%2C171.9670813736514%20L346.62247474747477%2C171.18198666632634%20L348.5563131313131%2C170.39689195900127%20L350.4901515151515%2C169.61179725167622%20L352.42398989898993%2C168.82670254435118%20L354.3578282828283%2C168.04160783702613%20L356.29166666666663%2C167.25651312970106%20L358.2255050505051%2C166.47141842237596%20L360.15934343434344%2C165.68632371505095%20L362.0931818181818%2C164.90122900772585%20L364.02702020202025%2C164.11613430040086%20L365.9608585858586%2C163.3310395930758%20L367.89469696969695%2C162.5459448857507%20L369.8285353535353%2C161.76085017842564%20L371.76237373737376%2C160.97575547110057%20L373.6962121212121%2C160.19066076377555%20L375.63005050505046%2C159.40556605645048%20L377.5638888888889%2C158.62047134912547%20L379.4977272727273%2C157.8353766418004%20L381.4315656565656%2C157.05028193447527%20L383.36540404040403%2C156.26518722715025%20L385.29924242424244%2C155.48009251982523%20L387.2330808080808%2C154.69499781250016%20L389.16691919191925%2C153.9099031051751%20L391.1007575757576%2C153.12480839785002%20L393.03459595959595%2C152.33971369052495%20L394.96843434343435%2C151.55461898319987%20L396.9022727272727%2C150.76952427587491%20L398.8361111111111%2C149.98442956854979%20L400.76994949494957%2C149.1993348612247%20L402.7037878787879%2C148.4142401538997%20L404.63762626262627%2C147.62914544657463%20L406.5714646464646%2C146.84405073924955%20L408.505303030303%2C146.05895603192454%20L410.4391414141414%2C145.27386132459947%20L412.3729797979798%2C144.4887666172744%20L414.30681818181824%2C143.70367190994932%20L416.2406565656566%2C142.9185772026243%20L418.17449494949494%2C142.13348249529923%20L420.10833333333335%2C141.34838778797416%20L422.04217171717175%2C140.56329308064915%20L423.9760101010101%2C139.77819837332402%20L425.9098484848485%2C138.993103665999%20L427.8436868686869%2C138.20800895867393%20L429.77752525252527%2C137.42291425134886%20L431.7113636363637%2C136.63781954402378%20L433.645202020202%2C135.85272483669877%20L435.5790404040404%2C135.0676301293737%20L437.5128787878787%2C134.28253542204868%20L439.4467171717172%2C133.4974407147236%20L441.3805555555556%2C132.71234600739854%20L443.31439393939394%2C131.92725130007346%20L445.24823232323234%2C131.14215659274845%20L447.1820707070707%2C130.35706188542338%20L449.1159090909091%2C129.5719671780983%20L451.04974747474756%2C128.78687247077323%20L452.98358585858585%2C128.00177776344822%20L454.91742424242426%2C127.21668305612314%20L456.85126262626267%2C126.43158834879807%20L458.7851010101011%2C125.646493641473%20L460.71893939393937%2C124.86139893414793%20L462.6527777777778%2C124.07630422682297%20L464.5866161616161%2C123.2912095194979%20L466.5204545454545%2C122.50611481217277%20L468.454292929293%2C121.72102010484775%20L470.38813131313134%2C120.93592539752268%20L472.32196969696975%2C120.15083069019761%20L474.2558080808082%2C119.3657359828726%20L476.1896464646465%2C118.58064127554752%20L478.1234848484849%2C117.79554656822245%20L480.0573232323232%2C117.01045186089738%20L481.99116161616166%2C116.22535715357236%20L483.925%2C115.44026244624729%20L485.15575%2C114.94060574322828%20L486.38650000000007%2C114.4409490402092%20L487.61725%2C113.94129233719025%20L488.84800000000007%2C113.44163563417118%20L490.07875%2C112.94197893115216%20L491.30950000000007%2C112.44232222813315%20L492.54025%2C111.9426655251142%20L493.771%2C111.44300882209512%20L495.0017500000001%2C110.94335211907611%20L496.2325%2C110.4436954160571%20L497.46325%2C109.94403871303808%20L498.694%2C109.44438201001901%20L499.92475%2C108.94472530700006%20L501.1555000000001%2C108.44506860398104%20L502.38624999999996%2C107.94541190096203%20L503.617%2C107.44575519794301%20L504.84775%2C106.946098494924%20L506.0785000000001%2C106.44644179190493%20L507.30925%2C105.94678508888592%20L508.53999999999996%2C105.4471283858669%20L509.77075%2C104.94747168284783%20L511.0015%2C104.44781497982893%20L512.23225%2C103.9481582768098%20L513.463%2C103.44850157379085%20L514.6937500000001%2C102.94884487077178%20L515.9245000000001%2C102.44918816775282%20L517.15525%2C101.94953146473381%20L518.386%2C101.4498747617148%20L519.61675%2C100.95021805869573%20L520.8475000000001%2C100.45056135567671%20L522.07825%2C99.9509046526577%20L523.309%2C99.45124794963868%20L524.53975%2C98.95159124661967%20L525.7705000000001%2C98.45193454360066%20L527.00125%2C97.9522778405817%20L528.232%2C97.45262113756263%20L529.46275%2C96.95296443454362%20L530.6935000000001%2C96.4533077315246%20L531.92425%2C95.95365102850553%20L533.155%2C95.45399432548652%20L534.3857499999999%2C94.95433762246756%20L535.6165000000001%2C94.45468091944849%20L536.84725%2C93.95502421642954%20L538.078%2C93.45536751341052%20L539.30875%2C92.95571081039145%20L540.5395%2C92.4560541073725%20L541.77025%2C91.95639740435342%20L543.001%2C91.45674070133441%20L544.23175%2C90.95708399831534%20L545.4625000000001%2C90.45742729529633%20L546.69325%2C89.95777059227737%20L547.924%2C89.4581138892583%20L549.1547499999999%2C88.95845718623929%20L550.3855000000001%2C88.45880048322033%20L551.61625%2C87.95914378020126%20L552.8470000000001%2C87.45948707718225%20L554.0777499999999%2C86.95983037416323%20L555.3085%2C86.46017367114422%20L556.53925%2C85.9605169681252%20L557.77%2C85.46086026510619%20L559.00075%2C84.96120356208712%20L560.2315%2C84.46154685906816%20L561.46225%2C83.9618901560491%20L562.693%2C83.46223345303008%20L563.9237499999999%2C82.96257675001112%20L565.1545000000001%2C82.46292004699205%20L566.38525%2C81.96326334397304%20L567.616%2C81.46360664095403%20L568.8467499999999%2C80.96394993793501%20L570.0775%2C80.464293234916%20L571.30825%2C79.96463653189699%20L572.539%2C79.46497982887797%20L573.76975%2C78.96532312585896%20L575.0005%2C78.46566642283989%20L576.2312499999999%2C77.96600971982093%20L577.462%2C77.46635301680192%20L578.6927499999999%2C76.9666963137829%20L579.9235%2C76.46703961076383%20L581.15425%2C75.96738290774482%20L582.385%2C75.46772620472575%20L583.61575%2C74.96806950170685%20L584.8465%2C74.46841279868778%20L586.07725%2C73.96875609566877%20L587.308%2C73.46909939264981%20L588.53875%2C72.96944268963074%20L589.7695%2C72.46978598661173%20L591.00025%2C71.97012928359266%20L592.231%2C71.47047258057364%20L593.4617499999999%2C70.97081587755463%20L594.6925%2C70.47115917453556%20L595.92325%2C69.9715024715166%20L597.1539999999999%2C69.47184576849759%20L598.3847499999999%2C68.97218906547863%20L599.6155%2C68.4725323624595%20L600.84625%2C67.97287565944055%20L602.077%2C67.47321895642148%20L603.30775%2C66.97356225340246%20L604.5385%2C66.47390555038345%20L605.76925%2C65.97424884736444%20L607%2C65.47459214434537%22%20fill%3D%22none%22%20stroke%3D%22transparent%22%20stroke-width%3D%2214%22%20stroke-linecap%3D%22round%22%20pointer-events%3D%22stroke%22%20data-role%3D%22xy-fit-hit%22%20data-bar-group%3D%22Off%20campus%22%20aria-hidden%3D%22true%22%20clip-path%3D%22url(%23gb2-xy-data-clip-p0)%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Cpath%20d%3D%22%20M60%2C228.6933711423731%20L62.05125%2C228.2602117551742%20L64.1025%2C227.82705236797526%20L66.15375%2C227.39389298077634%20L68.205%2C226.9607335935774%20L70.25625%2C226.52757420637843%20L72.3075%2C226.0944148191795%20L74.35875%2C225.6612554319806%20L76.41%2C225.2280960447816%20L78.46125%2C224.79493665758267%20L80.5125%2C224.36177727038375%20L82.56375%2C223.92861788318484%20L84.61500000000001%2C223.49545849598587%20L86.66624999999999%2C223.06229910878687%20L88.7175%2C222.62913972158796%20L90.76875%2C222.19598033438905%20L92.82%2C221.7628209471901%20L94.87125%2C221.3296615599912%20L96.9225%2C220.89650217279225%20L98.97375%2C220.46334278559328%20L101.025%2C220.03018339839434%20L103.07625%2C219.59702401119543%20L105.1275%2C219.16386462399646%20L107.17875%2C218.73070523679755%20L109.23%2C218.2975458495986%20L111.28125%2C217.8643864623996%20L113.3325%2C217.4312270752007%20L115.38375%2C216.99806768800178%20L117.435%2C216.56490830080287%20L119.48625%2C216.1317489136039%20L121.5375%2C215.69858952640496%20L123.58875%2C215.265430139206%20L125.64%2C214.8322707520071%20L127.69125000000001%2C214.39911136480814%20L129.7425%2C213.9659519776092%20L131.79375%2C213.53279259041028%20L133.845%2C213.0996332032113%20L135.89625%2C212.66647381601237%20L137.9475%2C212.23331442881346%20L139.99875%2C211.8001550416145%20L142.05%2C211.36699565441558%20L144.10125%2C210.93383626721663%20L146.1525%2C210.50067688001766%20L148.20375%2C210.06751749281872%20L150.255%2C209.6343581056198%20L152.30624999999998%2C209.20119871842084%20L154.3575%2C208.76803933122193%20L156.40875%2C208.334879944023%20L158.46%2C207.90172055682405%20L160.51125000000002%2C207.46856116962513%20L162.5625%2C207.03540178242616%20L164.61374999999998%2C206.60224239522722%20L166.665%2C206.1690830080283%20L168.71625%2C205.7359236208294%20L170.7675%2C205.3027642336304%20L172.81875000000002%2C204.86960484643149%20L174.87%2C204.43644545923252%20L176.92125%2C204.0032860720336%20L178.9725%2C203.57012668483466%20L181.02375%2C203.1369672976357%20L183.075%2C202.70380791043675%20L185.12625%2C202.27064852323784%20L187.1775%2C201.83748913603887%20L189.22875%2C201.40432974883998%20L191.28%2C200.97117036164101%20L193.33124999999998%2C200.5380109744421%20L195.38250000000002%2C200.1048515872431%20L197.43375%2C199.6716922000442%20L199.485%2C199.23853281284525%20L201.53625%2C198.80537342564634%20L203.5875%2C198.37221403844737%20L205.63875%2C197.93905465124845%20L207.69%2C197.50589526404946%20L209.74125%2C197.07273587685054%20L211.79250000000002%2C196.63957648965163%20L213.84375%2C196.2064171024527%20L215.89499999999998%2C195.77325771525372%20L217.94625%2C195.3400983280548%20L219.9975%2C194.90693894085587%20L222.04875%2C194.47377955365693%20L224.1%2C194.040620166458%20L226.15125%2C193.60746077925904%20L228.2025%2C193.17430139206013%20L230.25375%2C192.7411420048612%20L232.305%2C192.30798261766222%20L234.35625000000002%2C191.87482323046328%20L236.4075%2C191.44166384326437%20L238.45874999999998%2C191.0085044560654%20L240.51000000000002%2C190.57534506886648%20L242.56125%2C190.14218568166754%20L244.61249999999998%2C189.70902629446857%20L246.66375%2C189.27586690726966%20L248.71499999999997%2C188.84270752007072%20L250.76624999999999%2C188.40954813287175%20L252.81750000000002%2C187.97638874567286%20L254.86875%2C187.5432293584739%20L256.92%2C187.11006997127495%20L258.97125%2C186.67691058407598%20L261.02250000000004%2C186.24375119687707%20L263.07375%2C185.81059180967816%20L265.125%2C185.37743242247922%20L267.51927609427605%2C184.87183672922794%20L269.9135521885522%2C184.36624103597663%20L272.30782828282827%2C183.8606453427253%20L274.7021043771043%2C183.355049649474%20L277.0963804713805%2C182.84945395622276%20L279.49065656565654%2C182.34385826297148%20L281.88493265993264%2C181.8382625697202%20L284.27920875420875%2C181.3326668764689%20L286.6734848484848%2C180.8270711832176%20L289.0677609427609%2C180.32147548996633%20L291.462037037037%2C179.81587979671505%20L293.8563131313131%2C179.3102841034638%20L296.2505892255892%2C178.80468841021246%20L298.64486531986535%2C178.29909271696116%20L301.03914141414145%2C177.79349702370988%20L303.4334175084175%2C177.2879013304586%20L305.8276936026936%2C176.7823056372073%20L308.2219696969697%2C176.276709943956%20L310.6162457912458%2C175.77111425070476%20L313.0105218855219%2C175.26551855745348%20L315.404797979798%2C174.75992286420214%20L317.79907407407404%2C174.2543271709509%20L320.1933501683502%2C173.7487314776996%20L322.58762626262626%2C173.24313578444833%20L324.98190235690237%2C172.73754009119702%20L327.3761784511785%2C172.23194439794568%20L329.7704545454545%2C171.72634870469443%20L332.16473063973064%2C171.22075301144315%20L334.55900673400674%2C170.71515731819187%20L336.9532828282828%2C170.2095616249406%20L339.3475589225589%2C169.70396593168928%20L341.74183501683507%2C169.198370238438%20L344.13611111111106%2C168.69277454518672%20L346.5303872053872%2C168.18717885193547%20L348.92466329966334%2C167.68158315868413%20L351.3189393939394%2C167.17598746543288%20L353.7132154882155%2C166.67039177218155%20L356.1074915824916%2C166.16479607893027%20L358.50176767676766%2C165.65920038567896%20L360.89604377104376%2C165.15360469242768%20L363.2903198653199%2C164.64800899917643%20L365.6845959595959%2C164.14241330592515%20L368.07887205387203%2C163.63681761267384%20L370.47314814814814%2C163.13122191942261%20L372.8674242424242%2C162.62562622617128%20L375.2617003367003%2C162.12003053292%20L377.6559764309764%2C161.61443483966872%20L380.0502525252525%2C161.10883914641738%20L382.44452861952857%2C160.6032434531661%20L384.83880471380473%2C160.09764775991482%20L387.2330808080808%2C159.59205206666354%20L389.6273569023569%2C159.08645637341226%20L392.021632996633%2C158.58086068016092%20L394.41590909090905%2C158.0752649869097%20L396.81018518518516%2C157.56966929365842%20L399.20446127946127%2C157.06407360040714%20L401.5987373737374%2C156.5584779071558%20L403.99301346801343%2C156.05288221390452%20L406.3872895622896%2C155.54728652065324%20L408.7815656565656%2C155.04169082740196%20L411.17584175084176%2C154.53609513415068%20L413.57011784511786%2C154.0304994408994%20L415.9643939393939%2C153.52490374764807%20L418.35867003367%2C153.0193080543968%20L420.75294612794613%2C152.5137123611455%20L423.1472222222222%2C152.00811666789429%20L425.5414983164983%2C151.50252097464295%20L427.9357744107744%2C150.99692528139167%20L430.33005050505045%2C150.4913295881404%20L432.72432659932656%2C149.9857338948891%20L435.11860269360267%2C149.48013820163783%20L437.5128787878787%2C148.9745425083865%20L439.9071548821549%2C148.4689468151352%20L442.30143097643094%2C147.96335112188393%20L444.6957070707071%2C147.4577554286326%20L447.0899831649831%2C146.95215973538137%20L449.48425925925926%2C146.4465640421301%20L451.8785353535354%2C145.9409683488788%20L454.2728114478114%2C145.43537265562753%20L456.6670875420875%2C144.92977696237625%20L459.06136363636364%2C144.42418126912492%20L461.45563973063975%2C143.91858557587364%20L463.84991582491585%2C143.41298988262236%20L466.2441919191918%2C142.90739418937108%20L468.63846801346796%2C142.4017984961198%20L471.0327441077441%2C141.89620280286846%20L473.4270202020202%2C141.39060710961718%20L475.82129629629617%2C140.88501141636596%20L478.21557239057233%2C140.37941572311468%20L480.6098484848485%2C139.87382002986334%20L483.00412457912455%2C139.36822433661206%20L485.39840067340066%2C138.86262864336078%20L487.7926767676767%2C138.3570329501095%20L490.1869528619528%2C137.85143725685822%20L492.5812289562289%2C137.34584156360688%20L494.9755050505051%2C136.8402458703556%20L497.3697811447811%2C136.33465017710432%20L499.7640572390572%2C135.82905448385304%20L502.1583333333333%2C135.32345879060176%20L503.20674999999994%2C135.10206621492233%20L504.25516666666664%2C134.88067363924284%20L505.30358333333334%2C134.6592810635634%20L506.352%2C134.43788848788392%20L507.4004166666667%2C134.2164959122045%20L508.4488333333333%2C133.995103336525%20L509.49724999999995%2C133.77371076084557%20L510.5456666666666%2C133.55231818516614%20L511.59408333333334%2C133.33092560948666%20L512.6424999999999%2C133.10953303380717%20L513.6909166666667%2C132.88814045812774%20L514.7393333333333%2C132.66674788244825%20L515.78775%2C132.44535530676882%20L516.8361666666667%2C132.22396273108933%20L517.8845833333332%2C132.0025701554099%20L518.933%2C131.7811775797304%20L519.9814166666666%2C131.55978500405098%20L521.0298333333333%2C131.3383924283715%20L522.0782499999999%2C131.11699985269206%20L523.1266666666667%2C130.89560727701257%20L524.1750833333333%2C130.67421470133314%20L525.2235%2C130.4528221256537%20L526.2719166666666%2C130.23142954997422%20L527.3203333333333%2C130.0100369742948%20L528.3687499999999%2C129.7886443986153%20L529.4171666666666%2C129.56725182293582%20L530.4655833333334%2C129.34585924725644%20L531.514%2C129.1244666715769%20L532.5624166666666%2C128.90307409589747%20L533.6108333333333%2C128.68168152021804%20L534.6592499999999%2C128.46028894453855%20L535.7076666666667%2C128.23889636885912%20L536.7560833333333%2C128.01750379317969%20L537.8045%2C127.7961112175002%20L538.8529166666667%2C127.57471864182077%20L539.9013333333332%2C127.35332606614128%20L540.94975%2C127.13193349046179%20L541.9981666666666%2C126.91054091478242%20L543.0465833333333%2C126.68914833910287%20L544.095%2C126.4677557634235%20L545.1434166666666%2C126.24636318774401%20L546.1918333333333%2C126.02497061206452%20L547.2402500000001%2C125.80357803638503%20L548.2886666666666%2C125.5821854607056%20L549.3370833333333%2C125.36079288502611%20L550.3855%2C125.13940030934674%20L551.4339166666666%2C124.91800773366725%20L552.4823333333334%2C124.69661515798776%20L553.53075%2C124.47522258230833%20L554.5791666666667%2C124.25383000662885%20L555.6275833333333%2C124.03243743094941%20L556.6759999999999%2C123.81104485526998%20L557.7244166666667%2C123.58965227959044%20L558.7728333333334%2C123.36825970391106%20L559.82125%2C123.14686712823158%20L560.8696666666667%2C122.92547455255215%20L561.9180833333332%2C122.70408197687266%20L562.9665%2C122.48268940119317%20L564.0149166666666%2C122.26129682551374%20L565.0633333333333%2C122.03990424983431%20L566.11175%2C121.81851167415482%20L567.1601666666666%2C121.59711909847539%20L568.2085833333333%2C121.3757265227959%20L569.2570000000001%2C121.15433394711641%20L570.3054166666667%2C120.93294137143698%20L571.3538333333333%2C120.71154879575755%20L572.40225%2C120.49015622007806%20L573.4506666666666%2C120.26876364439863%20L574.4990833333333%2C120.04737106871914%20L575.5475%2C119.82597849303971%20L576.5959166666667%2C119.60458591736028%20L577.6443333333333%2C119.3831933416808%20L578.6927499999999%2C119.16180076600136%20L579.7411666666667%2C118.94040819032188%20L580.7895833333333%2C118.71901561464244%20L581.8380000000001%2C118.49762303896296%20L582.8864166666666%2C118.27623046328353%20L583.9348333333334%2C118.05483788760404%20L584.98325%2C117.8334453119246%20L586.0316666666666%2C117.61205273624512%20L587.0800833333334%2C117.39066016056569%20L588.1285%2C117.1692675848862%20L589.1769166666667%2C116.94787500920677%20L590.2253333333333%2C116.72648243352728%20L591.27375%2C116.50508985784785%20L592.3221666666667%2C116.28369728216836%20L593.3705833333333%2C116.06230470648893%20L594.419%2C115.84091213080944%20L595.4674166666666%2C115.61951955513001%20L596.5158333333334%2C115.39812697945052%20L597.5642499999999%2C115.17673440377109%20L598.6126666666667%2C114.9553418280916%20L599.6610833333334%2C114.73394925241217%20L600.7095%2C114.51255667673269%20L601.7579166666667%2C114.29116410105325%20L602.8063333333333%2C114.06977152537382%20L603.8547500000001%2C113.84837894969434%20L604.9031666666667%2C113.62698637401485%20L605.9515833333334%2C113.40559379833542%20L607%2C113.18420122265593%22%20fill%3D%22none%22%20stroke%3D%22%232d5c94%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20data-role%3D%22xy-fit%22%20data-facet%3D%22%22%20data-bar-group%3D%22On%20campus%22%20clip-path%3D%22url(%23gb2-xy-data-clip-p0)%22%20pointer-events%3D%22stroke%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Cpath%20d%3D%22%20M60%2C287.54423793057583%20L62.32475%2C286.60044193598435%20L64.6495%2C285.65664594139287%20L66.97425%2C284.7128499468014%20L69.299%2C283.7690539522099%20L71.62375%2C282.8252579576184%20L73.9485%2C281.88146196302694%20L76.27325%2C280.93766596843545%20L78.598%2C279.993869973844%20L80.92275000000001%2C279.05007397925255%20L83.2475%2C278.10627798466106%20L85.57225%2C277.16248199006964%20L87.89699999999999%2C276.21868599547815%20L90.22175%2C275.27489000088656%20L92.54650000000001%2C274.33109400629513%20L94.87125%2C273.38729801170365%20L97.196%2C272.4435020171122%20L99.52074999999999%2C271.49970602252074%20L101.8455%2C270.55591002792926%20L104.17025%2C269.6121140333378%20L106.495%2C268.6683180387463%20L108.81975%2C267.7245220441548%20L111.1445%2C266.7807260495633%20L113.46925%2C265.83693005497184%20L115.794%2C264.89313406038036%20L118.11875%2C263.9493380657889%20L120.4435%2C263.0055420711974%20L122.76825%2C262.0617460766059%20L125.093%2C261.11795008201443%20L127.41775%2C260.17415408742295%20L129.7425%2C259.23035809283147%20L132.06725%2C258.28656209824%20L134.392%2C257.3427661036485%20L136.71675%2C256.398970109057%20L139.04149999999998%2C255.45517411446556%20L141.36624999999998%2C254.51137811987408%20L143.691%2C253.5675821252826%20L146.01574999999997%2C252.62378613069112%20L148.3405%2C251.67999013609966%20L150.66525%2C250.73619414150818%20L152.99%2C249.7923981469167%20L155.31475%2C248.84860215232524%20L157.6395%2C247.90480615773373%20L159.96425%2C246.96101016314225%20L162.289%2C246.0172141685508%20L164.61374999999998%2C245.07341817395928%20L166.9385%2C244.12962217936783%20L169.26324999999997%2C243.18582618477637%20L171.588%2C242.24203019018483%20L173.91274999999996%2C241.29823419559338%20L176.2375%2C240.3544382010019%20L178.56224999999998%2C239.41064220641042%20L180.887%2C238.46684621181896%20L183.21174999999997%2C237.52305021722748%20L185.5365%2C236.57925422263597%20L187.86125%2C235.6354582280445%20L190.186%2C234.691662233453%20L192.51075%2C233.74786623886155%20L194.8355%2C232.8040702442701%20L197.16025%2C231.8602742496786%20L199.485%2C230.9164782550871%20L201.80974999999998%2C229.97268226049562%20L204.1345%2C229.02888626590413%20L206.45925%2C228.08509027131268%20L208.784%2C227.1412942767212%20L211.10875%2C226.1974982821297%20L213.43349999999998%2C225.25370228753823%20L215.75825%2C224.30990629294672%20L218.083%2C223.36611029835527%20L220.40774999999996%2C222.4223143037638%20L222.7325%2C221.47851830917233%20L225.05724999999998%2C220.53472231458085%20L227.382%2C219.59092631998934%20L229.70674999999997%2C218.64713032539788%20L232.03149999999997%2C217.7033343308064%20L234.35625000000002%2C216.75953833621494%20L236.68099999999998%2C215.81574234162343%20L239.00575%2C214.87194634703192%20L241.33049999999997%2C213.92815035244047%20L243.65525%2C212.984354357849%20L245.98000000000002%2C212.04055836325753%20L248.30474999999996%2C211.09676236866605%20L250.62949999999998%2C210.15296637407457%20L252.95424999999997%2C209.20917037948306%20L255.279%2C208.2653743848916%20L257.60374999999993%2C207.32157839030015%20L259.9285%2C206.3777823957087%20L262.25325%2C205.43398640111715%20L264.578%2C204.4901904065257%20L266.90274999999997%2C203.5463944119342%20L269.22749999999996%2C202.60259841734273%20L271.55224999999996%2C201.65880242275125%20L273.877%2C200.71500642815977%20L276.20174999999995%2C199.77121043356829%20L278.52649999999994%2C198.82741443897683%20L280.85125%2C197.88361844438532%20L283.176%2C196.93982244979387%20L285.50075000000004%2C195.99602645520238%20L287.8254999999999%2C195.05223046061087%20L290.15024999999997%2C194.10843446601942%20L292.475%2C193.16463847142796%20L294.4088383838384%2C192.37954376410286%20L296.3426767676767%2C191.5944490567778%20L298.2765151515151%2C190.8093543494528%20L300.21035353535353%2C190.0242596421277%20L302.1441919191919%2C189.2391649348027%20L304.07803030303035%2C188.4540702274776%20L306.01186868686864%2C187.66897552015251%20L307.94570707070704%2C186.88388081282747%20L309.87954545454545%2C186.09878610550243%20L311.81338383838386%2C185.31369139817735%20L313.7472222222222%2C184.5285966908523%20L315.68106060606067%2C183.74350198352724%20L317.614898989899%2C182.9584072762022%20L319.54873737373737%2C182.17331256887715%20L321.4825757575758%2C181.3882178615521%20L323.4164141414141%2C180.60312315422703%20L325.35025252525253%2C179.81802844690193%20L327.2840909090909%2C179.03293373957692%20L329.2179292929293%2C178.24783903225182%20L331.1517676767677%2C177.46274432492683%20L333.08560606060604%2C176.67764961760173%20L335.01944444444445%2C175.89255491027671%20L336.9532828282828%2C175.10746020295161%20L338.88712121212126%2C174.32236549562654%20L340.8209595959596%2C173.5372707883015%20L342.75479797979796%2C172.75217608097645%20L344.6886363636363%2C171.9670813736514%20L346.62247474747477%2C171.18198666632634%20L348.5563131313131%2C170.39689195900127%20L350.4901515151515%2C169.61179725167622%20L352.42398989898993%2C168.82670254435118%20L354.3578282828283%2C168.04160783702613%20L356.29166666666663%2C167.25651312970106%20L358.2255050505051%2C166.47141842237596%20L360.15934343434344%2C165.68632371505095%20L362.0931818181818%2C164.90122900772585%20L364.02702020202025%2C164.11613430040086%20L365.9608585858586%2C163.3310395930758%20L367.89469696969695%2C162.5459448857507%20L369.8285353535353%2C161.76085017842564%20L371.76237373737376%2C160.97575547110057%20L373.6962121212121%2C160.19066076377555%20L375.63005050505046%2C159.40556605645048%20L377.5638888888889%2C158.62047134912547%20L379.4977272727273%2C157.8353766418004%20L381.4315656565656%2C157.05028193447527%20L383.36540404040403%2C156.26518722715025%20L385.29924242424244%2C155.48009251982523%20L387.2330808080808%2C154.69499781250016%20L389.16691919191925%2C153.9099031051751%20L391.1007575757576%2C153.12480839785002%20L393.03459595959595%2C152.33971369052495%20L394.96843434343435%2C151.55461898319987%20L396.9022727272727%2C150.76952427587491%20L398.8361111111111%2C149.98442956854979%20L400.76994949494957%2C149.1993348612247%20L402.7037878787879%2C148.4142401538997%20L404.63762626262627%2C147.62914544657463%20L406.5714646464646%2C146.84405073924955%20L408.505303030303%2C146.05895603192454%20L410.4391414141414%2C145.27386132459947%20L412.3729797979798%2C144.4887666172744%20L414.30681818181824%2C143.70367190994932%20L416.2406565656566%2C142.9185772026243%20L418.17449494949494%2C142.13348249529923%20L420.10833333333335%2C141.34838778797416%20L422.04217171717175%2C140.56329308064915%20L423.9760101010101%2C139.77819837332402%20L425.9098484848485%2C138.993103665999%20L427.8436868686869%2C138.20800895867393%20L429.77752525252527%2C137.42291425134886%20L431.7113636363637%2C136.63781954402378%20L433.645202020202%2C135.85272483669877%20L435.5790404040404%2C135.0676301293737%20L437.5128787878787%2C134.28253542204868%20L439.4467171717172%2C133.4974407147236%20L441.3805555555556%2C132.71234600739854%20L443.31439393939394%2C131.92725130007346%20L445.24823232323234%2C131.14215659274845%20L447.1820707070707%2C130.35706188542338%20L449.1159090909091%2C129.5719671780983%20L451.04974747474756%2C128.78687247077323%20L452.98358585858585%2C128.00177776344822%20L454.91742424242426%2C127.21668305612314%20L456.85126262626267%2C126.43158834879807%20L458.7851010101011%2C125.646493641473%20L460.71893939393937%2C124.86139893414793%20L462.6527777777778%2C124.07630422682297%20L464.5866161616161%2C123.2912095194979%20L466.5204545454545%2C122.50611481217277%20L468.454292929293%2C121.72102010484775%20L470.38813131313134%2C120.93592539752268%20L472.32196969696975%2C120.15083069019761%20L474.2558080808082%2C119.3657359828726%20L476.1896464646465%2C118.58064127554752%20L478.1234848484849%2C117.79554656822245%20L480.0573232323232%2C117.01045186089738%20L481.99116161616166%2C116.22535715357236%20L483.925%2C115.44026244624729%20L485.15575%2C114.94060574322828%20L486.38650000000007%2C114.4409490402092%20L487.61725%2C113.94129233719025%20L488.84800000000007%2C113.44163563417118%20L490.07875%2C112.94197893115216%20L491.30950000000007%2C112.44232222813315%20L492.54025%2C111.9426655251142%20L493.771%2C111.44300882209512%20L495.0017500000001%2C110.94335211907611%20L496.2325%2C110.4436954160571%20L497.46325%2C109.94403871303808%20L498.694%2C109.44438201001901%20L499.92475%2C108.94472530700006%20L501.1555000000001%2C108.44506860398104%20L502.38624999999996%2C107.94541190096203%20L503.617%2C107.44575519794301%20L504.84775%2C106.946098494924%20L506.0785000000001%2C106.44644179190493%20L507.30925%2C105.94678508888592%20L508.53999999999996%2C105.4471283858669%20L509.77075%2C104.94747168284783%20L511.0015%2C104.44781497982893%20L512.23225%2C103.9481582768098%20L513.463%2C103.44850157379085%20L514.6937500000001%2C102.94884487077178%20L515.9245000000001%2C102.44918816775282%20L517.15525%2C101.94953146473381%20L518.386%2C101.4498747617148%20L519.61675%2C100.95021805869573%20L520.8475000000001%2C100.45056135567671%20L522.07825%2C99.9509046526577%20L523.309%2C99.45124794963868%20L524.53975%2C98.95159124661967%20L525.7705000000001%2C98.45193454360066%20L527.00125%2C97.9522778405817%20L528.232%2C97.45262113756263%20L529.46275%2C96.95296443454362%20L530.6935000000001%2C96.4533077315246%20L531.92425%2C95.95365102850553%20L533.155%2C95.45399432548652%20L534.3857499999999%2C94.95433762246756%20L535.6165000000001%2C94.45468091944849%20L536.84725%2C93.95502421642954%20L538.078%2C93.45536751341052%20L539.30875%2C92.95571081039145%20L540.5395%2C92.4560541073725%20L541.77025%2C91.95639740435342%20L543.001%2C91.45674070133441%20L544.23175%2C90.95708399831534%20L545.4625000000001%2C90.45742729529633%20L546.69325%2C89.95777059227737%20L547.924%2C89.4581138892583%20L549.1547499999999%2C88.95845718623929%20L550.3855000000001%2C88.45880048322033%20L551.61625%2C87.95914378020126%20L552.8470000000001%2C87.45948707718225%20L554.0777499999999%2C86.95983037416323%20L555.3085%2C86.46017367114422%20L556.53925%2C85.9605169681252%20L557.77%2C85.46086026510619%20L559.00075%2C84.96120356208712%20L560.2315%2C84.46154685906816%20L561.46225%2C83.9618901560491%20L562.693%2C83.46223345303008%20L563.9237499999999%2C82.96257675001112%20L565.1545000000001%2C82.46292004699205%20L566.38525%2C81.96326334397304%20L567.616%2C81.46360664095403%20L568.8467499999999%2C80.96394993793501%20L570.0775%2C80.464293234916%20L571.30825%2C79.96463653189699%20L572.539%2C79.46497982887797%20L573.76975%2C78.96532312585896%20L575.0005%2C78.46566642283989%20L576.2312499999999%2C77.96600971982093%20L577.462%2C77.46635301680192%20L578.6927499999999%2C76.9666963137829%20L579.9235%2C76.46703961076383%20L581.15425%2C75.96738290774482%20L582.385%2C75.46772620472575%20L583.61575%2C74.96806950170685%20L584.8465%2C74.46841279868778%20L586.07725%2C73.96875609566877%20L587.308%2C73.46909939264981%20L588.53875%2C72.96944268963074%20L589.7695%2C72.46978598661173%20L591.00025%2C71.97012928359266%20L592.231%2C71.47047258057364%20L593.4617499999999%2C70.97081587755463%20L594.6925%2C70.47115917453556%20L595.92325%2C69.9715024715166%20L597.1539999999999%2C69.47184576849759%20L598.3847499999999%2C68.97218906547863%20L599.6155%2C68.4725323624595%20L600.84625%2C67.97287565944055%20L602.077%2C67.47321895642148%20L603.30775%2C66.97356225340246%20L604.5385%2C66.47390555038345%20L605.76925%2C65.97424884736444%20L607%2C65.47459214434537%22%20fill%3D%22none%22%20stroke%3D%22%23902634%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20data-role%3D%22xy-fit%22%20data-facet%3D%22%22%20data-bar-group%3D%22Off%20campus%22%20clip-path%3D%22url(%23gb2-xy-data-clip-p0)%22%20pointer-events%3D%22stroke%22%20style%3D%22cursor%3A%20pointer%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22429.22499999999997%22%20cy%3D%22136.59999999999997%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22360.84999999999997%22%20cy%3D%22189.46666666666664%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22315.26666666666665%22%20cy%3D%22173.86666666666667%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22388.2%22%20cy%3D%22190.33333333333331%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22342.6166666666667%22%20cy%3D%22140.06666666666666%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22297.0333333333333%22%20cy%3D%22147%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22365.40833333333336%22%20cy%3D%22146.13333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22397.31666666666666%22%20cy%3D%22210.26666666666665%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22415.55%22%20cy%3D%22139.2%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22356.29166666666663%22%20cy%3D%22250.13333333333335%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22433.7833333333333%22%20cy%3D%22192.93333333333334%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22369.96666666666664%22%20cy%3D%22251.86666666666667%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22347.175%22%20cy%3D%22184.26666666666665%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22392.7583333333333%22%20cy%3D%22111.4666666666667%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22369.96666666666664%22%20cy%3D%2282%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22342.6166666666667%22%20cy%3D%22199.86666666666667%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22433.7833333333333%22%20cy%3D%22153.06666666666666%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22356.29166666666663%22%20cy%3D%22171.26666666666668%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22388.2%22%20cy%3D%22155.66666666666669%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22379.08333333333337%22%20cy%3D%22161.7333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22420.10833333333335%22%20cy%3D%22168.66666666666669%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22483.925%22%20cy%3D%2278.53333333333336%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22415.55%22%20cy%3D%22149.59999999999997%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22406.43333333333334%22%20cy%3D%22107.13333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22392.7583333333333%22%20cy%3D%22165.20000000000002%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22497.59999999999997%22%20cy%3D%22132.26666666666665%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22447.45833333333337%22%20cy%3D%22152.2%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22383.64166666666665%22%20cy%3D%22198.13333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22310.7083333333333%22%20cy%3D%22148.73333333333335%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22429.22499999999997%22%20cy%3D%22173%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22479.3666666666666%22%20cy%3D%2295.86666666666667%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22351.73333333333335%22%20cy%3D%22121%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22374.52500000000003%22%20cy%3D%22205.9333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22301.5916666666667%22%20cy%3D%22195.53333333333336%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22342.6166666666667%22%20cy%3D%22164.33333333333334%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22369.96666666666664%22%20cy%3D%22195.53333333333336%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22406.43333333333334%22%20cy%3D%22165.20000000000002%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22401.875%22%20cy%3D%22173%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22379.08333333333337%22%20cy%3D%22244.0666666666667%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22424.66666666666663%22%20cy%3D%22106.26666666666665%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22319.82500000000005%22%20cy%3D%22124.4666666666667%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22433.7833333333333%22%20cy%3D%2283.73333333333335%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22301.5916666666667%22%20cy%3D%22179.93333333333334%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22388.2%22%20cy%3D%22136.59999999999997%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22452.01666666666665%22%20cy%3D%2292.40000000000003%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22383.64166666666665%22%20cy%3D%22203.33333333333331%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22406.43333333333334%22%20cy%3D%2288.06666666666666%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22369.96666666666664%22%20cy%3D%22194.66666666666666%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22333.5%22%20cy%3D%22238%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22379.08333333333337%22%20cy%3D%22160%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22447.45833333333337%22%20cy%3D%22119.26666666666665%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22356.29166666666663%22%20cy%3D%22103.66666666666669%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22379.08333333333337%22%20cy%3D%2276.80000000000001%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22374.52500000000003%22%20cy%3D%22140.93333333333334%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22397.31666666666666%22%20cy%3D%2273.33333333333337%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22319.82500000000005%22%20cy%3D%22209.39999999999998%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22415.55%22%20cy%3D%22153.06666666666666%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22392.7583333333333%22%20cy%3D%22182.53333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22356.29166666666663%22%20cy%3D%22170.4%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22374.52500000000003%22%20cy%3D%22131.39999999999998%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22265.125%22%20cy%3D%22205.06666666666666%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22388.2%22%20cy%3D%22154.79999999999995%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22306.15%22%20cy%3D%22167.79999999999998%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22347.175%22%20cy%3D%22219.8%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22324.3833333333333%22%20cy%3D%22112.33333333333337%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22388.2%22%20cy%3D%22151.33333333333331%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22287.9166666666667%22%20cy%3D%22173.86666666666667%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22342.6166666666667%22%20cy%3D%22185.13333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22442.90000000000003%22%20cy%3D%2273.33333333333337%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22388.2%22%20cy%3D%22126.19999999999999%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22356.29166666666663%22%20cy%3D%22119.26666666666665%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22401.875%22%20cy%3D%2273.33333333333337%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22356.29166666666663%22%20cy%3D%22127.93333333333334%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22374.52500000000003%22%20cy%3D%22182.53333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22360.84999999999997%22%20cy%3D%22148.73333333333335%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22447.45833333333337%22%20cy%3D%22127.06666666666666%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22374.52500000000003%22%20cy%3D%22139.2%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22342.6166666666667%22%20cy%3D%22132.26666666666665%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22356.29166666666663%22%20cy%3D%22172.13333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22342.6166666666667%22%20cy%3D%22138.33333333333331%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22374.52500000000003%22%20cy%3D%22164.33333333333334%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22438.3416666666667%22%20cy%3D%22129.66666666666669%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22360.84999999999997%22%20cy%3D%22190.33333333333331%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22338.05833333333334%22%20cy%3D%22203.33333333333331%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22338.05833333333334%22%20cy%3D%22135.73333333333335%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22433.7833333333333%22%20cy%3D%2285.4666666666667%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22297.0333333333333%22%20cy%3D%22182.53333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22360.84999999999997%22%20cy%3D%22118.40000000000003%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22452.01666666666665%22%20cy%3D%22169.53333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22379.08333333333337%22%20cy%3D%22121.86666666666667%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22502.1583333333333%22%20cy%3D%22133.13333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22470.25%22%20cy%3D%22126.19999999999999%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22356.29166666666663%22%20cy%3D%22151.33333333333331%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22383.64166666666665%22%20cy%3D%22160.86666666666662%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22383.64166666666665%22%20cy%3D%22140.93333333333334%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22347.175%22%20cy%3D%22168.66666666666669%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22401.875%22%20cy%3D%22158.26666666666665%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22493.04166666666663%22%20cy%3D%22188.60000000000002%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22315.26666666666665%22%20cy%3D%22172.13333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22383.64166666666665%22%20cy%3D%22218.93333333333334%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22424.66666666666663%22%20cy%3D%22149.59999999999997%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22392.7583333333333%22%20cy%3D%22191.2%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22379.08333333333337%22%20cy%3D%22144.39999999999998%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22415.55%22%20cy%3D%22174.73333333333332%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22379.08333333333337%22%20cy%3D%22221.5333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22447.45833333333337%22%20cy%3D%2289.80000000000001%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22429.22499999999997%22%20cy%3D%22102.80000000000001%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22424.66666666666663%22%20cy%3D%22146.13333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22310.7083333333333%22%20cy%3D%22203.33333333333331%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22369.96666666666664%22%20cy%3D%22143.5333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22338.05833333333334%22%20cy%3D%22164.33333333333334%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22328.94166666666666%22%20cy%3D%22193.8%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22447.45833333333337%22%20cy%3D%22100.20000000000005%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22292.475%22%20cy%3D%22121.86666666666667%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22447.45833333333337%22%20cy%3D%22169.53333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22406.43333333333334%22%20cy%3D%2274.19999999999999%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22388.2%22%20cy%3D%22150.46666666666664%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22442.90000000000003%22%20cy%3D%22146.13333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22374.52500000000003%22%20cy%3D%22175.60000000000002%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22365.40833333333336%22%20cy%3D%22164.33333333333334%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22388.2%22%20cy%3D%22109.73333333333335%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22351.73333333333335%22%20cy%3D%22200.73333333333335%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22401.875%22%20cy%3D%22210.26666666666665%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22420.10833333333335%22%20cy%3D%22216.33333333333331%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22324.3833333333333%22%20cy%3D%22197.26666666666665%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22365.40833333333336%22%20cy%3D%2295%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22351.73333333333335%22%20cy%3D%22164.33333333333334%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22379.08333333333337%22%20cy%3D%22172.13333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22433.7833333333333%22%20cy%3D%22167.79999999999998%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22324.3833333333333%22%20cy%3D%22172.13333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22397.31666666666666%22%20cy%3D%22135.73333333333335%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22342.6166666666667%22%20cy%3D%22148.73333333333335%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22351.73333333333335%22%20cy%3D%22184.26666666666665%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22324.3833333333333%22%20cy%3D%22190.33333333333331%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22283.35833333333335%22%20cy%3D%22255.33333333333334%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22410.9916666666667%22%20cy%3D%22195.53333333333336%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22465.69166666666666%22%20cy%3D%22155.66666666666669%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22333.5%22%20cy%3D%22135.73333333333335%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22338.05833333333334%22%20cy%3D%22236.26666666666665%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22342.6166666666667%22%20cy%3D%22169.53333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22433.7833333333333%22%20cy%3D%22121%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22420.10833333333335%22%20cy%3D%22168.66666666666669%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22328.94166666666666%22%20cy%3D%22147.86666666666667%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22374.52500000000003%22%20cy%3D%22211.13333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22406.43333333333334%22%20cy%3D%22218.93333333333334%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22456.575%22%20cy%3D%22200.73333333333335%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22461.1333333333334%22%20cy%3D%22176.46666666666667%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22401.875%22%20cy%3D%22154.79999999999995%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22356.29166666666663%22%20cy%3D%22198.13333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22292.475%22%20cy%3D%22188.60000000000002%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22342.6166666666667%22%20cy%3D%22147.86666666666667%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22356.29166666666663%22%20cy%3D%22149.59999999999997%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22388.2%22%20cy%3D%22191.2%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22388.2%22%20cy%3D%22201.59999999999997%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22328.94166666666666%22%20cy%3D%22178.2%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22447.45833333333337%22%20cy%3D%22199.86666666666667%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22447.45833333333337%22%20cy%3D%22121%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22420.10833333333335%22%20cy%3D%22154.79999999999995%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22Off%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22406.43333333333334%22%20cy%3D%22152.2%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22%23000000%22%20stroke-width%3D%220%22%20cx%3D%22347.175%22%20cy%3D%22156.5333333333333%22%20r%3D%223.5%22%20data-role%3D%22xy-point%22%20data-bar-group%3D%22On%20campus%22%20style%3D%22cursor%3A%20pointer%3B%20pointer-events%3A%20all%3B%22%2F%3E%3C%2Fg%3E%3Cg%20pointer-events%3D%22none%22%20data-role%3D%22inspector-indicator-back%22%2F%3E%3Cg%3E%3Cline%20x1%3D%2260%22%20y1%3D%2229.5%22%20x2%3D%2260%22%20y2%3D%22420%22%20stroke%3D%22%23222%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22butt%22%20data-role%3D%22y-axis-line%22%2F%3E%3Cline%20x1%3D%2253.25%22%20y1%3D%22420%22%20x2%3D%2259.25%22%20y2%3D%22420%22%20stroke%3D%22%23222%22%20stroke-width%3D%221%22%20data-role%3D%22y-tick%22%2F%3E%3Ctext%20x%3D%2250.25%22%20y%3D%22425.25%22%20text-anchor%3D%22end%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2215%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3E0%3C%2Ftext%3E%3Cline%20x1%3D%2253.25%22%20y1%3D%22333.33333333333337%22%20x2%3D%2259.25%22%20y2%3D%22333.33333333333337%22%20stroke%3D%22%23222%22%20stroke-width%3D%221%22%20data-role%3D%22y-tick%22%2F%3E%3Ctext%20x%3D%2250.25%22%20y%3D%22338.58333333333337%22%20text-anchor%3D%22end%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2215%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3E1%3C%2Ftext%3E%3Cline%20x1%3D%2253.25%22%20y1%3D%22246.66666666666669%22%20x2%3D%2259.25%22%20y2%3D%22246.66666666666669%22%20stroke%3D%22%23222%22%20stroke-width%3D%221%22%20data-role%3D%22y-tick%22%2F%3E%3Ctext%20x%3D%2250.25%22%20y%3D%22251.91666666666669%22%20text-anchor%3D%22end%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2215%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3E2%3C%2Ftext%3E%3Cline%20x1%3D%2253.25%22%20y1%3D%22160%22%20x2%3D%2259.25%22%20y2%3D%22160%22%20stroke%3D%22%23222%22%20stroke-width%3D%221%22%20data-role%3D%22y-tick%22%2F%3E%3Ctext%20x%3D%2250.25%22%20y%3D%22165.25%22%20text-anchor%3D%22end%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2215%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3E3%3C%2Ftext%3E%3Cline%20x1%3D%2253.25%22%20y1%3D%2273.33333333333337%22%20x2%3D%2259.25%22%20y2%3D%2273.33333333333337%22%20stroke%3D%22%23222%22%20stroke-width%3D%221%22%20data-role%3D%22y-tick%22%2F%3E%3Ctext%20x%3D%2250.25%22%20y%3D%2278.58333333333337%22%20text-anchor%3D%22end%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2215%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3E4%3C%2Ftext%3E%3Ctext%20x%3D%2218%22%20y%3D%22225%22%20text-anchor%3D%22middle%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2217.3%22%20fill%3D%22%23000%22%20font-weight%3D%22600%22%20font-style%3D%22normal%22%20data-rotation-angle%3D%22-90%22%20data-rotation-cx%3D%2218%22%20data-rotation-cy%3D%22225%22%20transform%3D%22rotate(-90%2C18%2C225)%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3EGPA%3C%2Ftext%3E%3Cline%20x1%3D%2259.25%22%20y1%3D%22420%22%20x2%3D%22607%22%20y2%3D%22420%22%20stroke%3D%22%23222%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22butt%22%20data-role%3D%22x-axis-line%22%2F%3E%3Ctext%20x%3D%22333.5%22%20y%3D%22472.07%22%20text-anchor%3D%22middle%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2217.3%22%20fill%3D%22%23000%22%20font-weight%3D%22600%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3ESleep%20(hours%20per%20night)%3C%2Ftext%3E%3Cline%20x1%3D%2260%22%20y1%3D%22420.75%22%20x2%3D%2260%22%20y2%3D%22426.75%22%20stroke%3D%22%23333333%22%20stroke-width%3D%221%22%20data-role%3D%22x-tick%22%2F%3E%3Cline%20x1%3D%22151.16666666666666%22%20y1%3D%22420.75%22%20x2%3D%22151.16666666666666%22%20y2%3D%22426.75%22%20stroke%3D%22%23333333%22%20stroke-width%3D%221%22%20data-role%3D%22x-tick%22%2F%3E%3Cline%20x1%3D%22242.33333333333331%22%20y1%3D%22420.75%22%20x2%3D%22242.33333333333331%22%20y2%3D%22426.75%22%20stroke%3D%22%23333333%22%20stroke-width%3D%221%22%20data-role%3D%22x-tick%22%2F%3E%3Cline%20x1%3D%22333.5%22%20y1%3D%22420.75%22%20x2%3D%22333.5%22%20y2%3D%22426.75%22%20stroke%3D%22%23333333%22%20stroke-width%3D%221%22%20data-role%3D%22x-tick%22%2F%3E%3Cline%20x1%3D%22424.66666666666663%22%20y1%3D%22420.75%22%20x2%3D%22424.66666666666663%22%20y2%3D%22426.75%22%20stroke%3D%22%23333333%22%20stroke-width%3D%221%22%20data-role%3D%22x-tick%22%2F%3E%3Cline%20x1%3D%22515.8333333333334%22%20y1%3D%22420.75%22%20x2%3D%22515.8333333333334%22%20y2%3D%22426.75%22%20stroke%3D%22%23333333%22%20stroke-width%3D%221%22%20data-role%3D%22x-tick%22%2F%3E%3Cline%20x1%3D%22607%22%20y1%3D%22420.75%22%20x2%3D%22607%22%20y2%3D%22426.75%22%20stroke%3D%22%23333333%22%20stroke-width%3D%221%22%20data-role%3D%22x-tick%22%2F%3E%3Ctext%20x%3D%2260%22%20y%3D%22440.43%22%20text-anchor%3D%22middle%22%20data-role%3D%22x-tick-label%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2216.1%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3E0%3C%2Ftext%3E%3Ctext%20x%3D%22151.16666666666666%22%20y%3D%22440.43%22%20text-anchor%3D%22middle%22%20data-role%3D%22x-tick-label%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2216.1%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3E2%3C%2Ftext%3E%3Ctext%20x%3D%22242.33333333333331%22%20y%3D%22440.43%22%20text-anchor%3D%22middle%22%20data-role%3D%22x-tick-label%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2216.1%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3E4%3C%2Ftext%3E%3Ctext%20x%3D%22333.5%22%20y%3D%22440.43%22%20text-anchor%3D%22middle%22%20data-role%3D%22x-tick-label%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2216.1%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3E6%3C%2Ftext%3E%3Ctext%20x%3D%22424.66666666666663%22%20y%3D%22440.43%22%20text-anchor%3D%22middle%22%20data-role%3D%22x-tick-label%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2216.1%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3E8%3C%2Ftext%3E%3Ctext%20x%3D%22515.8333333333334%22%20y%3D%22440.43%22%20text-anchor%3D%22middle%22%20data-role%3D%22x-tick-label%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2216.1%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3E10%3C%2Ftext%3E%3Ctext%20x%3D%22607%22%20y%3D%22440.43%22%20text-anchor%3D%22middle%22%20data-role%3D%22x-tick-label%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2216.1%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3E12%3C%2Ftext%3E%3C%2Fg%3E%3Cg%20data-role%3D%22alignment-guides%22%2F%3E%3Cg%2F%3E%3Cg%20transform%3D%22translate(0%2C10)%22%3E%3Crect%20fill%3D%22transparent%22%20style%3D%22cursor%3Amove%3B%22%20data-role%3D%22legend-bg%22%2F%3E%3Ctext%20x%3D%22623%22%20y%3D%2234%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2215%22%20fill%3D%22%23000%22%20font-weight%3D%22600%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3EResidence%3C%2Ftext%3E%3Cg%20data-legend-row%3D%22On%20campus%22%3E%3Cg%20style%3D%22cursor%3Amove%3B%22%20data-role%3D%22legend-swatch%22%3E%3Ccircle%20fill%3D%22%232d5c94%22%20fill-opacity%3D%220.65%22%20stroke%3D%22none%22%20stroke-width%3D%220%22%20cx%3D%22629%22%20cy%3D%2254%22%20r%3D%225.5%22%20data-legend-marker%3D%22fill-opacity%22%2F%3E%3Crect%20x%3D%22623%22%20y%3D%2248%22%20width%3D%2212%22%20height%3D%2212%22%20fill%3D%22transparent%22%20pointer-events%3D%22all%22%2F%3E%3C%2Fg%3E%3Ctext%20x%3D%22641%22%20y%3D%2258.416%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2213.8%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3EOn%20campus%3C%2Ftext%3E%3C%2Fg%3E%3Cg%20data-legend-row%3D%22Off%20campus%22%3E%3Cg%20style%3D%22cursor%3Amove%3B%22%20data-role%3D%22legend-swatch%22%3E%3Ccircle%20fill%3D%22%23902634%22%20fill-opacity%3D%220.65%22%20stroke%3D%22none%22%20stroke-width%3D%220%22%20cx%3D%22629%22%20cy%3D%2272%22%20r%3D%225.5%22%20data-legend-marker%3D%22fill-opacity%22%2F%3E%3Crect%20x%3D%22623%22%20y%3D%2266%22%20width%3D%2212%22%20height%3D%2212%22%20fill%3D%22transparent%22%20pointer-events%3D%22all%22%2F%3E%3C%2Fg%3E%3Ctext%20x%3D%22641%22%20y%3D%2276.416%22%20xml%3Aspace%3D%22preserve%22%20font-size%3D%2213.8%22%20fill%3D%22%23000%22%20font-weight%3D%22400%22%20font-style%3D%22normal%22%20style%3D%22white-space%3A%20pre%3B%20cursor%3A%20text%3B%22%20font-family%3D%22sans-serif%22%3EOff%20campus%3C%2Ftext%3E%3C%2Fg%3E%3C%2Fg%3E%3Cg%2F%3E%3Cg%20pointer-events%3D%22none%22%20data-role%3D%22inspector-indicator%22%2F%3E%3C%2Fg%3E%3Cg%20pointer-events%3D%22none%22%20data-role%3D%22selection-group%22%2F%3E%3Crect%20fill%3D%22transparent%22%20stroke%3D%22%234a90e2%22%20stroke-width%3D%221%22%20stroke-dasharray%3D%223%2C3%22%20stroke-opacity%3D%220.6%22%20pointer-events%3D%22none%22%20style%3D%22display%3Anone%3B%22%20data-role%3D%22hover-highlight%22%2F%3E%3Crect%20fill%3D%22%231a5fb4%22%20fill-opacity%3D%220.08%22%20stroke%3D%22%231a5fb4%22%20stroke-width%3D%221%22%20stroke-dasharray%3D%223%2C2%22%20pointer-events%3D%22none%22%20style%3D%22display%3Anone%3B%22%20data-role%3D%22marquee%22%2F%3E%3Cg%20data-role%3D%22rotate-handle%22%20style%3D%22display%3A%20none%3B%22%3E%3Cline%20data-role%3D%22rh-line%22%20stroke%3D%22%231a5fb4%22%20stroke-width%3D%221%22%20stroke-dasharray%3D%222%2C2%22%20pointer-events%3D%22none%22%2F%3E%3Ccircle%20data-role%3D%22rh-circle%22%20r%3D%226%22%20fill%3D%22%23fff%22%20stroke%3D%22%231a5fb4%22%20stroke-width%3D%221.5%22%20style%3D%22cursor%3Agrab%3B%22%2F%3E%3C%2Fg%3E%3Crect%20x%3D%220%22%20y%3D%220%22%20width%3D%22100%25%22%20height%3D%22100%25%22%20fill%3D%22transparent%22%20style%3D%22cursor%3Acrosshair%3Bdisplay%3Anone%3B%22%20data-role%3D%22draw-capture%22%2F%3E%3Cg%20data-role%3D%22anatomy-overlay%22%20style%3D%22display%3Anone%3B%22%2F%3E%3C%2Fsvg%3E","natW":724,"natH":488,"w":724,"h":488,"at":1798649480056,"srcChart":"c2","srcName":"Sleep and GPA","srcSig":"e5621942","srcAlt":"Scatter plot. Y axis: GPA. X axis: Sleep (hours per night).","srcDesc":"Scatter: sleep_hours, gpa, residence","srcType":"Scatter","srcVars":"sleep_hours, gpa, residence","srcStat":"a1:632c51ea","editableChart":{"format":1,"mod":"xyplotbuilder","roles":{"xvar":"sleep_hours","yvar":"gpa","groupVar":"residence"},"options":{"chartGridMajor":"none","chartGridMinor":"none","groupTitleOverride":true,"groupTitle":"Residence","graphType":"scatter","xyShowFit":true,"xyFitType":"linear","xyFitWidth":2,"xyPointSize":7,"xyPointOpacity":0.65,"xTitleOverride":true,"xTitle":"Sleep (hours per night)","yTitleOverride":true,"yTitle":"GPA","chartSpec":"{\"chartGridMajor\":\"none\",\"chartGridMinor\":\"none\",\"groupTitleOverride\":true,\"groupTitle\":\"Residence\",\"graphType\":\"scatter\",\"xyShowFit\":true,\"xyFitType\":\"linear\",\"xyFitWidth\":2,\"xyPointSize\":7,\"xyPointOpacity\":0.65,\"xTitleOverride\":true,\"xTitle\":\"Sleep (hours per night)\",\"yTitleOverride\":true,\"yTitle\":\"GPA\"}"},"columns":["gpa","residence","sleep_hours"],"version":"[163,\"9d469ebd\",[\"gpa\",\"continuous\",\"b0a9f7af\",\"e2a1dd09\"],[\"residence\",\"nominal\",\"f9dde570\",\"21a7f6ec\"],[\"sleep_hours\",\"continuous\",\"b0a9f7af\",\"97ef0f\"]]"},"nrSaved":{"version":1,"title":"Gpa and sleep hours","name":"Sleep and GPA","module":"xyplotbuilder","facts":{"Rows":"163","Analysis":"Scatter"},"parts":[{"headers":["Cell","N","Pearson r","95% CI","p","Linear slope","Linear R\u00b2"],"rows":[{"cells":["On campus","93",".28","[.08, .46]",".006","0.11",".08"],"bold":-1,"group":"","targets":[["","On campus"]]},{"cells":["Off campus","67",".40","[.18, .59]","\u003c .001","0.21",".16"],"bold":-1,"group":"","targets":[["","Off campus"]]}],"left":1,"key":"other0","title":"Relationships"}],"notes":[["Source chart","Sleep and GPA \u00b7 Scatter"],["Data","Student wellbeing"],["Variables","sleep_hours \u00b7 gpa \u00b7 residence"],["Missing data","3 of 163 cases not shown (missing values)"],["Settings","Correlation method \u00b7 Pearson r"],["Scatter","Pearson r measures the LINEAR relationship (r runs from -1 to +1). The 95% CI uses the Fisher z transformation. Slope and R\u00b2 are from a straight-line fit, even when a curved fit is drawn."]]},"pageTitle":"Sleep and GPA"}]}],"activeChart":"c2","ui":{"dataOpen":false,"workspace":"chart","lastChart":"c2","lastLayout":null,"columnWidths":{},"paneWidths":{},"chartGroupOrder":["Sleep","Exam scores","Study habits","Wellbeing","Survey"],"collapsedGroups":{"Exam scores":1,"Study habits":1,"Wellbeing":1,"Survey":1},"collapsedBoards":{},"activeBoard":null,"chartTabGroup":"Sleep","groupVisits":["c2"],"varboxOpen":false,"sizeviewOpen":false,"pinZoom":"fit"},"table":{"name":"Student wellbeing","order":["student_id","class_year","residence","chronotype","study_method","study_spot","caffeine","exam_score","sleep_hours","screen_hours","gpa","stress_wk1","stress_wk6","stress_wk12","q1_belonging","q2_support","q3_workload","q4_facilities","q5_recommend"],"raw":{"student_id":["S001","S002","S003","S004","S005","S006","S007","S008","S009","S010","S011","S012","S013","S014","S015","S016","S017","S018","S019","S020","S021","S022","S023","S024","S025","S026","S027","S028","S029","S030","S031","S032","S033","S034","S035","S036","S037","S038","S039","S040","S041","S042","S043","S044","S045","S046","S047","S048","S049","S050","S051","S052","S053","S054","S055","S056","S057","S058","S059","S060","S061","S062","S063","S064","S065","S066","S067","S068","S069","S070","S071","S072","S073","S074","S075","S076","S077","S078","S079","S080","S081","S082","S083","S084","S085","S086","S087","S088","S089","S090","S091","S092","S093","S094","S095","S096","S097","S098","S099","S100","S101","S102","S103","S104","S105","S106","S107","S108","S109","S110","S111","S112","S113","S114","S115","S116","S117","S118","S119","S120","S121","S122","S123","S124","S125","S126","S127","S128","S129","S130","S131","S132","S133","S134","S135","S136","S137","S138","S139","S140","S141","S142","S143","S144","S145","S146","S147","S148","S149","S150","S151","S152","S153","S154","S155","S156","S157","S158","S159","S160","S161","S162","S163"],"class_year":["First-year","Sophomore","Sophomore","Junior","Senior","First-year","Sophomore","Sophomore","First-year","First-year","First-year","Senior","Junior","Senior","First-year","Senior","First-year","Junior","Senior","First-year","Junior","Senior","Sophomore","Sophomore","First-year","First-year","First-year","Sophomore","Sophomore","First-year","Sophomore","First-year","Sophomore","Sophomore","First-year","Sophomore","Junior","First-year","First-year","Junior","Senior","First-year","First-year","Sophomore","Sophomore","Senior","Senior","First-year","Sophomore","Junior","Sophomore","Sophomore","Sophomore","Junior","Sophomore","Sophomore","Senior","Junior","Senior","Sophomore","Junior","Sophomore","Junior","Sophomore","First-year","First-year","Junior","Junior","First-year","Sophomore","Junior","Senior","Senior","Sophomore","Senior","First-year","Senior","First-year","First-year","Sophomore","Sophomore","Senior","First-year","First-year","Junior","Junior","First-year","Sophomore","Senior","Sophomore","Senior","Junior","Senior","Sophomore","Junior","Sophomore","Junior","Junior","Junior","Junior","First-year","First-year","Junior","First-year","Senior","First-year","Sophomore","Sophomore","Sophomore","Sophomore","First-year","Sophomore","Sophomore","Sophomore","Senior","Senior","Senior","First-year","Senior","Senior","Sophomore","First-year","Senior","Senior","Junior","First-year","First-year","Sophomore","Senior","Junior","Junior","First-year","Junior","Sophomore","Sophomore","Senior","Junior","Sophomore","Senior","Junior","First-year","Senior","Junior","First-year","Sophomore","First-year","Junior","Sophomore","First-year","Junior","First-year","Senior","Sophomore","Sophomore","Sophomore","First-year","Sophomore","Junior","Sophomore","Sophomore","Senior","First-year","Sophomore"],"residence":["On campus","On campus","Off campus","On campus","On campus","On campus","On campus","On campus","Off campus","On campus","On campus","Off campus","On campus","On campus","On campus","Off campus","On campus","Off campus","Off campus","On campus","On campus","Off campus","Off campus","On campus","On campus","On campus","On campus","On campus","Off campus","On campus","On campus","On campus","Off campus","Off campus","On campus","Off campus","Off campus","On campus","On campus","Off campus","Off campus","On campus","On campus","On campus","On campus","Off campus","Off campus","On campus","On campus","Off campus","Off campus","Off campus","On campus","Off campus","Off campus","Off campus","Off campus","On campus","Off campus","On campus","Off campus","On campus","Off campus","Off campus","On campus","On campus","Off campus","On campus","On campus","On campus","On campus","Off campus","Off campus","Off campus","Off campus","On campus","Off campus","Off campus","On campus","Off campus","On campus","On campus","Off campus","On campus","Off campus","On campus","On campus","On campus","On campus","On campus","Off campus","On campus","Off campus","On campus","Off campus","Off campus","On campus","Off campus","On campus","On campus","On campus","On campus","On campus","On campus","Off campus","On campus","On campus","On campus","Off campus","On campus","On campus","Off campus","On campus","Off campus","Off campus","Off campus","On campus","On campus","Off campus","Off campus","Off campus","On campus","Off campus","Off campus","On campus","On campus","On campus","Off campus","On campus","Off campus","On campus","On campus","On campus","On campus","On campus","On campus","On campus","Off campus","Off campus","On campus","On campus","Off campus","Off campus","On campus","On campus","On campus","Off campus","Off campus","On campus","Off campus","Off campus","Off campus","On campus","Off campus","On campus","On campus","On campus","On campus","On campus","Off campus","Off campus","On campus","On campus"],"chronotype":["Early bird","Somewhere between","Night owl","Night owl","Early bird","Somewhere between","Somewhere between","Night owl","Early bird","Somewhere between","Night owl","Somewhere between","Night owl","Night owl","Somewhere between","Somewhere between","Early bird","Night owl","Somewhere between","Night owl","Somewhere between","Somewhere between","Somewhere between","Somewhere between","Night owl","Somewhere between","Early bird","Somewhere between","Early bird","Night owl","Somewhere between","Somewhere between","Night owl","Somewhere between","Night owl","Early bird","Early bird","Night owl","Early bird","Somewhere between","Somewhere between","Somewhere between","Night owl","Night owl","Night owl","Early bird","Night owl","Somewhere between","Early bird","Somewhere between","Early bird","Somewhere between","Somewhere between","Somewhere between","Somewhere between","Somewhere between","Early bird","Somewhere between","Night owl","Somewhere between","Somewhere between","Somewhere between","Night owl","Somewhere between","Night owl","Somewhere between","Early bird","Somewhere between","Night owl","Somewhere between","Somewhere between","Night owl","Somewhere between","Somewhere between","Night owl","Somewhere between","Somewhere between","Early bird","Early bird","Somewhere between","Night owl","Early bird","Early bird","Somewhere between","Early bird","Night owl","Night owl","Somewhere between","Night owl","Early bird","Somewhere between","Early bird","Early bird","Night owl","Early bird","Somewhere between","Night owl","Night owl","Early bird","Night owl","Somewhere between","Early bird","Somewhere between","Somewhere between","Early bird","Somewhere between","Night owl","Early bird","Early bird","Somewhere between","Night owl","Early bird","Early bird","Somewhere between","Somewhere between","Night owl","Somewhere between","Early bird","Early bird","Early bird","Somewhere between","Somewhere between","Somewhere between","Somewhere between","Night owl","Somewhere between","Night owl","Somewhere between","Night owl","Early bird","Early bird","Somewhere between","Early bird","Somewhere between","Somewhere between","Somewhere between","Night owl","Early bird","Somewhere between","Night owl","Night owl","Night owl","Night owl","Early bird","Night owl","Early bird","Night owl","Somewhere between","Night owl","Early bird","Somewhere between","Somewhere between","Somewhere between","Somewhere between","Night owl","Somewhere between","Night owl","Somewhere between","Early bird","Early bird","Somewhere between","Night owl","Night owl"],"study_method":["Cramming","Cramming","Mixed","Spaced","Mixed","Mixed","Spaced","Mixed","Cramming","Mixed","Mixed","Spaced","Cramming","Mixed","Spaced","Cramming","Spaced","Cramming","Mixed","Cramming","Mixed","Spaced","Mixed","Cramming","Mixed","Spaced","Cramming","Mixed","Cramming","Cramming","Spaced","Mixed","Spaced","Cramming","Mixed","Mixed","Mixed","Mixed","Mixed","Cramming","Mixed","Mixed","Cramming","Spaced","Cramming","Cramming","Spaced","Spaced","Mixed","Spaced","Cramming","Mixed","Mixed","Spaced","Spaced","Cramming","Mixed","Spaced","Spaced","Cramming","Spaced","Spaced","Mixed","Spaced","Spaced","Spaced","Cramming","Cramming","Spaced","Spaced","Cramming","Spaced","Spaced","Cramming","Cramming","Mixed","Mixed","Mixed","Cramming","Mixed","Mixed","Mixed","Spaced","Mixed","Spaced","Spaced","Cramming","Spaced","Mixed","Mixed","Cramming","Mixed","Cramming","Cramming","Spaced","Mixed","Cramming","Cramming","Cramming","Cramming","Cramming","Spaced","Spaced","Mixed","Spaced","Mixed","Mixed","Spaced","Mixed","Mixed","Mixed","Cramming","Cramming","Mixed","Spaced","Mixed","Spaced","Cramming","Mixed","Cramming","Mixed","Cramming","Spaced","Mixed","Cramming","Mixed","Cramming","Spaced","Cramming","Spaced","Cramming","Cramming","Spaced","Cramming","Cramming","Spaced","Cramming","Mixed","Cramming","Mixed","Cramming","Cramming","Spaced","Mixed","Mixed","Cramming","Cramming","Spaced","Mixed","Cramming","Cramming","Mixed","Spaced","Cramming","Mixed","Cramming","Mixed","Cramming","Spaced","Mixed","Spaced","Spaced","Mixed"],"study_spot":["Library","Dorm room","Coffee shop","Outdoors","Dorm room","Dorm room","Dorm room","Coffee shop","Library","Dorm room","Library","Coffee shop","Dorm room","Library","Coffee shop","Library","Library","Outdoors","Coffee shop","Library","Library","Dorm room","Outdoors","Library","Coffee shop","Dorm room","Coffee shop","Library","Library","Coffee shop","Dorm room","Coffee shop","Coffee shop","Coffee shop","Dorm room","Outdoors","Library","Dorm room","Library","Dorm room","Dorm room","Outdoors","Outdoors","Outdoors","Coffee shop","Dorm room","Dorm room","Dorm room","Library","Outdoors","Library","Coffee shop","Coffee shop","Dorm room","Library","Coffee shop","Coffee shop","Dorm room","Dorm room","Coffee shop","Coffee shop","Library","Library","Dorm room","Dorm room","Library","Coffee shop","Library","Dorm room","Dorm room","Outdoors","Library","Library","Dorm room","Library","Dorm room","Library","Coffee shop","Coffee shop","Library","Outdoors","Library","Library","Coffee shop","Library","Coffee shop","Coffee shop","Dorm room","Coffee shop","Dorm room","Coffee shop","Library","Library","Library","Library","Outdoors","Coffee shop","Coffee shop","Library","Coffee shop","Library","Library","Dorm room","Outdoors","Dorm room","Library","Outdoors","Dorm room","Coffee shop","Library","Dorm room","Coffee shop","Dorm room","Coffee shop","Library","Library","Coffee shop","Library","Coffee shop","Coffee shop","Coffee shop","Coffee shop","Dorm room","Coffee shop","Library","Library","Coffee shop","Dorm room","Coffee shop","Library","Dorm room","Coffee shop","Coffee shop","Library","Coffee shop","Coffee shop","Outdoors","Library","Dorm room","Dorm room","Library","Dorm room","Outdoors","Dorm room","Dorm room","Library","Dorm room","Coffee shop","Coffee shop","Library","Dorm room","Dorm room","Coffee shop","Dorm room","Coffee shop","Coffee shop","Coffee shop","Outdoors","Library","Coffee shop","Library","Library","Dorm room"],"caffeine":["0 cups","1 cup","1 cup","1 cup","2-3 cups","4+ cups","1 cup","0 cups","0 cups","0 cups","2-3 cups","1 cup","1 cup","2-3 cups","2-3 cups","2-3 cups","0 cups","4+ cups","0 cups","1 cup","0 cups","0 cups","1 cup","1 cup","0 cups","2-3 cups","0 cups","0 cups","0 cups","2-3 cups","0 cups","0 cups","1 cup","2-3 cups","4+ cups","1 cup","0 cups","2-3 cups","1 cup","2-3 cups","2-3 cups","2-3 cups","2-3 cups","2-3 cups","1 cup","1 cup","0 cups","0 cups","2-3 cups","4+ cups","2-3 cups","1 cup","1 cup","2-3 cups","2-3 cups","1 cup","2-3 cups","1 cup","2-3 cups","1 cup","1 cup","2-3 cups","0 cups","1 cup","1 cup","4+ cups","2-3 cups","0 cups","0 cups","2-3 cups","1 cup","0 cups","1 cup","2-3 cups","1 cup","2-3 cups","0 cups","4+ cups","1 cup","2-3 cups","2-3 cups","1 cup","0 cups","1 cup","2-3 cups","1 cup","1 cup","1 cup","1 cup","0 cups","2-3 cups","0 cups","0 cups","2-3 cups","2-3 cups","1 cup","1 cup","0 cups","1 cup","2-3 cups","0 cups","1 cup","2-3 cups","1 cup","1 cup","0 cups","2-3 cups","1 cup","1 cup","0 cups","2-3 cups","0 cups","1 cup","0 cups","1 cup","1 cup","0 cups","1 cup","2-3 cups","1 cup","2-3 cups","1 cup","2-3 cups","4+ cups","1 cup","0 cups","2-3 cups","1 cup","2-3 cups","1 cup","1 cup","1 cup","1 cup","2-3 cups","2-3 cups","4+ cups","0 cups","0 cups","1 cup","2-3 cups","4+ cups","1 cup","0 cups","1 cup","0 cups","2-3 cups","1 cup","2-3 cups","0 cups","1 cup","0 cups","0 cups","4+ cups","0 cups","4+ cups","2-3 cups","4+ cups","1 cup","1 cup","0 cups","4+ cups","2-3 cups","4+ cups"],"exam_score":["79","50","77","62","84","49","70","65","53","51","73","59","58","71","83","73","82","62","59","56","78","78","60","55","78","76","75","91","62","57","76","72","61","77","52","68","61","56","74","47","76","67","76","74","62","56","52","85","61","67","62","65","73","99","100","82","52","79","60","57","55","59","67","68","65","77","60","55","71","81","68","75","92","62","64","56","77","58","55","57","84","85","83","47","78","78","65","68","62","61","68","59","75","94","75","79","81","61","69","52","45","74","72","58","64","55","50","77","63","89","61","71","66","70","96","83","61","69","68","61","69","65","85","57","61","67","64","59","70","78","58","47","71","75","60","61","42","67","62","58","48","52","80","71","61","73","59","69","64","47","57","70","56","63","67","57","79","63","76","54","71","70","47"],"sleep_hours":["8.1","6.6","5.6","7.2","6.2","5.2","6.7","7.4","7.8","6.5","8.2","6.8","6.3","7.3","6.8","6.2","8.2","6.5","7.2","7.0","7.9","9.3","7.8","","7.6","7.3","9.6","8.5","7.1","5.5","8.1","9.2","6.4","6.9","5.3","6.2","6.8","7.6","7.5","7.0","8.0","5.7","8.2","5.3","7.2","8.6","7.1","7.6","6.8","6.0","7.0","8.5","6.5","7.0","6.9","7.4","5.7","7.8","7.3","6.5","6.9","4.5","7.2","5.4","6.3","5.8","7.2","5.0","6.2","8.4","7.2","6.5","7.5","6.5","6.9","6.6","8.5","6.9","6.2","6.5","6.2","6.9","8.3","6.6","6.1","6.1","8.2","5.2","6.6","8.6","7.0","9.7","9.0","6.5","7.1","7.1","6.3","7.5","9.5","5.6","7.1","8.0","6.4","7.3","7.0","7.8","7.0","8.5","8.1","8.0","5.5","6.8","6.1","5.9","8.5","5.1","8.5","7.6","7.2","8.4","6.9","6.7","7.2","6.4","7.5","7.9","5.8","6.7","6.4","7.0","8.2","5.8","7.4","6.2","6.4","5.8","4.9","7.7","8.9","6.0","6.1","","6.2","8.2","7.9","5.9","6.9","7.6","8.7","8.8","7.5","6.5","5.1","6.2","6.5","7.2","7.2","5.9","8.5","8.5","7.9","7.6","6.3"],"screen_hours":["4.7","4.9","7.2","8.6","2.3","7.9","7.6","5.8","2.5","6.6","4.3","14.0","4.7","3.6","4.1","3.4","2.5","7.4","8.3","3.9","5.7","4.7","3.1","7.3","3.9","5.0","5.0","3.2","2.2","4.4","7.4","7.0","5.4","4.4","4.5","2.5","3.6","4.0","5.0","4.5","6.2","4.8","4.6","4.9","6.7","6.6","8.3","6.4","5.5","7.8","5.2","6.3","7.5","2.6","3.7","2.9","10.2","3.4","3.8","10.5","5.2","7.4","14.0","6.1","6.6","3.4","5.1","7.1","11.8","2.1","3.2","6.0","3.8","4.8","4.5","11.8","5.4","","6.9","8.4","4.4","3.5","3.0","4.6","6.0","7.4","5.6","6.1","9.2","7.6","6.1","3.2","4.5","8.0","2.8","7.4","5.7","4.4","6.5","6.7","7.9","2.7","2.8","5.4","2.9","3.6","5.1","6.8","3.0","4.0","6.5","5.2","6.5","6.8","3.8","7.4","5.0","4.5","5.9","4.5","7.7","4.7","7.1","8.0","7.9","3.6","5.6","3.2","4.7","3.8","7.1","9.6","11.1","4.7","4.9","4.9","9.5","9.1","6.0","5.6","6.6","7.0","5.6","6.1","4.8","2.5","7.1","6.9","3.6","3.3","3.7","4.6","8.9","4.6","8.2","4.8","5.2","5.9","8.4","5.0","4.8","6.4","5.1"],"gpa":["3.27","2.66","2.84","2.65","3.23","3.15","3.16","2.42","3.24","1.96","2.62","1.94","2.72","3.56","3.9","2.54","3.08","2.87","3.05","2.98","2.9","3.94","3.12","2.38","3.61","2.94","3.32","3.09","2.56","3.13","2.85","3.74","3.45","2.47","2.59","2.95","2.59","2.94","2.85","2.03","3.62","3.41","3.88","2.77","3.27","3.78","2.5","3.83","2.6","2.1","3.0","3.47","3.65","3.96","3.22","4.0","2.43","3.08","2.74","2.88","3.33","2.48","3.06","2.91","2.31","3.55","3.1","2.84","2.71","4.0","3.39","3.47","4.0","3.37","2.74","3.13","3.38","3.24","3.32","2.86","3.25","2.95","3.35","2.65","2.5","3.28","3.86","2.74","3.48","2.89","3.44","3.31","3.39","3.1","2.99","3.22","2.9","3.02","2.67","2.86","2.32","3.12","","2.64","3.18","2.83","2.29","3.81","3.66","3.16","2.5","3.19","2.95","2.61","3.69","3.44","2.89","3.99","3.11","3.16","2.82","2.95","3.58","2.53","2.42","2.35","2.57","3.75","2.95","2.86","2.91","2.86","3.28","3.13","2.72","2.65","1.9","2.59","3.05","3.28","2.12","2.06","2.89","3.45","2.9","3.14","2.41","2.32","2.53","2.81","3.06","2.56","2.67","3.14","3.12","2.64","2.52","2.79","2.54","3.45","3.06","3.09","3.04"],"stress_wk1":["5.9","2.2","2.4","6.3","3.9","2.1","3.7","2.6","4.6","3.0","7.0","7.3","5.3","2.5","4.3","2.7","6.3","7.3","2.7","4.0","3.0","2.7","4.7","4.9","3.2","6.2","2.1","2.9","7.1","5.9","6.7","5.9","4.7","2.9","4.3","6.1","3.6","6.4","6.2","7.8","3.6","7.2","3.7","6.9","4.3","5.3","7.1","3.7","5.3","4.4","3.8","3.1","8.3","7.8","3.4","4.4","3.9","2.2","4.6","5.9","5.5","6.7","2.8","5.8","6.3","4.5","3.4","3.7","4.3","4.7","6.0","3.0","2.1","3.8","4.5","4.6","5.0","7.4","4.1","3.3","5.5","8.0","4.6","3.9","8.1","4.4","3.7","4.1","3.6","2.9","1.5","4.6","3.8","7.2","9.2","4.6","8.5","3.9","4.7","3.7","3.9","5.6","5.7","5.6","3.2","6.0","5.8","4.2","3.2","2.4","2.8","3.9","6.2","4.2","5.1","6.5","5.6","3.0","3.0","1.7","6.1","4.2","4.6","6.3","3.7","3.3","7.0","1.8","4.1","7.6","1.6","6.7","5.9","3.9","3.5","7.3","3.3","4.5","4.0","5.4","6.0","6.8","0.3","3.6","3.9","8.9","5.5","1.7","3.3","6.1","2.3","1.8","4.0","5.2","6.4","4.3","4.1","6.2","3.9","1.2","3.2","5.7","8.7"],"stress_wk6":["9.0","4.3","3.9","4.1","4.9","3.2","4.3","4.7","2.7","4.0","5.2","7.2","5.8","5.1","7.8","5.4","5.5","4.0","1.9","5.8","3.7","4.0","4.3","5.8","4.9","5.5","4.3","0.0","4.3","4.7","6.7","5.3","4.0","6.7","8.4","5.5","5.4","5.3","4.4","5.0","4.2","4.9","6.9","7.4","5.0","6.2","7.9","3.9","5.6","4.5","3.2","5.2","5.8","5.9","5.6","2.5","7.6","4.2","","5.4","4.7","7.5","2.3","7.1","4.1","6.9","4.3","6.3","4.8","4.0","6.7","6.3","4.3","1.6","6.5","7.4","4.0","9.3","3.5","4.8","4.1","7.2","2.9","4.1","8.3","6.2","3.8","6.2","4.2","4.9","2.6","3.4","4.5","8.2","7.5","2.3","5.4","6.9","3.9","6.5","4.8","4.8","6.5","4.4","2.0","2.5","4.0","0.4","5.5","1.3","4.9","6.5","8.7","3.9","4.1","7.9","5.1","1.3","5.5","3.4","6.7","6.1","6.0","1.4","4.4","3.3","5.7","4.3","4.6","4.6","5.2","5.6","4.9","10.0","4.0","6.0","6.2","4.8","2.8","7.3","5.5","4.5","1.5","4.0","3.8","8.8","6.3","8.0","6.9","3.2","2.8","2.8","9.1","4.3","3.9","6.7","6.2","2.7","4.4","2.3","6.8","7.5","5.1"],"stress_wk12":["4.3","7.0","5.5","5.8","7.0","5.6","7.9","4.0","4.9","4.9","6.5","9.1","","2.8","7.2","7.7","8.2","5.3","4.9","5.1","5.8","5.8","5.1","5.1","7.7","5.7","5.9","2.7","6.5","7.8","8.0","7.6","3.6","5.6","9.8","8.9","6.0","8.4","8.4","6.9","5.4","10.0","6.7","9.4","6.5","6.4","6.4","4.9","4.9","4.4","6.8","7.1","8.5","8.2","4.5","5.3","7.7","8.3","4.2","5.5","4.6","","3.9","7.6","9.4","7.1","2.1","8.4","8.4","6.9","5.7","8.7","7.6","4.1","4.5","8.2","7.1","8.1","5.1","7.1","5.5","8.8","2.9","4.3","6.7","4.3","5.0","5.1","7.3","4.8","5.9","4.5","5.0","9.4","9.1","4.6","","5.8","6.1","4.5","6.2","7.8","7.3","5.6","3.1","3.2","6.2","2.3","6.4","4.0","6.6","6.6","7.6","6.9","8.1","10.0","7.1","5.4","5.4","6.8","10.0","2.7","5.8","8.8","7.2","7.7","6.9","6.7","5.6","8.9","7.5","7.9","7.6","6.3","4.0","7.9","9.3","4.5","3.3","7.3","7.5","8.4","4.8","7.5","3.0","7.8","6.8","5.8","4.6","","3.5","4.3","5.9","4.3","6.5","7.0","5.9","5.2","7.1","3.2","7.1","5.3","8.1"],"q1_belonging":["4","1","4","3","4","3","4","5","5","4","3","2","3","4","3","3","5","1","5","5","3","4","3","4","4","2","5","5","1","2","4","4","5","5","2","3","5","4","4","3","5","3","4","3","5","2","2","5","2","4","2","4","4","4","5","3","3","3","5","3","4","2","5","2","2","4","4","3","3","4","5","4","3","3","3","3","4","3","2","4","4","2","4","4","3","3","5","5","5","5","5","5","4","5","4","5","3","3","1","4","4","3","5","2","3","4","5","5","5","4","2","4","2","4","4","4","4","5","2","4","2","5","5","4","2","5","2","5","5","4","3","2","3","3","3","1","3","5","4","3","3","1","5","4","5","3","4","4","3","4","4","5","3","4","5","5","2","4","4","5","4","3","1"],"q2_support":["3","1","4","4","5","4","5","5","5","3","2","5","4","3","3","3","5","2","5","4","4","5","4","4","5","3","5","5","3","4","5","2","4","4","3","4","4","4","4","4","3","2","3","2","4","5","2","3","2","2","1","5","4","5","4","4","3","2","5","3","4","3","5","4","2","3","3","3","4","5","4","4","5","4","4","4","5","3","4","2","3","4","5","4","3","4","4","3","4","4","5","5","4","5","4","5","1","4","4","4","5","4","3","4","4","3","4","4","5","4","5","5","3","2","3","5","4","3","4","5","4","4","5","5","4","3","2","4","4","4","5","4","4","3","1","2","3","5","3","2","2","3","5","5","5","3","3","4","4","5","5","5","4","5","5","4","3","5","4","3","5","3","3"],"q3_workload":["2","5","2","2","3","1","3","3","2","2","5","5","2","3","4","4","3","5","3","1","5","2","4","4","1","2","2","2","3","3","2","2","3","3","2","4","2","3","2","3","2","3","3","4","3","3","2","4","4","2","5","2","5","3","3","3","3","2","4","2","2","5","3","3","5","2","4","5","4","2","2","3","2","3","3","4","2","4","5","3","4","3","2","3","3","4","4","2","4","3","1","4","3","3","1","2","4","4","4","3","2","2","2","1","1","3","2","3","2","2","4","4","4","4","2","3","3","2","3","4","5","3","5","2","4","2","3","3","4","1","2","4","3","3","3","5","4","3","3","4","3","4","2","4","3","3","4","5","1","1","3","3","3","3","2","3","2","2","4","5","3","5","5"],"q4_facilities":["4.0","1.0","4.0","5.0","2.0","4.0","4.0","5.0","4.0","2.0","3.0","2.0","3.0","4.0","1.0","","3.0","2.0","3.0","5.0","4.0","5.0","1.0","2.0","3.0","3.0","3.0","5.0","5.0","1.0","5.0","5.0","5.0","5.0","4.0","3.0","4.0","4.0","4.0","3.0","4.0","3.0","4.0","2.0","4.0","2.0","1.0","3.0","2.0","2.0","3.0","5.0","3.0","4.0","5.0","4.0","2.0","4.0","3.0","3.0","3.0","2.0","4.0","3.0","3.0","4.0","4.0","2.0","4.0","3.0","5.0","4.0","4.0","2.0","3.0","1.0","3.0","2.0","4.0","5.0","5.0","2.0","4.0","2.0","4.0","4.0","5.0","4.0","4.0","5.0","4.0","5.0","5.0","5.0","3.0","2.0","2.0","2.0","2.0","3.0","3.0","4.0","3.0","3.0","3.0","3.0","4.0","4.0","5.0","3.0","3.0","4.0","2.0","3.0","3.0","3.0","3.0","4.0","4.0","3.0","2.0","4.0","5.0","4.0","3.0","3.0","3.0","3.0","3.0","4.0","","3.0","3.0","4.0","3.0","2.0","3.0","4.0","3.0","2.0","1.0","1.0","5.0","3.0","5.0","4.0","1.0","1.0","5.0","3.0","3.0","4.0","4.0","5.0","3.0","3.0","3.0","1.0","3.0","2.0","2.0","2.0","2.0"],"q5_recommend":["3","2","3","3","3","4","3","3","5","4","1","1","2","4","1","2","3","1","4","3","1","4","1","3","4","3","4","3","3","3","5","4","4","3","4","3","3","3","3","3","4","4","4","1","4","4","3","5","3","3","2","4","5","3","4","3","3","3","5","2","3","2","4","3","2","2","5","2","4","5","4","4","4","4","4","3","5","5","5","3","4","3","4","4","2","3","3","2","4","4","5","5","5","4","4","5","3","3","1","4","4","3","3","4","4","5","3","3","5","3","4","4","3","4","3","4","3","4","4","4","1","2","5","4","3","4","5","5","3","4","3","4","3","4","3","4","2","5","3","3","2","3","5","4","5","4","2","3","3","3","4","4","4","5","5","4","4","5","4","2","5","2","2"]},"types":{"student_id":"id","class_year":"nominal","residence":"nominal","chronotype":"nominal","study_method":"nominal","study_spot":"nominal","caffeine":"ordinal","exam_score":"continuous","sleep_hours":"continuous","screen_hours":"continuous","gpa":"continuous","stress_wk1":"continuous","stress_wk6":"continuous","stress_wk12":"continuous","q1_belonging":"ordinal","q2_support":"ordinal","q3_workload":"ordinal","q4_facilities":"ordinal","q5_recommend":"ordinal"},"declaredLevels":null,"edited":false,"valuesEdited":false,"levelOrderDefaults":{},"excluded":{},"caseIds":["case-myadgkig-58","case-myadgkig-59","case-myadgkig-5a","case-myadgkig-5b","case-myadgkig-5c","case-myadgkig-5d","case-myadgkig-5e","case-myadgkig-5f","case-myadgkig-5g","case-myadgkig-5h","case-myadgkig-5i","case-myadgkig-5j","case-myadgkig-5k","case-myadgkig-5l","case-myadgkig-5m","case-myadgkig-5n","case-myadgkig-5o","case-myadgkig-5p","case-myadgkig-5q","case-myadgkig-5r","case-myadgkig-5s","case-myadgkig-5t","case-myadgkig-5u","case-myadgkig-5v","case-myadgkig-5w","case-myadgkig-5x","case-myadgkig-5y","case-myadgkig-5z","case-myadgkig-60","case-myadgkig-61","case-myadgkig-62","case-myadgkig-63","case-myadgkig-64","case-myadgkig-65","case-myadgkig-66","case-myadgkig-67","case-myadgkig-68","case-myadgkig-69","case-myadgkig-6a","case-myadgkig-6b","case-myadgkig-6c","case-myadgkig-6d","case-myadgkig-6e","case-myadgkig-6f","case-myadgkig-6g","case-myadgkig-6h","case-myadgkig-6i","case-myadgkig-6j","case-myadgkig-6k","case-myadgkig-6l","case-myadgkig-6m","case-myadgkig-6n","case-myadgkig-6o","case-myadgkig-6p","case-myadgkig-6q","case-myadgkig-6r","case-myadgkig-6s","case-myadgkig-6t","case-myadgkig-6u","case-myadgkig-6v","case-myadgkig-6w","case-myadgkig-6x","case-myadgkig-6y","case-myadgkig-6z","case-myadgkig-70","case-myadgkig-71","case-myadgkig-72","case-myadgkig-73","case-myadgkig-74","case-myadgkig-75","case-myadgkig-76","case-myadgkig-77","case-myadgkig-78","case-myadgkig-79","case-myadgkig-7a","case-myadgkig-7b","case-myadgkig-7c","case-myadgkig-7d","case-myadgkig-7e","case-myadgkig-7f","case-myadgkig-7g","case-myadgkig-7h","case-myadgkig-7i","case-myadgkig-7j","case-myadgkig-7k","case-myadgkig-7l","case-myadgkig-7m","case-myadgkig-7n","case-myadgkig-7o","case-myadgkig-7p","case-myadgkig-7q","case-myadgkig-7r","case-myadgkig-7s","case-myadgkig-7t","case-myadgkig-7u","case-myadgkig-7v","case-myadgkig-7w","case-myadgkig-7x","case-myadgkig-7y","case-myadgkig-7z","case-myadgkig-80","case-myadgkig-81","case-myadgkig-82","case-myadgkig-83","case-myadgkig-84","case-myadgkig-85","case-myadgkig-86","case-myadgkig-87","case-myadgkig-88","case-myadgkig-89","case-myadgkig-8a","case-myadgkig-8b","case-myadgkig-8c","case-myadgkig-8d","case-myadgkig-8e","case-myadgkig-8f","case-myadgkig-8g","case-myadgkig-8h","case-myadgkig-8i","case-myadgkig-8j","case-myadgkig-8k","case-myadgkig-8l","case-myadgkig-8m","case-myadgkig-8n","case-myadgkig-8o","case-myadgkig-8p","case-myadgkig-8q","case-myadgkig-8r","case-myadgkig-8s","case-myadgkig-8t","case-myadgkig-8u","case-myadgkig-8v","case-myadgkig-8w","case-myadgkig-8x","case-myadgkig-8y","case-myadgkig-8z","case-myadgkig-90","case-myadgkig-91","case-myadgkig-92","case-myadgkig-93","case-myadgkig-94","case-myadgkig-95","case-myadgkig-96","case-myadgkig-97","case-myadgkig-98","case-myadgkig-99","case-myadgkig-9a","case-myadgkig-9b","case-myadgkig-9c","case-myadgkig-9d","case-myadgkig-9e","case-myadgkig-9f","case-myadgkig-9g","case-myadgkig-9h","case-myadgkig-9i","case-myadgkig-9j","case-myadgkig-9k","case-myadgkig-9l","case-myadgkig-9m","case-myadgkig-9n","case-myadgkig-9o","case-myadgkig-9p","case-myadgkig-9q"],"excludedRows":{},"filters":[],"computed":{},"importedFormulas":{},"importedFilters":[],"missingTokens":["NA"],"missingTokensByCol":{},"sourceNames":{}}};
+    example.id = newProjectId();
+    example.savedAt = new Date().toISOString();
+    adoptProject({ snapshot:example, fileAppVersion:APP_VERSION,
+      fileNumericalChanges:_numericalChangeIds(), libraries:{} }, "");
   }
   function wireWelcome() {
     el("ps-welcome-continue").addEventListener("click", function () {
@@ -44987,7 +47608,12 @@
       (function (card) {
         card.addEventListener("click", function () {
           var id = card.getAttribute("data-example");
-          var prev = captureReplacedProject();        // item 13
+          if (card.id === "pd-sample" && !window.llTicket && !window.__rpNewSample) {
+            startStudioSample();
+            return;
+          }
+          var prev = captureReplacedProject();
+          if (guardReplacement(prev, null, function () { card.click(); })) return;
           dataHistoryClear();
           loadSample(id); persist(); syncAll(); render(); hideWelcome();
           offerReplacedProjectBack(prev,
@@ -45022,9 +47648,7 @@
     wireFindDataDialog();
     wireShareDialog();
     wireSetupMapDialog();
-    var linkReq = linkRequestFromLocation();
-    if (linkReq) offerOpenLink(linkReq);
-    else showWelcome(false);
+    if (!BIG_BOOT) welcomeAfterRecovery();
     // PS17 (sharing audit, Dec 2026): following a carried link in a tab
     // that already shows the app changes only the part after the #, which
     // loads nothing, so the old project stayed on screen with no offer. A
@@ -45142,7 +47766,7 @@
   function offerOpenLink(req) {
     if (req.kind === "example") {
       cleanLinkFromAddress();
-      try { window.sessionStorage.setItem(PS_WELCOME_SESSION_KEY, "1"); } catch (e) {}
+      try { window.__trialSession.setItem(PS_WELCOME_SESSION_KEY, "1"); } catch (e) {}
       openExampleFromEmptyState(req.id);
       return;
     }
@@ -45188,7 +47812,7 @@
     el("ps-openlink-status").textContent = "";
     el("ps-openlink-open").disabled = false;
     el("ps-openlink-open").textContent = "Open";
-    try { window.sessionStorage.setItem(PS_WELCOME_SESSION_KEY, "1"); } catch (e) {}
+    try { window.__trialSession.setItem(PS_WELCOME_SESSION_KEY, "1"); } catch (e) {}
     openShellDialog("ps-openlink-dialog");
   }
   function wireOpenLinkDialog() {
@@ -45979,6 +48603,48 @@
   // PS08: what the selection sends, in numbers, next to the choice. A chart
   // shared on its own still carries the whole table, so the line says so,
   // with the rows the charts leave out and the columns this chart does not use.
+  function shareHasScope() {
+    return el("ps-share-project").checked ||
+      (el("ps-share-chartonly").checked && shareChartOnlyOffered());
+  }
+
+  function shareDisclosure(setupOnly) {
+    var t = PROJECT.table;
+    var data = !!(t && tableHasData(t));
+    var suffix = setupOnly ? " + source link" : data ? " + full data table" : "";
+    el("ps-share-chart-label").textContent = "Chart" + suffix;
+    el("ps-share-project-label").textContent = "Project" + suffix;
+    el("ps-share-disclosure").textContent = setupOnly
+      ? "The recipient fetches the data from its source. Check the source address and settings before sharing."
+      : data
+      ? "Both editable options include all " + nRows(t) + " rows and " + t.order.length +
+        " columns. Anyone with the link can read unused columns, hidden data and excluded values."
+      : "Check names, labels, notes and saved results before sharing.";
+    if (!shareChartOnlyOffered() && data && !setupOnly)
+      el("ps-share-disclosure").textContent = el("ps-share-disclosure").textContent.replace("Both editable options include", "The project includes");
+  }
+
+  function sharePicture() {
+    if (EXPORT_BUSY) return;
+    var button = el("ps-share-picture"), status = el("ps-share-picture-status");
+    var name = cleanExportBase(activeChart().name || "Figure") + ".png";
+    button.disabled = true;
+    status.hidden = false;
+    status.textContent = "Preparing " + name + "…";
+    collectExportSource("shown").then(function(source) {
+      return exportBlobFor("png", source, 300);
+    }).then(function(blob) {
+      return saveExportBlob(blob, name, "png");
+    }).then(function(how) {
+      status.textContent = how === "saved" ? "Saved " + name :
+        how === "downloaded" ? "Download requested. Check your downloads for " + name :
+        "Check the destination you chose for " + name;
+    }).catch(function(err) {
+      status.textContent = err && err.name === "AbortError" ?
+        "Export canceled." : "Could not export the picture. " + String(err && err.message || "");
+    }).then(function(){ button.disabled = false; });
+  }
+
   function shareSyncScope() {
     var sc = shareScope();
     var nbRow = el("ps-share-nonotebook-row");
@@ -45992,6 +48658,7 @@
     if (!line) return;
     var t = PROJECT.table;
     var setupOnly = SHARE_MODE === "carry" && el("ps-share-setuponly").checked && shareSetupOnlyOffered();
+    shareDisclosure(setupOnly);
     var docs = sc.chartOnly ? 1 : PROJECT.charts.length;
     var parts = [];
     var what = sharePlural(docs, "document") + ", " +
@@ -46007,28 +48674,31 @@
       parts.push("Sends " + what + " and no rows: whoever opens it fetches the data from " +
         linkHost(findSafeUrl(PROJECT.sourceUrl)) + ".");
     } else {
-      parts.push("Sends " + what + ", and the whole data table: " +
+      parts.push("Includes " + what + ", and the whole data table of " +
         sharePlural(n, "row") + " × " + sharePlural(cols, "column") + ".");
       if (filtered || excl) {
         var out = [];
         if (filtered) out.push(filtered + " filtered out");
         if (excl) out.push(excl + " excluded by hand");
-        parts.push("Every row travels, the " + out.join(" and ") + " too; the charts use " + used + ".");
+        parts.push("This includes " + out.join(" and ") + ". There are " + used + " rows before chart-specific exclusions.");
       }
+      var omitted = setupNotCarried(t);
+      if (omitted && omitted.excludedCells)
+        parts.push("The table includes " + sharePlural(omitted.excludedCells, "value") + " excluded by hand.");
       if (sc.chartOnly && !isLayoutTab(activeChart())) {
         var roles = roleTagsFor(curModule()), usedCols = 0;
         for (var c = 0; c < t.order.length; c++) if (roles[t.order[c]]) usedCols++;
         if (usedCols < cols)
-          parts.push("This chart uses " + usedCols + " of the columns; the other " +
+          parts.push("This chart uses " + usedCols + " columns. The other " +
             (cols - usedCols) + " travel as well.");
       }
       var hiddenCols = t.order.filter(function (col) { return !!GRID_HIDDEN_COLUMNS[col]; });
       if (hiddenCols.length)
         parts.push("Columns hidden in Data travel too: " + hiddenCols.join(", ") + ".");
-      parts.push("For a picture alone, export the chart instead.");
+
     }
     if (SHARE_MODE === "github")
-      parts.push("Create and Save the locked copy send this selection; a file you put on GitHub yourself carries whatever it holds.");
+      parts.push("Creating a gist uploads this selection. Saving a locked copy prepares a local file for you to upload.");
     line.textContent = parts.join(" ");
   }
   function shareChartOnlyOffered() {
@@ -46039,6 +48709,17 @@
   }
   function openShareDialog() {
     if (!el("ps-share-dialog")) return;
+    ++SHARE_CARRY_SEQ;
+    el("ps-share-carry-link").value = "";
+    el("ps-share-carry-copy").disabled = true;
+    el("ps-share-carry-copyhl").disabled = true;
+    el("ps-share-carry-size").textContent = "";
+    el("ps-share-destinations").hidden = true;
+    el("ps-share-extras").hidden = true;
+    el("ps-share-scope-summary").textContent = "";
+    el("ps-share-picture-row").hidden = !["chart", "layout"].includes(appWorkspace());
+    el("ps-share-picture-status").hidden = true;
+    el("ps-share-project").checked = false;
     el("ps-share-chartonly").checked = false;
     el("ps-share-chartonly-row").hidden = !shareChartOnlyOffered();
     el("ps-share-nonotebook").checked = false;
@@ -46084,7 +48765,8 @@
     // app, and the dialog says so; the hosted app's own links need no note.
     var opens = el("ps-share-opens");
     if (opens) opens.hidden = appIsHosted();
-    shareSetMode(SHARE_MODE);
+    SHARE_MODE = "carry";
+    shareDisclosure(false);
     openShellDialog("ps-share-dialog");
   }
   // PS15: a project opened from a locked file. Its address alone opens
@@ -46103,6 +48785,12 @@
       : "Anyone who has the link has the data.";
   }
   function shareSetMode(mode) {
+    if (!shareHasScope()) return;
+    if (mode === "github") {
+      ++SHARE_CARRY_SEQ;
+      el("ps-share-carry-link").value = "";
+      el("ps-share-carry-copy").disabled = true;
+    }
     SHARE_MODE = mode === "github" ? "github" : "carry";
     var tabs = document.querySelectorAll("#ps-share-dialog [data-share-mode]");
     for (var i = 0; i < tabs.length; i++)
@@ -46121,6 +48809,7 @@
   }
   var SHARE_CARRY_SEQ = 0;
   function shareBuildCarried() {
+    if (!shareHasScope() || SHARE_MODE !== "carry") return;
     var seq = ++SHARE_CARRY_SEQ;
     var sc = shareScope(), chartOnly = sc.chartOnly;
     var snap = shareSnapshot(chartOnly, sc.noNotebook);
@@ -46366,6 +49055,7 @@
     });
   }
   function shareCreateGist() {
+    if (!shareHasScope()) return;
     var token = String(el("ps-share-token").value || "").trim();
     if (!token) { shareStatus("Paste a GitHub token first, or use a file you put there yourself.", true); return; }
     SHARE_GH_TOKEN = token;
@@ -46443,9 +49133,14 @@
     // A changed selection rebuilds the carried link and withdraws a hosted
     // link made for the old one.
     function scopeChanged() {
-      shareBuildCarried();
-      if (SHARE_MODE === "github") { shareInvalidateHosted(""); shareSyncScope(); }
+      if (!shareHasScope()) return;
+      el("ps-share-destinations").hidden = false;
+      el("ps-share-extras").hidden = false;
+      if (SHARE_MODE === "github") shareInvalidateHosted("");
+      shareSetMode(SHARE_MODE);
     }
+    el("ps-share-picture").addEventListener("click", sharePicture);
+    el("ps-share-project").addEventListener("change", scopeChanged);
     el("ps-share-chartonly").addEventListener("change", scopeChanged);
     el("ps-share-nonotebook").addEventListener("change", scopeChanged);
     el("ps-share-libs").addEventListener("change", scopeChanged);
@@ -46475,10 +49170,11 @@
     for (i = 0; i < radios.length; i++) radios[i].addEventListener("change", shareSyncVisibility);
     el("ps-share-create").addEventListener("click", shareCreateGist);
     el("ps-share-download").addEventListener("click", function () {
+      if (!shareHasScope()) return;
       var btn = this; btn.disabled = true;
       shareMakeLocked().then(function (l) {
         shareDownloadText(shareLockedBase() + ".pand.locked", l.text);
-        shareStatus("Saved the locked copy. Upload it to GitHub, then paste its address below and click Check.", false);
+        shareStatus("Check your downloads for the locked copy. If you upload it to GitHub, paste its address below and click Check.", false);
       }, function (e) { shareStatus(String(e && e.message || e), true); })
         .then(function () { btn.disabled = false; });
     });
@@ -47417,7 +50113,7 @@
 
   var SHELL_DIALOG_FOCUS = {};
   var SHELL_TABBABLE_SELECTOR =
-    'a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),' +
+    'details > summary:first-of-type,a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),' +
     'select:not([disabled]),textarea:not([disabled]),' +
     '[contenteditable="true"],[tabindex]';
   function shellElementTabbable(node) {
@@ -47576,12 +50272,12 @@
     if (!line) return;
     var own = 0, keys = 0;
     try {
-      for (var i = 0; i < window.localStorage.length; i++) {
-        var k = window.localStorage.key(i);
+      for (var i = 0; i < window.__trialLocal.length; i++) {
+        var k = window.__trialLocal.key(i);
         if (k && k.indexOf("psstandalone.") !== 0 &&
             k.indexOf("graphbuilder2.") !== 0) continue;
         keys++;
-        own += (window.localStorage.getItem(k) || "").length;
+        own += (window.__trialLocal.getItem(k) || "").length;
       }
     } catch (e) {}
     // The limit that applies is the one for THIS kind of storage. The line
@@ -47625,30 +50321,31 @@
       return;
     }
     PREF_CLEAR_ARMED = 0;
-    // PS03 (sharing audit, Dec 2026): a project too large for localStorage
+    // PS03 (sharing audit, Dec 2026): a project too large for __trialLocal
     // autosaves in IndexedDB (ps-autosave), and the recent-file handles live
-    // in another database; clearing walked localStorage alone, reported "0
+    // in another database; clearing walked __trialLocal alone, reported "0
     // items" and left an 8,000-row table on disk. Pending writes stop first,
     // both databases are deleted, and the toast reports what happened only
     // once the browser has answered.
     if (BIG_TIMER) { window.clearTimeout(BIG_TIMER); BIG_TIMER = null; }
     BIG_PENDING = false;
-    var bigWasActive = BIG_ACTIVE;
+    CLEAR_BUSY = true;
+    forgetRecovery();
     BIG_ACTIVE = false;
     BIG_TABLE_REF = null; BIG_DIRTY_ALL = true; BIG_DIRTY_COLS = {};
-    var removed = 0;
+    var removed = 0, incomplete = false;
     try {
       var doomed = [];
-      for (var i = 0; i < window.localStorage.length; i++) {
-        var k = window.localStorage.key(i);
+      for (var i = 0; i < window.__trialLocal.length; i++) {
+        var k = window.__trialLocal.key(i);
         if (k && (k.indexOf("psstandalone.") === 0 ||
                   k.indexOf("graphbuilder2.") === 0)) doomed.push(k);
       }
       for (var d = 0; d < doomed.length; d++) {
-        window.localStorage.removeItem(doomed[d]);
+        window.__trialLocal.removeItem(doomed[d]);
         removed++;
       }
-    } catch (e) {}
+    } catch (e) { incomplete = true; }
     btn.textContent = "Clear local data\u2026";
     btn.classList.remove("ps-danger");
     btn.disabled = true;
@@ -47657,22 +50354,24 @@
       // A write already in flight could land after the delete; the marker
       // it would set is gone, so nothing points a reload at it, and the
       // next clear removes it.
-      try { window.localStorage.removeItem(PS_BIG_KEY); } catch (e0) {}
+      try { window.__trialLocal.removeItem(PS_BIG_KEY); } catch (e0) {}
       refreshPrefStorage();
-      var what = "Cleared " + removed + " stored item" + (removed === 1 ? "" : "s") +
-        (r.deleted ? " and the browser's larger store" : "");
-      showToast(what + (r.blocked.length
-        ? " \u00b7 another open tab of this app is holding " + r.blocked.join(" and ") +
-          ", so close it and clear again"
-        : "") +
-        " \u00b7 the project on screen is untouched, so save it to a file if you want to keep it. " +
-        "Your next change here autosaves it again" + (bigWasActive ? " (in the larger store)" : "") +
-        ", and another open tab of this app keeps its own copy until you close it.", !!r.blocked.length);
+      CLEAR_BUSY = false;
+      var retry = !isCurrent(CLEAR_TICKET);
+      if (retry) persist(false);
+      else updateDocumentState();
+      var bad = incomplete || r.blocked.length;
+      try { if (BIG_CHANNEL) BIG_CHANNEL.postMessage("cleared"); } catch (ignored) {}
+      var message = bad ? "Some local data could not be cleared. Close other tabs and try again."
+        : "Local data cleared. Your open project is unchanged.";
+      if (!retry && !fileCurrent()) message += " Save a file before closing. Your next edit will try to autosave.";
+      showActionToast(message, "Save project", saveProjectFile, {error:!!bad});
     });
   }
   function clearLocalDatabases() {
     var names = [BIG_DB, RECENT_DB], deleted = 0, blocked = [];
-    if (!window.indexedDB) return Promise.resolve({ deleted: 0, blocked: [] });
+    try { if (!window.indexedDB) return Promise.resolve({ deleted: 0, blocked: [] }); }
+    catch (e) { return Promise.resolve({deleted:0, blocked:["storage"]}); }
     return Promise.all(names.map(function (nm) {
       return new Promise(function (resolve) {
         var waitBig = function (go) {
@@ -47686,7 +50385,7 @@
           var req, done = false, finish = function (ok, wasBlocked) {
             if (done) return; done = true;
             if (ok) deleted++;
-            if (wasBlocked) blocked.push(nm === BIG_DB ? "the larger store" : "the recent-file list");
+            if (!ok) blocked.push(nm === BIG_DB ? "the larger store" : "the recent-file list");
             resolve();
           };
           try { req = window.indexedDB.deleteDatabase(nm); }
@@ -47748,9 +50447,9 @@
       setTimeout(function () { try { psUpdateAutoCheck(); } catch (e) {} }, 500);
     }
     try {
-      window.localStorage.setItem(PS_PREF_KEY, JSON.stringify(APP_PREFS));
+      window.__trialLocal.setItem(PS_PREF_KEY, JSON.stringify(APP_PREFS));
       var oldExport = exportPrefs();
-      window.localStorage.setItem(PS_EXPORT_PREF_KEY, JSON.stringify({
+      window.__trialLocal.setItem(PS_EXPORT_PREF_KEY, JSON.stringify({
         format: el("ps-pref-export-format").value,
         dpi: Number(el("ps-pref-export-dpi").value) || 300,
         background: oldExport.background
@@ -47993,13 +50692,13 @@
   var CITE_YEAR = "2026";
   var CITE_URL = "https://pandionplots.com";
   function citationAPA() {
-    return CITE_AUTHOR + " (" + CITE_YEAR + "). Pandion Plots (Version " +
+    return CITE_AUTHOR + " (" + CITE_YEAR + "). Pandion Studio (Version " +
       APP_VERSION + ") [Computer software]. " + CITE_URL;
   }
   function citationBibTeX() {
     return "@software{pandionplots,\n" +
       "  author  = {Dennis, Torry Scott},\n" +
-      "  title   = {Pandion Plots},\n" +
+      "  title   = {Pandion Studio},\n" +
       "  version = {" + APP_VERSION + "},\n" +
       "  year    = {" + CITE_YEAR + "},\n" +
       "  url     = {" + CITE_URL + "}\n}";
@@ -48019,17 +50718,10 @@
     // version. The shared sentence promised nothing was sent anywhere, so
     // on the desktop it says exactly what is (Torry's option b, Sep 19
     // 2026: word it honestly rather than gate the check).
-    var priv = document.querySelector("#ps-about-dialog .ps-about-privacy");
-    if (priv) {
-      priv.textContent = window.PS_DESKTOP
-        ? ("No accounts and no uploads. Your data stays on this machine and " +
-           "is never sent anywhere. The only thing this app sends out is a " +
-           "version check: when it starts, and when you choose Help > Check " +
-           "for updates, it asks GitHub for the newest release number, which " +
-           "tells GitHub your network address and this app's version and " +
-           "nothing else.")
-        : ("No accounts and no uploads. Your data stays on this machine: " +
-           "everything here runs in the browser, and nothing is sent anywhere.");
+    el("ps-about-hosted-note").hidden = !psUpdateHosted();
+    if (window.PS_DESKTOP) {
+      el("ps-about-hosted-note").hidden = false;
+      el("ps-about-hosted-note").textContent = "The desktop edition also checks GitHub for updates on startup and when you request a check.";
     }
     openShellDialog("ps-about-dialog");
   }
@@ -48041,7 +50733,7 @@
   // with lines that mean something here.
   var DBG_ID = "ps-dbg-overlay";
   function dbgEnabled() {
-    try { return window.localStorage.getItem("gb2_debug_timing") === "1"; }
+    try { return window.__trialLocal.getItem("gb2_debug_timing") === "1"; }
     catch (e) { return false; }
   }
   function buildDebugOverlay() {
@@ -48053,7 +50745,7 @@
     var doc = activeChartTab();
     var store = doc && !isLayoutTab(doc) ? optionsFor(curModule()) : {};
     var rows = [
-      ["Pandion Plots", APP_VERSION + " (standalone)"],
+      ["Pandion Studio", APP_VERSION + " (standalone)"],
       ["Render", (LAST_RENDER_MS < 10 ? LAST_RENDER_MS.toFixed(1)
         : Math.round(LAST_RENDER_MS)) + " ms"],
       ["Payload build", measurePayloadMs() + " ms"],
@@ -48195,7 +50887,8 @@
     var t = PROJECT.table;
     var stamp = templateStamp();
     return [
-      ["Pandion Plots", APP_VERSION],
+      ["Pandion Studio", APP_VERSION],
+      ["Studio build", APP_BUILD],
       ["Chart templates", stamp
         ? "generated " + stamp.generated + " \u00b7 marshalling " +
           String(stamp.marshalMd5).slice(0, 12)
@@ -48216,6 +50909,8 @@
       ["Last successful autosave", AUTOSAVE_LAST_OK
         ? new Date(AUTOSAVE_LAST_OK).toLocaleTimeString() : "Not yet"],
       ["Recovery ladder", (function () {
+        if (CLEAR_BUSY || isCurrent(CLEAR_TICKET)) return "Local recovery cleared";
+        if (AUTOSAVE_DISPLACED) return localCurrent() ? "Separate tab copy" : "No current local copy";
         var bits = [];
         bits.push(LADDER_SKIPPED.backup
           ? "backup SKIPPED (" + formatBytes(LADDER_SKIPPED.backup) + ")"
@@ -48413,8 +51108,8 @@
     el("ps-diagnostics-copy").addEventListener("click", copyDiagnostics);
     el("ps-diagnostics-timing").addEventListener("change", function () {
       try {
-        if (this.checked) window.localStorage.setItem("gb2_debug_timing", "1");
-        else window.localStorage.removeItem("gb2_debug_timing");
+        if (this.checked) window.__trialLocal.setItem("gb2_debug_timing", "1");
+        else window.__trialLocal.removeItem("gb2_debug_timing");
       } catch (e) {}
       buildDebugOverlay();
     });
@@ -48462,7 +51157,9 @@
       "separator",
       { label: "Rename project\u2026", command: "rename-project" },
       { label: "Save project", shortcut: "Cmd/Ctrl+S", command: "save" },
-      { label: "Save project as\u2026", shortcut: "Cmd/Ctrl+Shift+S", command: "save-as" },
+      { label: "Save project as…", shortcut: "Cmd/Ctrl+Shift+S", command: "save-as" },
+      { label: "Check downloaded copy…", command: "verify-copy" },
+      { label: "Tab copies…", command: "tab-copies" },
       { label: "Share a link\u2026", command: "share-link" },
       { label: "Save chart setup\u2026", command: "save-setup" },
       "separator",
@@ -48597,6 +51294,7 @@
       "separator",
       // Workspace tours (js/ps-tours.js): orientation, one per room.
       { label: "Tour the app", command: "tour-app" },
+      { label: "Learning Library", command: "help-lessons" },
       { label: "Tour the Data workspace", command: "tour-data" },
       { label: "Tour the Charts workspace", command: "tour-charts" },
       { label: "Tour the Notebook", command: "tour-notebook" },
@@ -48619,7 +51317,7 @@
       { label: "Check for updates\u2026", command: "check-updates" },
       { label: "What's new", command: "whats-new" },
       { label: "Calculation changes on opening\u2026", command: "recalc-notice" },
-      { label: "About Pandion Plots", command: "about" }
+      { label: "About Pandion Studio", command: "about" }
     ]
   };
   function hideAppMenu(returnFocus) {
@@ -48674,7 +51372,7 @@
   function engineHistoryBtn(which) {
     var b = document.querySelector('.graphbuilder2-host button[aria-label="' +
       (which === "redo" ? "Redo" : "Undo") + '"]');
-    return b && !b.disabled ? b : null;
+    return b && b.dataset.engineStep==="true" ? b : null;
   }
   // Chrome and Edge can write back to the file the user picked, so the
   // first save chooses it and every later save is silent - desktop
@@ -48688,7 +51386,7 @@
   function nativeSaveAvailable() {
     var framed = false;
     try { framed = window.top !== window; } catch (e) { framed = true; }
-    return !framed && !!window.showSaveFilePicker;
+    return false; // Local trial. Always download a separate file.
   }
   function commandLabel(item) {
     // Say what the click will do, in the place he clicked. Without this
@@ -48722,7 +51420,7 @@
       var ws = appWorkspace();
       return ws === "data" ? "Export data as CSV\u2026"
         : ws === "layout" ? "Export layout\u2026"
-        : ws === "pinboard" ? "Export Notebook\u2026"
+        : ws === "pinboard" ? (window.NR?.active ? "Export figures\u2026" : "Export Notebook\u2026")
         : "Export chart\u2026";
     }
     if (item.command !== "undo" && item.command !== "redo") return item.label;
@@ -48867,6 +51565,11 @@
   // discipline: the newest entry's version must equal APP_VERSION, so shipping
   // a release without a note here fails the suite.
   var RELEASE_NOTES = [
+    { version: "3.3.0-studio.rc6", date: "Studio preview", notes: [
+      "Save project requests a download. Check it against your open work with File > Check downloaded copy. Changes made in a second tab can be kept separately in File > Tab copies.",
+      "Choose Student wellbeing from the start screen to explore 20 charts and two saved Notebook pages.",
+      "Projects use the existing .pand format. To bring work from another preview, save a file there, then open it here. This edition keeps its own browser storage."
+    ] },
     { version: "3.3.0", date: "November 2026", notes: [
       "Pandion Plots works on a phone and a tablet. The four " +
         "workspaces are tabs along the bottom, a tap on a chart part " +
@@ -49053,12 +51756,12 @@
   }
   function psUpdateState() {
     try {
-      var st = JSON.parse(window.localStorage.getItem(PS_UPDATE_KEY) || "null");
+      var st = JSON.parse(window.__trialLocal.getItem(PS_UPDATE_KEY) || "null");
       return (st && typeof st === "object") ? st : {};
     } catch (e) { return {}; }
   }
   function psUpdateSaveState(st) {
-    try { window.localStorage.setItem(PS_UPDATE_KEY, JSON.stringify(st)); }
+    try { window.__trialLocal.setItem(PS_UPDATE_KEY, JSON.stringify(st)); }
     catch (e) {}
   }
   function psUpdateCmp(a, b) {
@@ -49517,6 +52220,8 @@
     }
     else if (command === "rename-project") renameProjectInline();
     else if (command === "save") saveProjectFile();
+    else if (command === "verify-copy") checkProjectFile();
+    else if (command === "tab-copies") tabCopyMenu();
     else if (command === "save-as") {
       FILE_HANDLE = null;
       saveProjectFile();
@@ -49542,8 +52247,10 @@
       duplicateDocument(targetDoc && targetDoc.id);
     else if (command === "delete-document")
       closeChart(targetDoc && targetDoc.id);
-    else if (command === "activate-document" && CONTEXT_DOC_ID)
-      switchChart(CONTEXT_DOC_ID);
+    else if (command === "activate-document" && CONTEXT_DOC_ID) {
+      if (targetDoc && !isLayoutTab(targetDoc)) viewChartGroup(chartGroupOf(targetDoc), targetDoc, false);
+      else switchChart(CONTEXT_DOC_ID);
+    }
     else if (command === "duplicate-selection") layDuplicateSelected();
     else if (command === "delete-selection") layDeleteSelected();
     else if (command === "layer-back") layMoveLayer(-1);
@@ -49614,6 +52321,7 @@
     else if (command === "tour-layouts") startWorkspaceTour("layouts");
     else if (command === "help-lint") openEngineHelp("graphLint");
     else if (command === "help-anatomy") openEngineHelp("anatomy");
+    else if (command === "help-lessons") window.learningLibrary.open();
     else if (command === "help-glossary") openEngineHelp("glossary");
     else if (command === "shortcuts")
       showShortcuts();
@@ -49976,6 +52684,169 @@
   // Session-level on purpose: a look worth keeping across sessions is
   // what a saved style is for.
   var STYLE_CLIPBOARD = null;
+  var STYLE_SOURCE = "";
+  // Run the same clipboard conversion as a live paste, including the target's
+  // module rules and series names. Never route the temporary widget's writes
+  // to the foreground chart. Keep only the style delta, since chartSpec also
+  // contains the destination's titles, ranges, annotations and other content.
+  function prepareChartPaste(doc,clipboard) {
+    const {payload,settings}=window.notebookInput(doc);
+    if(!payload)return null;
+    const {w,frame}=window.firstChartRender(payload,{...settings,setOption(){}});
+    try {
+      const before=w.__gb2_styleClipboardCapture()?.opts;
+      if(!before||!w.__gb2_styleClipboardApply(w.structuredClone(clipboard)))return null;
+      const after=w.__gb2_styleClipboardCapture().opts;
+      const queued=w.__gb2_pendingOpts||{},packed=parseSpec(queued.chartSpec);
+      const mod=doc.module,store=doc.options[mod]||{},spec=parseSpec(store.chartSpec);
+      const edits=[];
+      function record(layer,key,value){
+        const old=(layer==="spec"?spec:store)[key];
+        if(JSON.stringify(old)!==JSON.stringify(value)){
+          edits.push({layer,key,from:structuredClone(old),to:structuredClone(value)});
+        }
+      }
+      for(const key of Object.keys(after)){
+        if(key==="gb2SeriesSnapshot"||JSON.stringify(before[key])===JSON.stringify(after[key]))continue;
+        const direct=Object.hasOwn(queued,key);
+        if(!direct&&!Object.hasOwn(packed,key))continue;
+        const value=direct?queued[key]:packed[key];
+        if(!direct||Object.hasOwn(spec,key))record("spec",key,value);
+        if(direct||Object.hasOwn(store,key))record("store",key,value);
+      }
+      return {doc,mod,edits,notice:w.__studioStyleNotice,stamp:doc.styleStamp,original:store.chartSpec};
+    } finally {
+      frame.remove();
+    }
+  }
+
+  function replayChartPaste(batch,back,fresh=false) {
+    settlePendingEdits();
+    if(batch.some(({doc,mod})=>chartById(doc.id)!==doc||doc.module!==mod))return false;
+    // Prepare every replacement before installing any. Undo only the keys
+    // we wrote, even if other chart settings have been edited since.
+    const replacements=batch.map(({doc,mod,edits,original})=>{
+      const store={...doc.options[mod]},spec=parseSpec(store.chartSpec);
+      for(const {layer,key,from,to} of edits){
+        const dest=layer==="spec"?spec:store,value=back?from:to;
+        if(value===undefined)delete dest[key];
+        else dest[key]=structuredClone(value);
+      }
+      if(edits.some(e=>e.layer==="spec")){
+        const json=JSON.stringify(spec);
+        if(back&&json===JSON.stringify(parseSpec(original))){
+          if(original===undefined)delete store.chartSpec;
+          else store.chartSpec=original;
+        }else store.chartSpec=json;
+      }
+      return store;
+    });
+    batch.forEach(({doc,mod,stamp},i)=>{
+      doc.options[mod]=replacements[i];
+      if(fresh)editorSessions.get(doc)?.history?.discardRedo();
+      if(stamp===false)doc.styleStamp=!back;
+    });
+    const live=batch.some(({doc})=>doc.id===PROJECT.activeChart);
+    if(live){
+      // A pending echo of the previous chartSpec would undo this paste.
+      window.__gb2_pendingOpts={};
+      window.__gb2_recentCommits={};
+      window.__gb2_localOptCommits={};
+      window.__gb2_lastRenderedHash=null;
+    }
+    bumpSnapEpoch();
+    persist();
+    syncAll();
+    if(live||appWorkspace()==="layout")render();
+    return true;
+  }
+
+  async function pasteChartSet(charts,clipboard){
+    if(!charts.length||el("mp-paste-dialog"))return;
+    settlePendingEdits();
+    const session=PROJECT,generation=PROJECT_GEN,revision=PROJECT_REV;
+    const batch=[],notices=new Set();
+    let skipped=0;
+    const modal=mkEl("dialog");
+    modal.id="mp-paste-dialog";
+    modal.setAttribute("aria-labelledby","mp-paste-title");
+    modal.innerHTML='<strong id="mp-paste-title">Preparing formatting…</strong><progress aria-label="Charts checked"></progress><button type="button">Cancel</button>';
+    const progress=modal.querySelector("progress");
+    progress.max=charts.length;progress.value=0;
+    modal.querySelector("button").onclick=()=>modal.close();
+    document.body.append(modal);
+    modal.showModal();
+    try {
+      for(const doc of charts){
+        await new Promise(resolve=>setTimeout(resolve,0));
+        if(!modal.open)return;
+        if(PROJECT!==session||generation!==PROJECT_GEN||revision!==PROJECT_REV){
+          showToast("The project changed. Select the charts and paste again.",true);
+          return;
+        }
+        const change=prepareChartPaste(doc,clipboard);
+        if(change?.notice)notices.add(change.notice);
+        if(!change)skipped++;
+        else if(change.edits.length)batch.push(change);
+        progress.value++;
+      }
+    } catch(e){
+      console.error("Could not prepare chart formatting",e);
+      showToast("Couldn’t paste formatting. No charts changed.",true);
+      return;
+    } finally {
+      modal.close();
+      modal.remove();
+    }
+    const n=batch.length,other=charts.length-skipped-n;
+    const summary=(other?" "+other+" already matched.":"")+(skipped?" "+skipped+" skipped.":"")+Array.from(notices).join("");
+    if(!n){
+      showToast(skipped||notices.size?"No formatting changed."+summary:"Selected charts already match the copied formatting.");
+      return;
+    }
+    if(!replayChartPaste(batch,false,true)){
+      showToast("The selected charts changed. Select them and paste again.",true);
+      return;
+    }
+    let toast;
+    const op=pushChartOp("paste formatting",()=>{
+      dismissToast(toast);
+      return replayChartPaste(batch,true);
+    },()=>replayChartPaste(batch,false));
+    op.batchPaste=true;
+    syncPasteHistory();
+    toast=showUndoToast("Formatting applied to "+n+(n===1?" chart.":" charts.")+summary,()=>{
+      if(CHART_OPS_UNDO.at(-1)!==op||chartUndoTarget(true)?.kind==="engine"){
+        showToast("Undo newer chart edits first.");
+        return;
+      }
+      runChartOp(op,true);
+    });
+  }
+
+
+  function syncPasteHistory(undo,redo){
+    const bar=el("psroot")?.querySelector('[data-role="toolbar-actions"]');
+    undo=undo||bar?.querySelector('button[aria-label="Undo"]');
+    redo=redo||bar?.querySelector('button[aria-label="Redo"]');
+    for(const [button,stack] of [[undo,CHART_OPS_UNDO],[redo,CHART_OPS_REDO]]){
+      if(!button)continue;
+      const name=button.getAttribute("aria-label");
+      const op=stack.at(-1), engine=button.dataset.engineStep==="true";
+      const on=engine||!!op;
+      if(button.disabled===on)button.disabled=!on;
+      if(op&&!engine){
+        button.dataset.mpHistory=name;
+        button.title=name+" "+op.label;
+      }else{
+        delete button.dataset.mpHistory;
+        button.title=name+(name==="Undo"?" (Ctrl/Cmd+Z)":" (Ctrl/Cmd+Shift+Z)");
+      }
+      button.style.cursor=on?"pointer":"default";
+      button.style.opacity=on?"0.55":"0.25";
+    }
+  }
+
   function copyChartFormatting() {
     var cap = null;
     try {
@@ -49984,7 +52855,9 @@
     } catch (e) {}
     if (!cap) { showToast("Nothing to copy from this chart yet.", true); return; }
     STYLE_CLIPBOARD = cap;
-    showToast("Formatting copied. Right-click another chart and choose Paste formatting.");
+    STYLE_SOURCE = activeChart().name;
+    chartPicks.refresh();
+    showToast("Formatting copied. Select charts in Documents or right-click another chart to paste.");
   }
   function pasteChartFormatting() {
     if (!STYLE_CLIPBOARD) return;
@@ -50001,7 +52874,7 @@
       n = window.__gb2_styleClipboardApply
         ? window.__gb2_styleClipboardApply(STYLE_CLIPBOARD) : 0;
     } catch (e) {}
-    if (n > 0) showToast("Formatting applied. Undo reverts it.");
+    if (n > 0) showToast("Formatting applied. Undo reverts it."+(window.__studioStyleNotice||""));
     else showToast("Nothing in the copied formatting applies to this chart type.", true);
   }
   function hideContextMenu() {
@@ -50077,7 +52950,7 @@
       "separator",
       { label: "Rename\u2026", command: "rename-document" },
       { label: "Duplicate", command: "duplicate-document" },
-      { label: "Delete", command: "delete-document" }
+      { label: doc && !isLayoutTab(doc) ? "Delete chart" : "Delete", command: "delete-document" }
     ];
     // Charts (never layouts) can join a group; the picker is a SECOND
     // plain context menu at the same spot - one level of menu for one
@@ -50093,42 +52966,13 @@
     var doc = chartById(id);
     if (!doc) return;
     var current = chartGroupOf(doc);
-    var items = [{ label: "New group\u2026", key: "group-new",
-      action: function () {
-        // A unique placeholder, then rename-in-place on the header: the
-        // name is typed exactly once, in the rail where it will live.
-        var base = "New group", name = base, n = 2;
-        while (chartGroups().some(function (g) {
-          return g.toLowerCase() === name.toLowerCase(); }))
-          name = base + " " + (n++);
-        setChartGroup(id, name);
-        startGroupRename(name);
-      } }];
-    var names = chartGroups();
-    if (names.length) items.push("separator");
-    for (var i = 0; i < names.length; i++) (function (g) {
-      items.push({ label: (g === current ? "\u2713 " : "") + g,
-        key: "group-" + g,
-        action: function () { setChartGroup(id, g); } });
-    })(names[i]);
-    if (current) {
-      items.push("separator");
-      items.push({ label: "Remove from group", key: "group-remove",
-        action: function () { setChartGroup(id, ""); } });
-    }
-    showContextMenu(x, y, items, id);
+    const items = [{label:"New group…",key:"group-new",action:()=>createChartGroup(id)},"separator"];
+    for (const name of chartGroups()) items.push({
+      label:(name===current?"✓ ":"")+name, key:"group-"+name, action:()=>setChartGroup(id,name)
+    });
+    showContextMenu(x,y,items,id);
   }
-  function showGroupContextMenu(x, y, name) {
-    showContextMenu(x, y, [
-      { label: "Rename group\u2026", key: "group-rename",
-        action: function () { startGroupRename(name); } },
-      { label: "Ungroup (keep the charts)", key: "group-ungroup",
-        action: function () { ungroupChartGroup(name); } },
-      "separator",
-      { label: "Delete group and its charts", key: "group-delete",
-        action: function () { deleteChartGroup(name); } }
-    ], null);
-  }
+  function showGroupContextMenu(x,y,name) {chartGroupActions(name,x,y);}
 
   var COMMAND_PALETTE_LAST_FOCUS = null;
   var COMMAND_PALETTE_INDEX = 0;
@@ -52032,6 +54876,7 @@
       // The vector PDF path is what the user actually wants, so Cmd/Ctrl+P
       // opens the exporter with PDF selected.
       if (key === "p" && !e.shiftKey) {
+        if(window.NR?.active){e.preventDefault();window.NR.save(true);return;}
         if (!workspaceDocument(appWorkspace())) return;
         e.preventDefault();
         openExporter();
@@ -52070,6 +54915,11 @@
       // to mean the third tab a user can see.
       var tabs = Array.prototype.slice.call(
         el("ps-tabs").querySelectorAll(".ps-tab[data-chart-id]"));
+      if (groupTabs && appWorkspace() === "chart") {
+        const group = chartGroups()[Number(m[1])-1];
+        if (group) { e.preventDefault(); viewChartGroup(group,null,true); }
+        return;
+      }
       var pick = tabs[Number(m[1]) - 1];
       if (!pick) return;
       e.preventDefault();
@@ -52091,7 +54941,7 @@
     try {
       if (typeof window.__gb2_clearInspectorSelection === "function")
         window.__gb2_clearInspectorSelection();
-      else window.localStorage.removeItem("graphbuilder2.inspector.v1");
+      else delete chartEditorSession().selection;
     } catch (e) {}
   }
   function wireHeader() {
@@ -52143,17 +54993,20 @@
       // Data workspace itself, so it is safe app-wide.
       else if (k === "f" && !e.shiftKey) runFind();
     }, true);
-    // t1-14 (second half). Cmd/Ctrl+W is unbound and, with no beforeunload,
-    // ended the session silently. Work normally survives in the autosave and
-    // comes back through Continue, so a blanket prompt would be pure noise -
-    // this fires only when autosave is actually FAILING, which is the case
-    // where closing the tab really does lose the work.
+    // Commit an in-progress data entry and flush the last style change
+    // before testing protection. An asynchronous write is not a safe copy yet.
     window.addEventListener("beforeunload", function (e) {
-      // ...or when a large project's latest change has not reached the
-      // larger store yet (its writes trail by a second).
-      if (AUTOSAVE_HEALTH !== "error" &&
-          !(BIG_ACTIVE && (BIG_PENDING || BIG_INFLIGHT))) return;
-      if (FILE_SAVED_REV != null && PROJECT_REV === FILE_SAVED_REV) return;
+      try {
+        checkRecoveryOwner();
+        commitOpenEditors();
+        settlePendingEdits();
+        persistFlush();
+      } catch (ignored) {
+        e.preventDefault();
+        e.returnValue = "";
+        return "";
+      }
+      if (!unprotectedDraft()) return;
       e.preventDefault();
       e.returnValue = "";
       return "";
@@ -52184,7 +55037,7 @@
       return any;
     }
     window.addEventListener("pagehide", flushPendingEngineOpts);
-    window.addEventListener("beforeunload", persistFlush);
+    window.addEventListener("pagehide", preserveRequestForReload);
     // After the two above, so the write carries everything they flushed.
     window.addEventListener("pagehide", bigFlush);
     // Switching documents tears down the engine host, so the same queue has
@@ -52295,7 +55148,7 @@
     // no BroadcastChannel and no lock: last write wins on the project, and
     // PS_BACKUP_KEY can end up holding the OTHER project, so "recovered the
     // previous backup" could restore a different dataset entirely. The dist
-    // is usually opened from file://, where Chrome shares ONE localStorage
+    // is usually opened from file://, where Chrome shares ONE __trialLocal
     // across every file:// page, so two downloaded copies collide the same
     // way. A real lock is the wrong size for this app; the honest minimum is
     // to NOTICE and SAY SO, once, rather than let the loser find out later.
@@ -52305,40 +55158,79 @@
     // tab's autosave until the user chooses (see AUTOSAVE_DISPLACED), and a
     // save that only repeats what this tab already has (a second tab opening
     // the same autosave) is not a conflict at all.
-    window.addEventListener("storage", function (e) {
+    function otherAutosave(e) {
       if (!e || (e.key !== PS_SAVE_KEY && e.key !== PS_BIG_KEY) ||
           e.newValue == null) return;
       var mine = PROJECT.id, theirs = null;
       try { theirs = JSON.parse(e.newValue); }
       catch (err) { return; }
       if (!theirs || (theirs.writer && theirs.writer.tab === TAB_ID)) return;
-      if (TOUR_EXAMPLE) return;
+      if (TOUR_EXAMPLE || VIEW_ONLY || CLEAR_BUSY || isCurrent(CLEAR_TICKET)) return;
+      if (AUTOSAVE_DISPLACED) return;
+      // Two writes can finish before either event is delivered. Only the
+      // displaced document needs a separate copy, even if both saw an event.
+      if (e.key === PS_SAVE_KEY && LAST_PRIMARY && localCurrent()) {
+        try {
+          if (window.__trialLocal.getItem(PS_SAVE_KEY) === LAST_PRIMARY) return;
+        } catch (ignored) {}
+      }
       var same = !!(mine && theirs.id && mine === theirs.id);
       if (same && e.key === PS_SAVE_KEY) {
         try {
-          var ours = projectSnapshot();
-          ours.savedAt = 0; ours.writer = 0;
-          theirs.savedAt = 0; theirs.writer = 0;
-          if (JSON.stringify(ours) === JSON.stringify(theirs)) return;
+          var ours = LAST_PRIMARY && localCurrent() ? JSON.parse(LAST_PRIMARY)
+            : JSON.parse(JSON.stringify(projectSnapshot()));
+          if (sameSavedContent(ours, theirs)) {
+            LAST_PRIMARY = e.newValue;
+            return;
+          }
         } catch (eCmp) {}
-      } else if (same && theirs.writer && !theirs.writer.rev && BIG_ACTIVE) return;
-      var first = !AUTOSAVE_DISPLACED;
+      } else if (same && theirs.writer && !theirs.writer.rev && BIG_ACTIVE && !e.conflict &&
+                 (!theirs.writer.token || theirs.writer.base === BIG_SEEN)) {
+        BIG_SEEN = theirs.writer.token;
+        return;
+      }
+      if (theirs.writer) BIG_SEEN = theirs.writer.token;
       AUTOSAVE_DISPLACED = { at: Date.now(), same: same };
+      LOCAL_COPY = null;
+      saveTabCopy();
       updateDocumentState();
-      if (!first) return;
-      showActionToast(same
-        ? "This project is open in another tab, and that tab saved over this one's autosave. This tab has stopped " +
-          "autosaving so it cannot put its older copy back over that work; its changes are only on this screen. " +
-          "Use File > Save project to keep a copy, or keep this tab's version as the autosave."
-        : "Another tab saved a different project into the local autosave. This tab has stopped autosaving so the two " +
-          "do not keep replacing each other; its work is only on this screen. Save it to a file, or keep this tab's " +
-          "project as the autosave.",
-        "Keep this tab's version", function () {
-          AUTOSAVE_DISPLACED = null;
-          persist(false);
-          showToast("This tab's version is the autosave again. The other tab now says it was saved over.");
-        }, { error: true, sticky: true, dismissLabel: "Not now" });
+      RECOVERY_WARNING = showActionToast(localCurrent() ?
+        "Another tab has the main autosave. This tab saves separately under File > Tab copies." :
+        "Another tab has the autosave. Keep this tab open until you check your file.",
+        "Save my copy", saveProjectFile, { error:!localCurrent(), sticky:true, dismissLabel:"Dismiss" });
+    }
+    BIG_CONFLICT = otherAutosave;
+    window.addEventListener("focus", checkRecoveryOwner);
+    document.addEventListener("visibilitychange", function () {
+      if (document.visibilityState === "visible") checkRecoveryOwner();
     });
+    window.addEventListener("storage", function (event) {
+      if (event.newValue == null && !CLEAR_BUSY && !VIEW_ONLY) {
+        var key = event.key && event.key.slice(window.PDprefix.length);
+        var scoped = event.key && event.key.startsWith(window.PDprefix);
+        if (!event.key || (scoped && key === TAB_SLOT)) forgetRecovery();
+        else if (scoped && !AUTOSAVE_DISPLACED && (key === PS_SAVE_KEY || key === PS_BIG_KEY)) {
+          // A move between stores also removes the old marker.
+          try {
+            if (!window.__trialLocal.getItem(PS_SAVE_KEY) && !window.__trialLocal.getItem(PS_BIG_KEY))
+              forgetRecovery();
+          } catch (unavailable) { forgetRecovery(); }
+        }
+      }
+      if (event.key && event.key.startsWith(window.PDprefix))
+        otherAutosave({ key: event.key.slice(window.PDprefix.length), newValue: event.newValue });
+    });
+    try {
+      BIG_CHANNEL = new BroadcastChannel(BIG_DB + "-marker");
+      BIG_CHANNEL.onmessage = function (event) {
+        if (event.data === "cleared") {
+          if (BIG_ACTIVE && !VIEW_ONLY && !TOUR_EXAMPLE && !AUTOSAVE_DISPLACED) forgetRecovery();
+          else checkRecoveryOwner();
+          return;
+        }
+        otherAutosave({ key: PS_BIG_KEY, newValue: event.data });
+      };
+    } catch (eChannel) {}
     // Item 12. Five contextmenu listeners existed - engine host (which does
     // not even preventDefault), grid, tabs, layout ITEMS, navigator - so
     // right-click worked on some of the app and produced "View page source"
@@ -52461,10 +55353,11 @@
           // discoverable from either end.
           { label: "Copy formatting", key: "copy-format",
             action: function () { copyChartFormatting(); } },
-          { label: "Paste formatting", key: "paste-format",
+          { label: chartPicks.hasTargets()?"Paste formatting here":"Paste formatting", key: "paste-format",
             disabled: !STYLE_CLIPBOARD,
             tip: "Choose Copy formatting on another chart first.",
             action: function () { pasteChartFormatting(); } },
+          ...(chartPicks.hasTargets()?[chartPicks.pasteOption()]:[]),
           { label: "Reset chart styling", command: "reset" }
         ]);
         // A drawn shape, a note, a reference line or a bracket under the
@@ -52587,6 +55480,7 @@
         persist();
         render();
       };
+      chartEditorSession().history?.discardRedo();
       applyReset();
       // The toast is the offer in the moment; the history entry is what
       // answers the person who goes looking for Undo a minute later.
@@ -52606,11 +55500,519 @@
     // else that calls loadSample - the start centre cards, the loader's
     // sample button - is a choice and keeps the flag.
     PROJECT_CHOSEN = false;
+    var BOOT_PLACEHOLDER = saveTicket(), BLANK_START;
   }
   validateRoles();
 
   // Debug/probe surface (session-only, never persisted).
+
+// Share the original Notebook exporter between the Notebook and its report.
+// The extra native dialog lets it sit above an open print preview without
+// taking the visitor out of the draft or rebuilding any of the paper.
+var fxSession = null
+function openFigureFiles(target, selected, notifyPreview){
+ if(EXPORT_BUSY||fxSession)return
+ const pages=allPins(),hasPreview=Array.isArray(selected)
+ if(!pages.length){showToast('Keep a figure in the Notebook first.');return}
+ const current=pages.find(x=>x.pin===target)
+ const board=current?.board||activePinBoard()
+ const dialog=document.createElement('dialog')
+ dialog.id='fx-dialog'
+ dialog.setAttribute('aria-labelledby','ps-export-title')
+ const panel=el('ps-exporter')
+ const holder=document.createComment('Notebook export')
+ panel.before(holder)
+ dialog.append(panel)
+ dialog.setAttribute('aria-describedby','ps-export-sub')
+ panel.removeAttribute('role')
+ panel.removeAttribute('aria-modal')
+ const recordField=panel.querySelector('#ps-export-record-field')
+ const recordNext=recordField.nextSibling
+ panel.querySelector('.ps-export-row').after(recordField)
+ const label=document.createElement('label')
+ label.id='fx-scope-field';label.className='ps-export-field'
+ const caption=document.createElement('span')
+ caption.className='ps-export-label';caption.textContent='Figures to export'
+ const select=document.createElement('select')
+ select.className='ps-export-select';select.id='fx-scope'
+ label.append(caption,select)
+ panel.querySelector('.ps-export-body').prepend(label)
+ const scopes=new Map()
+ function add(scope,text){
+  const n=pinsForScope(scope).length
+  if(!n)return
+  const key=scope.kind
+  scopes.set(key,scope)
+  const name=key==='page'?text:text+' ('+n+(n===1?' figure':' figures')+')'
+  select.append(new Option(name,key))
+ }
+ if(hasPreview){
+  const checked=pages.map(p=>p.pin).filter(pin=>selected.includes(pin))
+  if(checked.length)add({kind:'selected',pins:checked},'Checked in preview')
+  else select.append(new Option('No figures checked. Choose a scope…',''))
+ }
+ if(current){
+  const index=board.pins.indexOf(target)
+  add({kind:'page',pinId:target.id},'This page'+(board.pins.length>1?' ('+(index+1)+' of '+board.pins.length+')':'')+' · '+pinPageLabel(target,index))
+ }
+ if(board.pins.length)add({kind:'active',board},'This section · '+board.name)
+ add({kind:'all'},'Entire Notebook')
+ fxSession={dialog,select,label,panel,holder,notifyPreview}
+ document.body.append(dialog)
+ dialog.addEventListener('cancel',e=>{e.preventDefault();closeExporter()})
+ dialog.addEventListener('close',()=>{if(fxSession?.dialog===dialog&&!EXPORT_BUSY)closeExporter()})
+ const name=el('ps-export-name')
+ const rec=el('ps-export-record')
+ let manualName=false
+ name.addEventListener('input',edited)
+ rec.addEventListener('change',updateExportUI)
+ function edited(){manualName=true}
+ fxSession.cleanup=()=>{
+  panel.setAttribute('role','dialog')
+  panel.setAttribute('aria-modal','true')
+  recordField.parentNode.insertBefore(recordField,recordNext)
+  name.removeEventListener('input',edited)
+  rec.removeEventListener('change',updateExportUI)
+ }
+ function scopeValue(){return scopes.get(select.value)||{kind:'selected',pins:[]}}
+ select.onchange=()=>{
+  EXPORT_PIN_SCOPE=scopeValue()
+  if(!manualName)name.value=pinExportBase(EXPORT_PIN_SCOPE)
+  setExportStatus('',false)
+  updateExportUI()
+ }
+ const focusBefore=document.activeElement
+ dialog.showModal()
+ EXPORT_PIN_SCOPE=scopeValue()
+ openExporter()
+ EXPORT_LAST_FOCUS=focusBefore
+ el('ps-export-title').textContent='Export figures'
+ el('ps-export-sub').textContent='Save the artwork. Use Print preview for tables and captions.'
+ el('ps-export-record-note').textContent='Includes the page title, number, date, source analysis and your page notes. Review these before sharing.'
+ // A separate opt-in prevents private notes leaking from an unchecked report.
+ rec.checked=false
+ updateExportUI()
+ setTimeout(()=>{if(fxSession?.dialog===dialog)select.focus()},0)
+}
+function dismissFigureFiles(){
+ if(!fxSession)return
+ const session=fxSession
+ fxSession=null
+ session.cleanup()
+ session.label.remove()
+ if(session.dialog.open)session.dialog.close()
+ session.holder.replaceWith(session.panel)
+ session.dialog.remove()
+}
+function bitmapFormat(pin){
+ return /^data:image\/jpe?g[;,]/i.test(pin.src)?'jpg':'png'
+}
+function updateFigureFiles(pins,fmt,dpi){
+ if(!fxSession)return
+ const count=pins.length,rec=pinRecordsFor(pins)
+ const raster=['jpg','png','tif'].includes(fmt)
+ const type=fmt==='tif'?'TIFF':fmt.toUpperCase()
+ let max=0,dims='',bitmaps=0,over=false
+ for(let i=0;i<count;i++){
+  const pin=pins[i]
+  const original=!!pinSvgText(pin)
+  if(!original)bitmaps++
+  const w=pin.w||720
+  const h=(pin.h||480)+(original&&rec?pinRecordLayout(pin,rec[i],w).h:0)
+  const factor=original&&raster?dpi/96:1
+  const px=Math.round(w*factor),py=Math.round(h*factor)
+  if(original&&px*py>max){max=px*py;dims=px+' × '+py}
+  if(original&&raster&&px*py>EXPORT_MAX_PIXELS)over=true
+ }
+ const multi=count>1
+ let info
+ if(!count)info='Choose which saved figures to export.'
+ else if(fmt==='pdf')info=multi?count+' figures in one PDF, one per page.':'One figure in a PDF.'
+ else info=multi?count+' '+type+' files in a ZIP archive.':'One '+type+' file.'
+ if(count&&fmt==='pdf'&&count>bitmaps)info+=' Vector artwork stays scalable.'
+ if(count&&raster&&count>bitmaps)info+=' '+(multi?'Largest image is ':'')+dims+' px at '+dpi+' DPI.'
+ if(count&&fmt==='svg'&&count>bitmaps)info+=multi?' Scalable vector artwork.':' '+dims+' canvas units.'
+ if(count&&fmt==='jpg'&&count>bitmaps)info+=' JPG uses a white background.'
+ if(bitmaps&&fmt!=='pdf'){
+  const msg=bitmaps+(bitmaps===1?' older bitmap keeps its original format and size.':' older bitmaps keep their original format and size.')
+  if(bitmaps===count)info=multi?'One ZIP archive. '+msg:'This saved bitmap keeps its original '+bitmapFormat(pins[0]).toUpperCase()+' format and size.'
+  else info='One ZIP archive with '+(count-bitmaps)+' '+type+' and '+bitmaps+' original bitmap '+(bitmaps===1?'file.':'files.')+(raster?' New images use '+dpi+' DPI.':'')
+ }
+ if(bitmaps&&rec)info+=' Older bitmap pages cannot include a visible details block.'
+ if(over)info='This image exceeds the size limit. Choose a lower resolution or a vector format.'
+ el('ps-export-dims').textContent=info
+ const ext=multi&&fmt!=='pdf'?'zip':count&&bitmaps===count&&fmt!=='pdf'?bitmapFormat(pins[0]):fmt
+ el('ps-export-go').textContent=EXPORT_BUSY?'Preparing…':count?'Export '+(ext==='tif'?'TIFF':ext.toUpperCase()):'Export'
+ el('ps-export-go').disabled=EXPORT_BUSY||!count||over
+ el('ps-export-dpi').disabled=!raster||bitmaps===count
+ el('ps-export-dpi-field').style.opacity=el('ps-export-dpi').disabled?'0.52':'1'
+}
+
+
+// Read-only adapter in the design copy. No chart switch, render or project write.
+window.notebookInput=function(c){
+ if(!PROJECT.charts.includes(c)||isLayoutTab(c))throw Error('This chart is no longer available.')
+ const parked=c===ENGINE_GUARD_OWNER?window:ENGINE_GUARD_PARKED?.get(c)
+ const settings={}
+ for(const k of ['__gb2_cmpTest','__gb2_cmpScope','__gb2_cmpSort'])if(parked?.[k]!=null)settings[k]=parked[k]
+ if(window.__gb2_statsOmniEff)settings.__gb2_statsOmniEff=window.__gb2_statsOmniEff
+ const old=LAST_CHANNELS
+ try{
+  reportChart=JSON.parse(JSON.stringify(c))
+  const built=buildPayload()
+  if(!built.payload)return {error:built.placeholder||'Chart setup is incomplete.'}
+  built.payload.styleAutoApply=false
+  return {payload:built.payload,settings,facts:chartProvenance(reportChart,built.payload)}
+ }finally{LAST_CHANNELS=old;reportChart=null}
+}
+
+var isNotebookExample=false
+// Keep only the settings of this analysis and a change detector. No second
+// dataset and no dependency on the continued existence of the source tab.
+const notebookCopy=(()=>{
+ const own=(o,k)=>o!=null&&Object.prototype.hasOwnProperty.call(o,k)
+ const clone=o=>JSON.parse(JSON.stringify(o))
+ const object=x=>x&&typeof x==='object'&&!Array.isArray(x)
+ function columns(roles,table){
+  const cols=new Set()
+  function add(x){
+   if(typeof x==='string'&&own(table.columns,x))cols.add(x)
+   else if(Array.isArray(x))x.forEach(add)
+   else if(object(x))Object.values(x).forEach(add)
+  }
+  add(roles)
+  return [...cols].sort()
+ }
+ function version(cols,t){
+  const n=nRows(t)
+  // Use the filtered input and include row identities and order. A row-
+  // attached label or exclusion may move even if no group mean changes.
+  const parts=[n,pinSig(stableJson(t.caseIds||[]))]
+  for(const k of cols){
+   const values=t.columns[k]
+   const xs=Array.from({length:n},(_,i)=>[values[i],!!isExcluded(t,k,i)])
+   parts.push([k,t.types?.[k],pinSig(stableJson([t.levels?.[k],t.declaredLevels?.[k]])),pinSig(stableJson(xs))])
+  }
+  return stableJson(parts)
+ }
+ function remember(pin,chart){
+  const t=activeDataTable(),mod=chart.module,roles=chart.roles?.[mod]
+  if(!t?.columns||!object(roles)||!own(MODULES,mod))return
+  const deps=columns(roles,t)
+  if(!deps.length)return
+  pin.editableChart={format:1,mod,roles:clone(roles),options:clone(chart.options?.[mod]||{}),
+   columns:deps,version:version(deps,t)}
+ }
+ function valid(pin){
+  const s=pin?.editableChart
+  return s?.format===1&&own(MODULES,s.mod)&&object(s.options)&&object(s.roles)&&
+   Array.isArray(s.columns)&&s.columns.length>0&&s.columns.every(k=>typeof k==='string')
+ }
+ function inspect(pin){
+  if(!valid(pin)||!allPins().some(x=>x.pin===pin))return {error:'This page does not have editable chart settings.'}
+  const t=activeDataTable(),s=pin.editableChart
+  const missing=s.columns.filter(k=>!own(t?.columns,k))
+  if(missing.length)return {error:'This chart needs '+missing.join(', ')+'. These columns are missing from the current data. The saved page is unchanged.'}
+  const current=version(s.columns,t)
+  return {current,changed:current!==s.version}
+ }
+ function open(pin,accepted){
+  settlePendingEdits()
+  const info=inspect(pin)
+  if(info.error||info.changed&&accepted!==info.current)return info
+  const s=pin.editableChart
+  const c=newChart(documentCopyName(pin.pageTitle||pin.srcName||pin.nrSaved?.title))
+  c.module=s.mod
+  c.roles[s.mod]=clone(s.roles)
+  c.options[s.mod]=clone(s.options)
+  c.styleStamp=true
+  PROJECT.charts.push(c)
+  switchChart(c.id)
+  showToast(info.changed?'Opened a new chart with current data. Check any saved annotations.':'Opened an editable copy. The saved page is unchanged.')
+  return {ok:true}
+ }
+ return {remember,valid,open}
+})()
+
+window.notebookBridge={
+ trapTab:shellTrapTab,
+ copy:notebookCopy,
+ saveExample(card){
+  if(card!==activeChartTab()||PROJECT.charts.length!==20||allPins().length!==1)return
+  isNotebookExample=true
+  try{pinChartToPinboard(null)}finally{isNotebookExample=false}
+ },
+ rowExample(card){
+  if(card!==activeChartTab()||!card.firstChart?.sample||allPins().length)return
+  isNotebookExample=true
+  try{pinChartToPinboard(null)}finally{isNotebookExample=false}
+  if(location.hash!=='#single'&&PROJECT.charts.length===1){
+   const make=(name,mod,roles,style)=>{
+    const c=newChart(name)
+    c.module=mod;c.roles[mod]=roles;c.styleStamp=true
+    const spec={chartGridMajor:'none',chartGridMinor:'none',...style}
+    c.options[mod]={...c.options[mod],...spec,chartSpec:JSON.stringify(spec)}
+    PROJECT.charts.push(c)
+    return c
+   }
+   const xy=make('Sleep and GPA','xyplotbuilder',{xvar:'sleep_hours',yvar:'gpa',groupVar:'residence'},{
+    groupTitleOverride:true,groupTitle:'Residence',
+    graphType:'scatter',xyShowFit:true,xyFitType:'linear',xyFitWidth:2,xyPointSize:7,xyPointOpacity:.65,
+    xTitleOverride:true,xTitle:'Sleep (hours per night)',yTitleOverride:true,yTitle:'GPA'})
+   make('Exam scores','distplotbuilder',{var:'exam_score'},{graphType:'histogram',xTitleOverride:true,xTitle:'Exam score (points)'})
+   make('Study methods','freqplotbuilder',{var:'study_method'},{graphType:'bar',xTitleOverride:true,xTitle:'Study method'})
+   make('Correlation matrix','corrplotbuilder',{vars:['sleep_hours','screen_hours','exam_score','gpa']},{graphType:'corrmixed'})
+   make('Student survey','likertplotbuilder',{items:['q1_belonging','q2_support','q3_workload','q4_facilities','q5_recommend']},{graphType:'likertdiverging'})
+   make('Weekly stress','rmplotbuilder',{measures:['stress_wk1','stress_wk6','stress_wk12']},{graphType:'line',showLinePoints:true,errorBarType:'ci95',linePointSize:8})
+   const scatter=(label,xvar,yvar,xTitle,yTitle)=>make(label,'xyplotbuilder',{xvar,yvar},{
+    graphType:'scatter',xyShowFit:true,xyFitType:'linear',xyPointOpacity:.65,
+    xTitleOverride:true,xTitle,yTitleOverride:true,yTitle})
+   const compare=(label,xvar,yvar,xTitle,yTitle,graphType='bar')=>make(label,'plotbuilder',{xvar,yvar},{
+    graphType,errorBarType:'ci95',xTitleOverride:true,xTitle,yTitleOverride:true,yTitle})
+   const histogram=(label,v,title)=>make(label,'distplotbuilder',{var:v},{graphType:'histogram',xTitleOverride:true,xTitle:title})
+   compare('Sleep by residence','residence','sleep_hours','Residence','Sleep (hours)')
+   histogram('Screen time','screen_hours','Screen time (hours)')
+   scatter('Screen time and sleep','screen_hours','sleep_hours','Screen time (hours)','Sleep (hours)')
+   compare('GPA by study method','study_method','gpa','Study method','GPA','box')
+   histogram('Sleep duration','sleep_hours','Sleep (hours)')
+   scatter('Sleep and scores','sleep_hours','exam_score','Sleep (hours)','Exam score (points)')
+   compare('Stress by residence','residence','stress_wk1','Residence','Stress in week 1','violin')
+   histogram('Grade point average','gpa','GPA')
+   scatter('Exam score and GPA','exam_score','gpa','Exam score (points)','GPA')
+   compare('Sleep by method','study_method','sleep_hours','Study method','Sleep (hours)','box')
+   make('Residence','freqplotbuilder',{var:'residence'},{graphType:'bar',xTitleOverride:true,xTitle:'Residence'})
+   scatter('Sleep and stress','sleep_hours','stress_wk12','Sleep (hours)','Stress in week 12')
+   compare('Scores by residence','residence','exam_score','Residence','Exam score (points)')
+   const demoGroups = [
+    ['Sleep',[2,8,12]],['Exam scores',[1,3,13,16,20]],['Study habits',[4,11,15,17]],
+    ['Wellbeing',[7,9,10,14,19]],['Survey',[5,6,18]]
+   ]
+   PROJECT.ui.chartGroupOrder=demoGroups.map(([name])=>name)
+   PROJECT.ui.collapsedGroups=Object.create(null)
+   for(const [name,ids] of demoGroups){
+    for(const id of ids)chartById('c'+id).group=name
+    if(name!=='Sleep')PROJECT.ui.collapsedGroups[name]=1
+   }
+   PROJECT.ui.chartTabGroup='Sleep'
+   persist(false)
+   switchChart(xy.id)
+   return xy
+  }
+ },
+ files:openFigureFiles,
+ notice(t){showToast(t)},
+ active(){return activePinBoard().name},
+ board(){return activePinBoard()},
+ status(pin){return pinSourceStatus(pin)},
+ source(pin){if(chartById(pin.srcChart))switchChart(pin.srcChart)},
+ update(pin){pinKeepUpdatedCopy(pin.id)},
+ edit(pin,key,val,done){
+   if(!['pageTitle','note','resultsView'].includes(key)||!allPins().some(p=>p.pin===pin))return
+   if(val)pin[key]=val
+   else delete pin[key]
+   if(done){pinSyncCardLabel(pin.id);syncProjectNavigator()}
+   persist(false)
+ },
+ caption(pin,k,txt){
+  if(!allPins().some(p=>p.pin===pin))return false
+  const next={...pin.pageCaptions}
+  if(txt==null)delete next[k]
+  else next[k]=txt
+  pin.pageCaptions=next
+  persist(false)
+  return true
+ },
+ boards(){return pinBoards()},
+ flush(){if(PS_FLUSH_PENDING_OPTS)PS_FLUSH_PENDING_OPTS()},
+ open(pin){if(allPins().some(p=>p.pin===pin)){pinReveal(pin.id)}},
+ example(){
+  if(!window.__keptExample||window.__keptExample!==activeChartTab()||allPins().length)return
+  delete window.__keptExample
+  isNotebookExample=true
+  const first=activePinBoard()
+  let initial=first
+  try{
+   first.name='Study methods'
+   pinChartToPinboard(null)
+   const c=PROJECT.charts[1]
+   if(!c)return
+   if(!window.__originalExample&&c.module==='rmplotbuilder'&&c.roles.rmplotbuilder.measures.join('|')==='stress_wk1|stress_wk6|stress_wk12'){
+    const opt=c.options.rmplotbuilder
+    const style={xTitleOverride:true,xTitle:'',yTitleOverride:true,yTitle:'Stress score',
+      xCategoryRelabels:[1,6,12].map(n=>({original:'stress_wk'+n,relabel:'Week '+n}))}
+    c.name='Weekly stress'
+    Object.assign(opt,style,{chartSpec:JSON.stringify({...JSON.parse(opt.chartSpec||'{}'),...style})})
+   }
+   const svg=window.NR.preview(c)
+   if(!svg)return
+   const chart=parseExportSvg(svg).documentElement
+   const second={id:newBoardId(),name:'Weekly stress',pins:[]}
+   pinBoards().push(second)
+   pushPin(svg,parseFloat(chart.getAttribute('width'))||720,parseFloat(chart.getAttribute('height'))||490,
+     'the chart',second.id,{srcChart:c.id,srcName:c.name,srcSig:pinSig(svg),srcStat:chartAnalysisSig(c),srcDesc:'Repeated Measures',srcType:'Line'})
+   if(window.__twoPageFixture===true)return
+   // Create real pages with their own source charts for the sample project
+   // only. Opening an existing project never seeds extra pages.
+   function section(name){
+    const board={id:newBoardId(),name,pins:[]}
+    pinBoards().push(board)
+    return board
+   }
+   function add(board,name,title,module,graphType,roles={},extra={}){
+    const c=newChart(name)
+    const opts={graphType,...extra}
+    c.module=module
+    c.roles=structuredClone(PROJECT.charts[0].roles)
+    Object.assign(c.roles[module],roles)
+    c.options[module]={...opts,chartSpec:JSON.stringify(opts)}
+    PROJECT.charts.push(c)
+    const svg=window.NR.preview(c)
+    if(!svg){PROJECT.charts.pop();return}
+    const el=parseExportSvg(svg).documentElement
+    pushPin(svg,parseFloat(el.getAttribute('width'))||720,parseFloat(el.getAttribute('height'))||490,
+     'the chart',board.id,{srcChart:c.id,srcName:c.name,srcSig:pinSig(svg),srcStat:chartAnalysisSig(c),srcDesc:title,srcType:graphType},{pageTitle:title})
+   }
+   const rel=section('Relationships')
+   add(rel,'Correlations','Sleep, screen time and academic performance','corrplotbuilder','corrheatmap')
+   add(rel,'Sleep and GPA','Sleep and GPA by residence','xyplotbuilder','scatter')
+   const dist=section('Distributions')
+   add(dist,'Screen time','Daily screen time','distplotbuilder','histogram',{groupVar:null},{xTitleOverride:true,xTitle:'Daily screen time (hours)',yTitleOverride:true,yTitle:'Students',histBinWidth:1})
+   add(dist,'Chronotype','Screen time by chronotype','distplotbuilder','density')
+   add(dist,'Scores by method','Exam scores by study method','plotbuilder','violin',{groupVar:null})
+   add(dist,'Exam scores','Exam scores for the full class','distplotbuilder','histogram',{var:'exam_score',groupVar:null,facetVar:null},{xTitleOverride:true,xTitle:'Exam score (points)',yTitleOverride:true,yTitle:'Students',histBinWidth:5})
+   const survey=section('Student survey')
+   add(survey,'Responses','Student experience by item','likertplotbuilder','likertdiverging')
+   add(survey,'Class year','Students by class year','freqplotbuilder','donut',{groupVar:null})
+   pinBoards().splice(0,5,rel,dist,survey,first,second)
+   if(!window.__originalExample&&PROJECT.table.raw.sleep_hours&&PROJECT.table.raw.residence){
+     const example=newChart('Sleep by residence')
+     example.module='plotbuilder'
+     example.roles=structuredClone(PROJECT.charts[0].roles)
+     example.roles.plotbuilder={xvar:'residence',yvar:'sleep_hours',groupVar:null}
+     const look={graphType:'bar',yMaxOverride:true,yMax:10,xTitleOverride:true,xTitle:'',yTitleOverride:true,yTitle:'Sleep (hours)',
+       categoryStyles:[{original:'On campus',color:'#285d96'},{original:'Off campus',color:'#962538'}]}
+     example.options.plotbuilder={...look,chartSpec:JSON.stringify(look)}
+     PROJECT.charts.splice(0,0,example)
+   }
+   if(!window.__originalExample&&PROJECT.table.raw.study_method&&PROJECT.table.raw.exam_score){
+    const example=newChart('Study method')
+    example.module='plotbuilder'
+    example.roles=structuredClone(PROJECT.charts[0].roles)
+    example.roles.plotbuilder={xvar:'study_method',yvar:'exam_score',groupVar:null}
+    const look={graphType:'bar',studioANOVAExample:true,
+     categoryStyles:[{original:'Cramming',color:'#295e97'},{original:'Mixed',color:'#147b78'},{original:'Spaced',color:'#9c374a'}]}
+    example.options.plotbuilder={...look,chartSpec:JSON.stringify(look)}
+     PROJECT.charts.unshift(example)
+     const i=PROJECT.charts.findIndex(c=>c.module==='plotbuilder'&&c.roles.plotbuilder.groupVar==='residence'&&c.roles.plotbuilder.xvar==='study_method')
+     if(i>=0){
+      const [grouped]=PROJECT.charts.splice(i,1)
+      grouped.name='Study × residence'
+      const opts=grouped.options.plotbuilder
+      opts.chartSpec=JSON.stringify({...JSON.parse(opts.chartSpec||'{}'),studioANOVAExample:true})
+      PROJECT.charts.splice(1,0,grouped)
+     }
+   }
+   // Put both walkthroughs first in this example. Chart IDs stay with their figures.
+   for(const name of ['Weekly stress','Sleep and GPA','Sleep by residence','Screen time','Exam scores']){
+    const k=PROJECT.charts.findIndex(c=>c.name===name)
+    if(k>0)PROJECT.charts.unshift(...PROJECT.charts.splice(k,1))
+   }
+   initial=rel
+  }catch(e){console.warn('Sample',e.message)}
+  finally{PROJECT.ui.activeBoard=initial.id;isNotebookExample=false;persist(false)}
+ },
+ // A finding extracted later must still point to the saved analysis.
+ keep(pin,text){
+  const svg=pinSvgText(pin)
+  if(!svg||!allPins().some(p=>p.pin===pin))return
+  const chart=parseExportSvg(svg).documentElement
+  const made=composeMomentCard(chart,text,pin.srcChart)
+  const prov={}
+  for(const k of ['srcChart','srcName','srcSig','srcAlt','srcDesc','srcType','srcVars','srcStat'])
+    if(pin[k]!=null)prov[k]=pin[k]
+  prov.findingFrom={at:pin.at,source:pin.nrSaved?.title||pin.srcName}
+  made.prov=prov
+  const owner=allPins().find(p=>p.pin===pin)?.board
+  if(owner&&owner!==activePinBoard()){
+   pushPin(made.svg,made.w,made.h,'the finding',owner.id,made.prov,
+     {momEyebrow:made.text.eyebrow,momTitle:made.text.title,momText:made.text.body})
+   return 'kept'
+  }
+  return keepMomentMade(made,'the finding')
+ },
+ date(at){return at?pinKeptFmt(at):''}
+}
+function captureNotebookPage(pin,chart){
+ if(pin.nrSaved||!chart||pin.momTitle||pin.momText||isLayoutTab(chart))return
+ try{
+  try{notebookCopy.remember(pin,chart)}catch(e){console.warn('Chart settings unavailable',e.message)}
+  const result=window.NR.capture(chart)
+  if(result)pin.nrSaved=result
+ }catch(e){
+  console.warn('Could not keep the statistics for this page.',e.message)
+ }
+}
+
+
+
+// Project the existing grid state. The ordinary data grid remains in charge of
+// editing, filtering and virtual scrolling. The inspector never sets a filter.
+window.studioSampleBridge={
+ epoch:()=>SNAP_EPOCH,
+ rowExcluded:isRowExcluded,
+ filtered:isRowFiltered,
+ filters(t){
+  const rules=validFilters(t)
+  return i=>{
+   const why=t.filterWhy?.[i],rule=rules[why?.f]
+   return rule?{text:filterReasonText(t,rules,why,i),column:filterIsFormula(rule)?null:rule.col}:null
+  }
+ },
+ missing(t,k,i){return isMissingRaw(t,t.raw[k][i],k)},
+ jump(t,caseId,keys){
+  if(t!==PROJECT.table||appWorkspace()!=='data'||GRID_EDIT)return
+  const i=caseRowIndex(t)[String(caseId)]
+  if(!Number.isInteger(i))return
+  const cols=gridVisibleColumns(t)
+  const k=keys.find(k=>cols.includes(k))
+  if(!k||!t.raw[k])return
+  gridRevealFound({row:i,col:k})
+  return k
+ }
+}
+
+  window.PDapi = {
+     keep: function(node) { if(pinBoards().length<=1)pinChartToPinboard(null);
+       else {var r=node.getBoundingClientRect();showKeepToNotebookMenu(r.left,r.bottom+3)} },
+     refresh:function(){ splitApply(); window.dispatchEvent(new Event("resize")); },
+     narrow:narrowFrame, narrowSet:narrowSet,
+     columns: function(){return Object.keys(gridChartColumns(PROJECT.table))},
+     goColumn:function(col){gridRevealFound({col:col,row:-1});selectInspectorVariable(col)},
+     card:workspaceDocument
+  };
   window.PS_SHELL = {
+    chartEditorSession, chartHistoryBuffer,
+    excludedObservations, includeObservation,
+// Keep one self-contained figure and its own results, without recapturing the live chart.
+    keepInvestigation: function (boardId, drawing, saved, note) {
+      const board=pinBoards().find(b=>b.id===boardId)
+      if (!board) return null
+      const count=board.pins.length
+      pushPin(drawing,720,360,'the investigation',board.id,
+        {srcName:saved.title,srcType:'Learning Library',srcDesc:'Student wellbeing · Fixed example',srcAlt:saved.title},
+        {nrSaved:saved,note})
+      return board.pins.length===count+1 ? board.pins[count] : null
+    },
+    revealInvestigation: function (id) {
+      const entry=allPins().find(x=>x.pin.id===id)
+      if(!entry)return
+      PROJECT.ui.activeBoard=entry.board.id
+      PIN_SEL=id
+      setAppWorkspace('pinboard')
+      window.NR.investigation(entry.pin)
+    },
+
+    blueFamilyIcon: moduleThumb, blueTypeIcon: graphThumb,
     project: PROJECT,
     optionStore: function () { return optionsFor(curModule()); },
     rolesStore: function () { return rolesFor(curModule()); },
@@ -52823,7 +56225,7 @@
     findOpenData: openFindData,
     shareLink: openShareDialog,
     coachReset: function () {
-      try { window.localStorage.removeItem(PS_COACH_KEY); } catch (e) {}
+      try { window.__trialLocal.removeItem(PS_COACH_KEY); } catch (e) {}
       COACH_SHOWN = false;
     },
     refuseReasonFor: function (roleKey, col) {
@@ -52926,14 +56328,13 @@
     wireLayoutTimelineControls();
     wireAppFrame(); wireContextInspector(); wireCommandPalette();
     wireGuidedDialogs(); wireStandaloneEngineExclusionLabels();
-    migrateLegacyChartPointExclusions();
     syncAll(); render();
     wireWelcome();
     requestPersistentStorage();
     bigBootRestore();
     // Item 15. The engine sizes its undo blob as (4.6MB - bundleBytes)/2 per
     // side, and measures bundleBytes by looking for a graphbuilder2.bundle.*
-    // key in localStorage. In jamovi that key exists; in the standalone the
+    // key in __trialLocal. In jamovi that key exists; in the standalone the
     // engine is a <script src> (or inlined in the dist) and is NEVER stored,
     // so the measurement always misses and falls back to 1.9 MB - reserving
     // 2.7 MB of a ~5 MB origin quota for undo while up to five copies of the
@@ -52955,8 +56356,8 @@
         navigator.sendBeacon("/api/hit/launch");
         var pingDayKey = "psstandalone.launchDay.v1";
         var pingToday = new Date().toISOString().slice(0, 10);
-        if (localStorage.getItem(pingDayKey) !== pingToday) {
-          localStorage.setItem(pingDayKey, pingToday);
+        if (__trialLocal.getItem(pingDayKey) !== pingToday) {
+          __trialLocal.setItem(pingDayKey, pingToday);
           navigator.sendBeacon("/api/hit/launch-day");
         }
         var hostedNote = document.getElementById("ps-about-hosted-note");
@@ -52964,5 +56365,22 @@
       }
     } catch (ePing) {}
     bootDone();          // item 9: the frame is live now, not merely painted
+    // Direct sample links are opt-in. Recovery, including an older backup,
+    // takes precedence. Normal launches begin at the project chooser.
+    window.addEventListener("load", function () {
+      window.setTimeout(function previewStart() {
+        if (BIG_BOOT) { window.setTimeout(previewStart, 40); return; }
+        if (BOOT_RESTORED || RECOVERY_NOTE || (location.hash && location.hash !== "#single")) return;
+        if (location.search !== "?sample" && !window.llTicket && location.hash !== "#single") return;
+        if (!window.PDsync || el("ps-welcome").style.display !== "flex") return;
+        try {
+          if (window.__trialLocal.getItem("preview-started")) return;
+          window.__trialLocal.setItem("preview-started", "1");
+        } catch (e) { /* The sample can also be used without persistent storage. */ }
+        if (window.llTicket) { window.__rpNewSample = true; el("pd-sample").click(); }
+        else if (location.hash === "#single") { window.startFormatExample=true; firstChart.sample(); }
+        else startStudioSample();
+      }, 0);
+    }, { once: true });
   });
 })();
