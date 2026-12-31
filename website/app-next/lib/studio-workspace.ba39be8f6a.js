@@ -2792,11 +2792,11 @@ const samples=(()=>{
   return {parts,descr}
  }
  window.studioSelection.guideGeometry={measure,targetFor}
- function measure(svg,mod){
+ function measure(svg,mod,readingData=null){
   const view=svg.viewBox.baseVal.width?svg.getAttribute('viewBox'):'0 0 '+svg.width.baseVal.value+' '+svg.height.baseVal.value
   const allMarks=new Map(),inverse=svg.getCTM().inverse()
   let count=0
-  const ok=collect(svg,mod,(el,raw,kind,meta={})=>{
+  const putMark=(el,raw,kind,meta={})=>{
    if(el.closest('[data-halo-for]'))return
    if(++count>10000)throw Error('Drawing exceeds the live highlight limit')
    const key=id(raw),b=el.getBBox(),mat=inverse.multiply(el.getCTM())
@@ -2809,8 +2809,25 @@ const samples=(()=>{
    if(kind==='curve'||kind==='slice')v.path={d:el.getAttribute('d'),transform:'matrix('+[mat.a,mat.b,mat.c,mat.d,mat.e,mat.f].join(' ')+')'}
    if(!allMarks.has(key))allMarks.set(key,[])
    allMarks.get(key).push(v)
-  })
-  if(!ok)return
+  }
+  const split=readingData?.facetLevels?.length
+  const dots=mod==='distplotbuilder'&&readingData?.graphType==='dot'&&svg.querySelectorAll('[data-role=data-point]')
+  if(dots?.length){
+   for(const e of dots)putMark(e,[split?e.__psReading?.bar?.x||'':'',e.dataset.pointGroup||''],'cloud')
+  }else if(split&&mod==='distplotbuilder'&&['histogram','histdensity','density','ecdf','qq'].includes(readingData.graphType)){
+   for(const e of svg.querySelectorAll('[data-role=dist-hist-bar],[data-role=dist-qq-point],[data-role=dist-density-line],[data-role=dist-ecdf-line]')){
+    const b=e.__psReading?.bar
+    if(!b)continue
+    const {role,bin,binLo,binHi}=e.dataset
+    if(role==='dist-hist-bar')putMark(e,['bin:'+bin+'\u001f'+b.x,b.group||''],'bin',{lo:binLo,hi:binHi})
+    else putMark(e,[b.x,b.group||''],role==='dist-qq-point'?'cloud':'curve')
+   }
+  }else if(split&&mod==='xyplotbuilder'&&svg.querySelector('[data-role=xy-point]')){
+   for(const e of svg.querySelectorAll('[data-role=xy-point]')){
+    const point=e.studioHalo?.Qt??e.nextElementSibling?.Qt
+    if(point)putMark(e,[point.facet||'',e.dataset.barGroup||''],'cloud')
+   }
+  }else if(!collect(svg,mod,putMark))return
   // Keep the outline clear of the error bars, even for a rotated chart.
   for(const stem of all('g[data-role=error-bar][data-bar-cat]',svg)){
    const v=allMarks.get(id([stem.dataset.barCat,stem.dataset.barGroup||'']))?.[0]
@@ -3125,7 +3142,7 @@ const samples=(()=>{
    const k=ref.r.targets?.length===1&&id(ref.r.targets[0])
    if(!k)return
    const old=window.studioSelection.state(ref.m.chart).guideTarget
-   return {key:k,part:ref.t.part,level:ref.level,row:old?.key===k?old.row:null}
+   return {key:k,part:ref.t.part,level:ref.level,row:old?.key===k?old.row:null,reading:old?.key===k?old.reading:null}
   }
   function prepare(m){
    if(!modules.has(m.chart.module)||!m.refs.length)return

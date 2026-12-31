@@ -1,7 +1,7 @@
 {
-  "name": "Pandion Studio RC9",
-  "short_name": "Studio RC9",
-  "description": "Preview Pandion Studio with the simulated Student wellbeing project.",
+  "name": "Pandion Studio \u00b7 Explain preview",
+  "short_name": "Studio preview",
+  "description": "Explore 34 chart examples with the Explain panel in Pandion Studio.",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",

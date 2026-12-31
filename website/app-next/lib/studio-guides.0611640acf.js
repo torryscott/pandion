@@ -1811,7 +1811,7 @@ function update(card,key,panel,topic,fallback){
  const state=saved.get(card)||{id:null,open:'',answers:new Map()}
  saved.set(card,state)
  const facts=PS_SHELL.chartProvenance()
- const root=box('root');root.setAttribute('aria-label','Explain this chart')
+ const root=box('root');root.classList.add('xp-study');root.setAttribute('aria-label','Explain this chart')
  current={...(model||{}),card,d,host,state,facts,key,panel,root,topic}
  panel.replaceChildren(root)
  if(!model){
@@ -1822,9 +1822,12 @@ function update(card,key,panel,topic,fallback){
   normalLesson.offer(current)
   screenLesson.offer(current)
   if(card.module==='xyplotbuilder')pt.pearson.offer(current)
+  studyOffers(current)
   return
  }
  const m=current
+ m.studyBars=isStudyChart(m)
+
  connect(m)
  const c=m.cells.find(v=>v.key===focusState.state(card).mark)||m.cells.find(v=>v.key===m.state.id)||m.cells[0]
  choose(m,c,true)
@@ -1834,7 +1837,7 @@ function refreshLabel(m,c){
  const error=m.state.open==='error'&&info.type!=='none'
  const n=m.state.open==='cases'
  let name=m.center,value=fmt(c.b.mean)
- if(n){name='Cases';value=String(c.st.n)}
+ if(n){name=m.studyBars?'Students':'Cases';value=String(c.st.n)}
  if(error){
    const type=info.type
    const unit=type==='sd'?'SD':type==='se'?'SE':'Half-width'
@@ -1856,12 +1859,14 @@ function choose(m,c,force=false){
  refreshLabel(m,c)
  overlay.style.setProperty('--xp-color',c.color)
  m.root.style.setProperty('--xp-color',c.color)
- m.root.replaceChildren(heading(m),spotlight(m,c),challenge(m,c),resources(m))
+ m.root.replaceChildren(heading(m),spotlight(m,c),resources(m))
  pt.offer(m,c)
  pt.av.offer(m,c)
  pt.tw.offer(m,c)
  pt.rmLesson.offer(m,c)
  pt.errors.offer(m,c)
+ m.state.studyOrigin=c.key
+ studyOffers(m)
  if(focus)$('[data-xp-focus="'+focus+'"]',m.root)?.focus({preventScroll:true})
  pane.scrollTop=top
  moveOverlay()
@@ -1976,6 +1981,7 @@ const pt=(()=>{
   const title=m.rm?'Paired t-test':'Independent samples t-test'
   const show=btn('offer','Show how the '+title.toLowerCase()+' works',()=>{
    m.state[m.rm?'paired':'independent']={show:true,stage:0,link:m.guidePair?.link,reversed:false}
+   $('#ps-settings-panel').scrollTop=0
    choose(m,c,true)
    $('.xp-pt-nav [aria-current=step]',m.root)?.focus({preventScroll:true})
   },icon('stats'),txt('offername',title),txt('offergo','Show how',icon('arrow')))
@@ -1991,7 +1997,8 @@ const pt=(()=>{
   const s=m.state[m.rm?'paired':'independent']||{},was=focusState.state(m.card)
   const {pairs}=read(m)
   const incoming=force&&was.section==='pairs'&&pairs.find(p=>was.pair===p.link)
-  const match=pairs.find(p=>p.a===c||p.b===c)
+  const acrossResidence=m.studyBars&&pairs.find(p=>(p.a===c||p.b===c)&&p.a.cat===p.b.cat)
+  const match=acrossResidence||pairs.find(p=>p.a===c||p.b===c)
   m.guidePair=incoming||match||pairs[0]
   if(!s.show||!pairs.length){s.show=false;return false}
   if(m.lesson&&!force){
@@ -2034,7 +2041,8 @@ const pt=(()=>{
   redraw()
  }
  function exit(m){
-  const c=m.lesson.pair.a
+  const {a,b}=m.lesson.pair
+  const c=studyReturn(m,[a,b],a)
   m.state[m.rm?'paired':'independent'].show=false
   leave(m);choose(m,c,true)
   $('#ps-settings-panel').scrollTop=0
@@ -2376,7 +2384,7 @@ const pt=(()=>{
   const h=tag('h3','question','How unusual is this difference?')
   const distance=diff===0?'The observed difference is zero.':
     'The '+(independent?'difference in means':'mean paired difference')+' is '+num(Math.abs(observed))+' standard errors '+(observed<0?'below':'above')+' zero.'
-  const lead=tag('p','lead',distance)
+  const lead=tag('p','lead',m.studyBars?studyT(distance):distance)
   body.append(div('head',h,lead))
   const calc=tag('details','fp-calc')
   const piece=(label,value,c)=>txt('fp-piece',txt('fp-unit',label),tag('strong',c,value))
@@ -2517,7 +2525,7 @@ const pt=(()=>{
    }
    total.title='Combined probability before rounding, '+Number(pv.toPrecision(9))
    const chance=pv===1?'100%':pv>.9999?'over 99.99%':pv<.0001?'less than 0.01%':'about '+percent(pv)
-   const msg=original&&s.reversed?'Reversing the order keeps the same distance from zero. Both shaded tails and the two-sided p value stay the same.':
+   const msg=m.studyBars&&original&&!s.reversed?studyTCaption(p,chance):original&&s.reversed?'Reversing the order keeps the same distance from zero. Both shaded tails and the two-sided p value stay the same.':
     cut?'At this cutoff, 2.5% lies in each tail. Together they make 5% of the null distribution.':
     v===0?'At t = 0, the two tails cover the entire curve. Every possible t value is at least this far from zero.':
     'If '+nullText+', '+chance+' of samples would give a t this far from zero or farther in either direction.'
@@ -2698,7 +2706,7 @@ const pt=(()=>{
   const old=s.stage
   if(move!=null)s.stage=move
   const i=s.stage
-  const back=btn('back','Back to chart guide',()=>exit(m),icon('back'),'Chart guide')
+  const back=(m.studyBars?btn('back','Back to Explain',()=>exit(m),icon('back'),'Explain'):btn('back','Back to Explain',()=>exit(m),icon('back'),'Explain'))
   const select=tag('select','pick')
   select.setAttribute('aria-label',p.independent?'Choose two groups to compare':'Choose a pair of measurements')
   L.pairs.forEach((x,j)=>select.add(new Option(x.label,j,false,x===p)))
@@ -2752,7 +2760,7 @@ const pt=(()=>{
   }
   wrap.dataset.step=i
   visualGuide.insert(m,nav,p.independent?'independent':'paired')
-  m.root.replaceChildren(top,wrap)
+  m.root.replaceChildren(top,wrap);stepTerms(m)
   if(i)nav.after(under)
   stripInfo(m)
   highlight(m,selected(m))
@@ -2824,7 +2832,7 @@ const pt=(()=>{
    const adjusted=corr!=='none'&&pair.adjApplied&&Number.isFinite(pair.adjP)?api.pText(pair.adjP):null
    out.pairs.push({independent:true,a,b,n,names,label,factor,stat,standardError,pool,pooled,sides,
     method:pool?'Student’s t':'Welch’s t',adjusted,corr:methods[corr],pText:api.pText(stat.p),
-    dfText:pool?String(df):df.toFixed(2),link:'['+a.key+','+b.key+']',rows,axis,unit:sleep?' h':'',sleep})
+    dfText:pool?String(df):df.toFixed(2),link:'['+a.key+','+b.key+']',rows,axis,unit:m.studyBars?' points':sleep?' h':'',sleep})
   }
   if(out.pairs.length)return out
   if(large)return no('This walkthrough displays up to 2,500 observations across two groups.')
@@ -2835,7 +2843,7 @@ const pt=(()=>{
  function independentStrip(m){
   const {pair:p,strip}=m.lesson
   const desc=p.factor?p.factor+' · '+p.method:p.method
-  const label=tag('strong','whytitle',p.n+' observations · '+desc)
+  const label=tag('strong','whytitle',p.n+(m.studyBars?' students · ':' observations · ')+desc)
   const byGroup=p.sides.map(z=>z.name+' ('+z.size+')').join(' and ')
   const allow=!m.d.hasGroups&&m.lesson.pairs.length>1
   const text=div('why',label,allow?groupMenus(m):txt('whytext',byGroup))
@@ -3012,12 +3020,13 @@ const pt=(()=>{
   const note=(title,copy)=>tag('p','aside',tag('strong','leadword',title+' '),copy)
   const calc=v=>v<0?'('+num(v,4)+')':num(v,4)
   if(s.stage===0){
-   heading(p.sleep?'Who contributes to each group?':'Which observations are we comparing?',
-    L.pairs.length>1&&!m.d.hasGroups?(m.bar?'Click two bars':'Click two chart points')+' to compare their groups, or change either group below the chart. Select a dot here to inspect one observation.':
+   heading(m.studyBars?'Which students are we comparing?':p.sleep?'Who contributes to each group?':'Which observations are we comparing?',
+    m.studyBars?studyPair(m,p):L.pairs.length>1&&!m.d.hasGroups?(m.bar?'Click two bars':'Click two chart points')+' to compare their groups, or change either group below the chart. Select a dot here to inspect one observation.':
     p.sleep?'Each dot represents one student’s sleep hours. Select a dot to see which group the student belongs to.':
       'Each dot represents one observation. Select a dot or choose a row to see which group it belongs to.')
    L.example=observation(m)
-   body.append(div('fig',groupPlot(m)),L.example,note('Check independence.',p.sleep?
+   body.append(div('fig',groupPlot(m)),L.example,note(m.studyBars?'Why independent?':'Check independence.',m.studyBars?
+    'Each student contributes one score. This test assumes students’ scores are independent. For example, if students worked in pairs, their scores could be linked.':p.sleep?
     'Each student appears once. If students were sampled in roommate pairs, their sleep patterns might be linked. The test assumes independent responses.':
     'Each row belongs to only one group. Check that observations are independent both within and across groups.'))
   }else if(s.stage===1){
@@ -3025,16 +3034,16 @@ const pt=(()=>{
    const detail=delta===0?'The two sample means are equal.':
     p.sleep?'The first group averaged about '+num(abs*60,1)+' minutes '+(delta<0?'less':'more')+' sleep than the second.':
      'The first mean is '+num(abs,3)+(delta<0?' lower':' higher')+' than the second.'
-   heading('How far apart are the means?', 'Each diamond marks a group mean. '+detail)
+   heading('How far apart are the means?',m.studyBars?studyGap(ordered,delta):'Each diamond marks a group mean. '+detail)
    body.append(div('fig',groupPlot(m)))
    const band=toggle('zoom',[[false,'All scores'],[true,'Zoom to means']])
    body.append(div('bandrow',band,txt('bandtext',s.zoom?'The scale has changed. The difference is the same.':'The dots show the spread within each group.')))
    body.append(equation('Difference =',num(ordered[0].mean,4)+' − '+calc(ordered[1].mean),num(delta,4)+p.unit))
-   body.append(note(s.reversed?'Order reversed.':'Try reversing the order.', delta===0?'The difference remains zero.':'The sign flips. The two-sided p value stays the same.'))
+   body.append(note(s.reversed?'Order reversed.':'Try reversing the order.', delta===0?'The difference remains zero.':m.studyBars?'Swapping the groups changes the sign of the gap. Its size stays the same.':'The sign flips. The two-sided p value stays the same.'))
   }else if(s.stage===2){
    const shared=pool?'Student’s t assumes equal population variances. Both mean estimates use the pooled SD of '+num(p.pooled,3)+'.':
     'Welch’s t allows unequal variances. Each group contributes its own spread and sample size.'
-   heading('How precise is the difference?',shared)
+   heading(m.studyBars?'How much could the gap vary?':'How precise is the difference?',m.studyBars?studyPrecision(s.sd):shared)
    body.append(div('fig',groupPlot(m)))
    const band=toggle('sd',[[true,'Spread · SD'],[false,'Precision · SE']])
    body.append(div('bandrow',band,txt('bandtext',s.sd?'Each line spans one standard deviation on either side of its mean.':'Each line spans one standard error on either side of its mean.')))
@@ -3049,7 +3058,10 @@ const pt=(()=>{
     eq.title='Standard error of the difference. Calculations use unrounded values.'
     body.append(eq)
    }
-   body.append(note(s.sd?'Standard deviation':'Standard error of the difference',s.sd?
+   if(m.studyBars)body.append(note(s.sd?'From scores to averages.':'The gap has its own standard error.',s.sd?
+    'Divide '+(pool?'the shared SD':'each group’s SD')+' by the square root of its student count (n).':
+    'It combines the uncertainty in both averages. '+(pool?'Student’s test assumes equal spreads in the two populations.':'Welch’s test allows different spreads in the two populations.')))
+   else body.append(note(s.sd?'Standard deviation':'Standard error of the difference',s.sd?
     'describes the spread of scores. Divide '+(pool?'the pooled SD':'each SD')+' by √n to estimate the standard error of each mean.':'combines the uncertainty in both means. Larger groups reduce it when the spreads stay the same.'))
   }else return tResult(m)
   return body
@@ -3891,7 +3903,7 @@ const pt=(()=>{
    a.hot=null;a.fpFocus=null
    if(i!==3)a.trial=false
    const labels=s.welch?['Groups','Weights','Between','F and p']:['Groups','Between','Within','F and p']
-   const nav=div('nav'),back=btn('back','Back to chart guide',()=>close(m),icon('back'),'Chart guide')
+   const nav=div('nav'),back=btn('back','Back to Explain',()=>close(m),icon('back'),'Explain')
    const select=tag('select','pick')
    select.setAttribute('aria-label','ANOVA method')
    select.add(new Option('Classical','classic',false,!s.welch))
@@ -3937,7 +3949,7 @@ const pt=(()=>{
    footer.append(btn('advance',label,()=>i!==3?go(i+1,'advance'):a.trial?go(3,'av-try'):showStats(m,false),label,icon('arrow')))
    wrap.append(describeAV(m),footer)
    visualGuide.insert(m,nav,'oneway')
-  m.root.replaceChildren(top,wrap)
+  m.root.replaceChildren(top,wrap);stepTerms(m)
    a.strip.replaceChildren(icon('cases'),div('why',tag('strong','whytitle',n+' observations · '+k+' groups'),
     txt('whytext',a.trial?'The chart shows the original data.':(s.welch?'Weighted mean  '+num(a.w.center):'Grand mean  '+num(a.grand))+'  ·  '+(a.exam?'Exam score':fit(a.axis,24)))),
     btn('inspect','Inspect sample',()=>showStats(m,true),'Inspect sample',icon('arrow')))
@@ -4001,6 +4013,7 @@ const pt=(()=>{
    if(d.why){$('.xp-card',m.root)?.after(div('unavailable',d.why));return}
    const show=btn('offer','Show how two-way ANOVA works',()=>{
     m.state.twoway={show:true,stage:0}
+    $('#ps-settings-panel').scrollTop=0
     choose(m,c,true)
     focus(m,'nav [aria-current]')
    },icon('stats'),txt('offername','Two-way ANOVA'),txt('offergo','Show how',icon('arrow')))
@@ -4031,6 +4044,10 @@ const pt=(()=>{
    const sig=JSON.stringify([d.a,d.b,m.x,m.g])
    if(sig!==s.sig)Object.assign(s,{sig,pair:[0,1],at:d.a.length-1,series:0,main:0,term:2,gaps:false})
    if(s.stage===3&&Number.isInteger(focusState.state(m.card).twEffect))s.term=focusState.state(m.card).twEffect
+   if(s.stage===0){
+    s.at=d.a.indexOf(c.cat)
+    s.series=d.b.indexOf(c.group)
+   }
    m.tw={...d,s,strip:div('below'),badge:div('float'),mode:'data',trial:null}
    m.active=d.matrix[s.at][s.pair[0]].c
    m.root.classList.add('xp-pt','tw-lesson')
@@ -4054,7 +4071,8 @@ const pt=(()=>{
   }
   function close(m){
    m.tw.s.show=false
-   leave(m);choose(m,m.active,true)
+   const target=studyReturn(m,m.tw.matrix[m.tw.s.at].map(v=>v.c),m.active)
+   leave(m);choose(m,target,true)
    $('#ps-settings-panel').scrollTop=0
    $('.tw-offer',m.root)?.focus({preventScroll:true})
   }
@@ -4351,7 +4369,7 @@ const pt=(()=>{
    const t=m.tw,{s,cat,group,lab,y,matrix}=t
    const [j,l]=s.pair,i=s.at
    const q=t.demo?'Does the residence gap depend on study method?':'Does the '+lab[1].toLowerCase()+' gap change across '+lab[0].toLowerCase()+' levels?'
-   const body=frame(m,q,'Each point is the mean for one combination of the two factors. Choose a '+(t.demo?'study method':'category')+' to match its points to the chart.')
+   const body=frame(m,m.studyBars?'How do the two residences compare?':q,m.studyBars?studyCells():'Each point is the mean for one combination of the two factors. Choose a '+(t.demo?'study method':'category')+' to match its points to the chart.')
    body.append(div('tw-keyline',legend(t),txt('tw-axis',y)),div('fig',profile(m)))
    const pick=chips(m,cat,i,z=>selectCell(m,z))
    const cells=s.pair.map(h=>{
@@ -4360,7 +4378,7 @@ const pt=(()=>{
    })
    const gap=gaps(t)[i]
    body.append(pick,div('tw-readout',...cells,div('tw-gaprow',txt('tw-small',labelGap(t)),tag('strong','tw-gap',sign(gap)))))
-   body.append(note('Read the vertical gap.',(Math.abs(gap)<1e-10?'These means are equal.':group[l]+' averages '+num(Math.abs(gap))+(t.demo?' points':' units')+(gap>0?' more':' less')+' than '+group[j]+'.')+' Each point summarizes a different set of people.'))
+   body.append(note('Read the vertical gap.',m.studyBars?studyCellGap(matrix[i][j],matrix[i][l],gap):(Math.abs(gap)<1e-10?'These means are equal.':group[l]+' averages '+num(Math.abs(gap))+(t.demo?' points':' units')+(gap>0?' more':' less')+' than '+group[j]+'.')+' Each point summarizes a different set of people.'))
    return body
   }
 
@@ -4376,7 +4394,7 @@ const pt=(()=>{
    const result=fit[keys[by]]
    const question=t.demo?(b?'Do exam scores differ by residence?':'Do exam scores differ by study method?'):'Does the mean of '+t.y.toLowerCase()+' vary by '+effect+'?'
    const lead=t.demo?(b?'Average down each column, weighting study methods equally.':'Average across each row, weighting residences equally.'):'Compare the levels of '+effect+', giving each level of '+other+' equal weight.'
-   const body=frame(m,question,lead)
+   const body=frame(m,question,m.studyBars?studyMain(b):lead)
    body.classList.add('mf-page')
    function pick(axis,i,where){
     if(axis===1)s.series=i
@@ -4655,7 +4673,7 @@ const pt=(()=>{
    const [j,l]=s.pair
    const heading=t.demo?'Does the residence gap depend on study method?':'Does the '+t.lab[1].toLowerCase()+' gap depend on '+t.lab[0].toLowerCase()+'?'
    const intro=s.gaps?'A flat line means the gap stays the same at every level.':t.demo?'An interaction means the group gap varies by study method.':'An interaction means the group gap varies across levels of '+t.lab[0].toLowerCase()+'.'
-   const body=frame(m,heading,intro)
+   const body=frame(m,heading,m.studyBars?studyInteraction(s.gaps):intro)
    body.classList.add('gap-page')
    const modes=div('tw-patterns')
    for(const [id,name] of [['data','Observed'],['parallel','Parallel'],['fan','Fan out'],['cross','Crossover']]){
@@ -4932,7 +4950,7 @@ const pt=(()=>{
   }
   function results(m){
    const t=m.tw,j=t.s.term,r=t.fit[keys[j]],copy=evidenceCopy(t,j)
-   const body=frame(m,copy.question,'At α = .05, the data give '+copy.result)
+   const body=frame(m,copy.question,m.studyBars?studyEvidence(j,r):'At α = .05, the data give '+copy.result)
    body.classList.add('fp-page')
    const table=evidenceTable(m),formula=observedRatio(t,j)
    const chart=tailExplorer(t.api,r,r.df,t.fit.dfe,copy,'tw-'+keys[t.s.term])
@@ -4945,9 +4963,10 @@ const pt=(()=>{
   function strip(m){
    const t=m.tw,{s,N,lab}=t
    const content=t.trial?['Original chart · '+N+' observations','What-if values appear only in Explain.']:[
-    N+' observations · '+t.a.length+' × '+t.b.length+' design',
-    lab.join(' × ')+'   ·   '+t.y]
+    m.studyBars?N+' students · '+t.cells.length+' groups':N+' observations · '+t.a.length+' × '+t.b.length+' design',
+    m.studyBars?plur(t.a.length,'study method')+' × '+plur(t.b.length,'residence group'):lab.join(' × ')+'   ·   '+t.y]
    if(s.stage===3)evidenceCaption(t,content)
+   if(m.studyBars&&s.stage===3)content[0]=[lab[0],lab[1],'Interaction'][s.term]+' · '+N+' students'
    t.strip.replaceChildren(icon('cases'),div('why',tag('strong','whytitle',content[0]),txt('whytext',content[1])),btn('inspect','Inspect original sample',()=>showStats(m,true),'Inspect sample',icon('arrow')))
   }
   function render(m){
@@ -4960,7 +4979,7 @@ const pt=(()=>{
     s.stage=j;render(m);focus(m,target||'nav [aria-current]')
     $('#ps-settings-panel').scrollTop=0
    }
-   const top=div('top',btn('back','Back to chart guide',()=>close(m),icon('back'),'Chart guide'),tag('h2','title','Two-way ANOVA'))
+   const top=div('top',(m.studyBars?btn('back','Back to Explain',()=>close(m),icon('back'),'Explain'):btn('back','Back to Explain',()=>close(m),icon('back'),'Explain')),tag('h2','title','Two-way ANOVA'))
    if(i!==2)top.append(btn('tw-jump','Try interaction patterns',()=>go(2,'tw-pattern[aria-pressed=true]'),icon('idea'),'Try patterns'))
    else top.append(btn('tw-jump','Restore the observed gaps',()=>{reset(t);render(m);focus(m,'tw-jump')},'Reset to data'))
    const nav=div('nav')
@@ -4994,7 +5013,7 @@ const pt=(()=>{
    const next=btn('advance',i===2?'View tests for the original data':label,()=>i===3?showStats(m,false):go(i+1,'advance'),label,icon('arrow'))
    stage.append(body,div('foot',prev,next))
    visualGuide.insert(m,nav,'twoway')
-  m.root.replaceChildren(top,stage)
+  m.root.replaceChildren(top,stage);stepTerms(m)
    if((i===1||i===3)&&body.reveal)body.reveal()
    strip(m);moveOverlay()
   }
@@ -5418,10 +5437,10 @@ const pt=(()=>{
     render(m,'.xp-pt-nav [aria-current]',j===1&&a.remove?'center':null)
     panel.scrollTop=0
    }
-   const top=div('top',btn('back','Back to chart guide',()=>{
+   const top=div('top',btn('back','Back to Explain',()=>{
     s.show=false;leave(m);choose(m,m.active,true)
     panel.scrollTop=0;$('.rm-offer',m.root)?.focus({preventScroll:true})
-   },icon('back'),'Chart guide'),tag('h2','title','Repeated measures ANOVA'))
+   },icon('back'),'Explain'),tag('h2','title','Repeated measures ANOVA'))
    const nav=div('nav')
    nav.setAttribute('role','group');nav.setAttribute('aria-label','Repeated measures ANOVA steps')
    ;[a.who==='students'?'Students':'People','Centering','Variation','F and p'].forEach((name,j)=>{
@@ -5445,7 +5464,7 @@ const pt=(()=>{
    const status=sp('status')
    status.setAttribute('role','status')
    visualGuide.insert(m,nav,'repeated')
-  m.root.replaceChildren(top,stage,status)
+  m.root.replaceChildren(top,stage,status);stepTerms(m)
    status.textContent=i<2?'Row '+a.rows[a.pick].number+', '+a.labels.map((l,j)=>l+' '+raw(f.data[a.pick][j])).join(', '):i===2?'Variation by source':'F = '+num(f.F)+', p '+pValue(f.p)
    body.paint?.();updateWeek(m)
    panel.scrollTop=scroll
@@ -5528,7 +5547,7 @@ const pt=(()=>{
   function offer(m){
    if(!read(m))return
    const button=btn('offer','Explore Pearson’s correlation',()=>{
-    m.state.pearson={show:true,stage:0,name:m.state.pearson?.name,uid:m.state.pearson?.uid}
+    m.state.pearson={show:true,stage:0,name:m.pearModel.byRow.get(m.guide?.choice?.row)?.name,uid:m.pearModel.byRow.get(m.guide?.choice?.row)?.uid}
     if(mount(m)){
      $('.xp-pt-nav [aria-current]',m.root)?.focus({preventScroll:true})
      $('#ps-settings-panel').scrollTop=0
@@ -5538,7 +5557,7 @@ const pt=(()=>{
    $('.xp-intro',m.root)?.after(button)
    if(read(m).canFit){
     const lineButton=btn('offer','Explore simple linear regression',()=>{
-     m.state.pearson={show:true,regression:true,stage:0,name:m.state.pearson?.name,uid:m.state.pearson?.uid}
+     m.state.pearson={show:true,regression:true,stage:0,name:m.pearModel.byRow.get(m.guide?.choice?.row)?.name,uid:m.pearModel.byRow.get(m.guide?.choice?.row)?.uid}
      if(mount(m)){
       $('.xp-pt-nav [aria-current]',m.root)?.focus({preventScroll:true})
       $('#ps-settings-panel').scrollTop=0
@@ -6109,10 +6128,10 @@ const pt=(()=>{
     if(j<0||j>3||j===i)return
     s.stage=j;s.studyCheck=false;render(m,'.xp-pt-nav [aria-current]');panel.scrollTop=0
    }
-   const top=div('top',btn('back','Back to chart guide',()=>{
-    s.show=false;leave(m);m.root.replaceChildren();generic(m);offer(m)
+   const top=div('top',btn('back','Back to Explain',()=>{
+    s.show=false;leave(m);m.root.replaceChildren();generic(m);offer(m);studyOffers(m)
     panel.scrollTop=0;$(s.regression?'.lr-offer':'.pe-offer',m.root)?.focus({preventScroll:true})
-   },icon('back'),'Chart guide'),tag('h2','title',s.regression?'Linear regression':'Pearson’s r'))
+   },icon('back'),'Explain'),tag('h2','title',s.regression?'Linear regression':'Pearson’s r'))
    if(a.groups.length>1){
     const choice=tag('select','pe-group')
     choice.setAttribute('aria-label','Choose the group to explain')
@@ -6154,7 +6173,7 @@ const pt=(()=>{
    const stage=div('stage',nav,body,foot);stage.dataset.step=i
    const status=sp('status');status.setAttribute('role','status')
    visualGuide.insert(m,nav,s.regression?'regression':'pearson')
-  m.root.replaceChildren(top,stage,status)
+  m.root.replaceChildren(top,stage,status);stepTerms(m)
    status.textContent=(g.name?g.name+', ':'')+'Row '+u.row+', '+a.xName+' '+raw(u.x)+', '+a.yName+' '+raw(u.y)+(lr?', '+lr.speak:i===2?', '+$('.'+cls('sign'),body).textContent:'')
    const context=a.pooled===g?'Explain combines both residences. Statistics reports each separately.':lr?'Select a dot on either plot. The line fits the selected group.':g.name?(a.groups.length>1?'Select a dot on the main chart to follow it in Explain.':'The calculation uses pairs in this group.'):'Only rows with both measurements enter the correlation.'
    a.strip.replaceChildren(icon('cases'),div('why',tag('strong','whytitle',(g.name?g.name+' · ':'')+g.n+' complete pairs'),txt('whytext',context)),
@@ -6592,10 +6611,10 @@ const pt=(()=>{
    focusState.useMark(m.card,s.key)
    const panel=$('#ps-settings-panel'),scroll=panel.scrollTop
    a.observer?.disconnect()
-   const top=div('top',btn('back','Back to chart guide',()=>{
+   const top=div('top',btn('back','Back to Explain',()=>{
     s.show=false;leave(m);choose(m,g.c,true);panel.scrollTop=0
     $('.eb-offer',m.root)?.focus({preventScroll:true})
-   },icon('back'),'Chart guide'),tag('h2','title','Error bars'))
+   },icon('back'),'Explain'),tag('h2','title','Error bars'))
    const choice=tag('select','eb-group')
    choice.setAttribute('aria-label','Choose a residence group')
    for(const v of a.groups)choice.add(new Option(v.name+' · '+v.n,v.c.key,false,v===g))
@@ -6628,7 +6647,7 @@ const pt=(()=>{
    const status=sp('status')
    status.setAttribute('role','status')
    intervalGuide.chart(g,i,nav)
-   m.root.replaceChildren(top,stage,status)
+   m.root.replaceChildren(top,stage,status);stepTerms(m)
    const options=el('preview')
    options.setAttribute('role','group');options.setAttribute('aria-label','Preview on the chart')
    for(const [j,name] of symbols.entries()){
@@ -7052,12 +7071,12 @@ const screenLesson=(()=>{
    s.stage=j;a.original=false;s.value=focus.v;render(m)
    $('.xp-pt-step[aria-current]',m.root)?.focus({preventScroll:true})
   }
-  const back=btn('back','Return to chart guide',()=>{
+  const back=btn('back','Back to Explain',()=>{
    s.show=false
-   leave(m);m.root.replaceChildren();generic(m);offer(m)
+   leave(m);m.root.replaceChildren();generic(m);offer(m);studyOffers(m)
    $('.ds-offer',m.root)?.focus({preventScroll:true})
    $('#ps-settings-panel').scrollTop=0
-  },icon('back'),'Chart guide')
+  },icon('back'),'Explain')
   const top=div('top',back,tag('h2','title','Descriptive statistics'),btn('ds-link','Learning Library',()=>window.learningLibrary.open(),icon('book'),txt('ds-libword','Library')))
   const nav=div('nav')
   nav.setAttribute('role','group');nav.setAttribute('aria-label','Descriptive statistics steps')
@@ -7136,7 +7155,7 @@ const screenLesson=(()=>{
   const foot=div('foot',i?btn('prev','Previous step',()=>go(i-1),icon('back'),'Back'):txt('tip','Step 1 of 4'),advance)
   const stage=div('stage',nav,body,foot);stage.dataset.step=i
   if(i!==2)visualGuide.insert(m,nav,'screen')
-  m.root.replaceChildren(top,stage,status)
+  m.root.replaceChildren(top,stage,status);stepTerms(m)
   a.what=tag('strong','whytitle')
   a.subtitle=txt('whytext')
   const toggle=btn('ds-original','',()=>{
@@ -7510,12 +7529,12 @@ const normalLesson=(()=>{
    s.stage=j;a.original=false;render(m)
    $('.xp-pt-step[aria-current]',m.root)?.focus({preventScroll:true})
   }
-  const back=btn('back','Return to chart guide',()=>{
+  const back=btn('back','Back to Explain',()=>{
    s.show=false
-   leave(m);m.root.replaceChildren();generic(m);offer(m)
+   leave(m);m.root.replaceChildren();generic(m);offer(m);studyOffers(m)
    $('.nl-offer',m.root)?.focus({preventScroll:true})
    $('#ps-settings-panel').scrollTop=0
-  },icon('back'),'Chart guide')
+  },icon('back'),'Explain')
   const top=div('top',back,tag('h2','title','Normal distribution'),btn('ds-link','Learning Library',()=>window.learningLibrary.open(),icon('book'),txt('ds-libword','Library')))
   const nav=div('nav')
   nav.setAttribute('role','group');nav.setAttribute('aria-label','Normal distribution steps')
@@ -7587,7 +7606,7 @@ const normalLesson=(()=>{
   const foot=div('foot',i?btn('prev','Previous step',()=>go(i-1),icon('back'),'Back'):txt('tip','Step 1 of 4'),advance)
   const stage=div('stage',nav,body,foot);stage.dataset.step=i
   visualGuide.insert(m,nav,'normal')
-  m.root.replaceChildren(top,stage,a.status)
+  m.root.replaceChildren(top,stage,a.status);stepTerms(m)
   a.what=tag('strong','whytitle')
   a.sub=txt('whytext')
   const toggle=btn('ds-original','',()=>{
@@ -7613,9 +7632,15 @@ window.learningLibrary=(()=>{
  const welcome=$('#ps-welcome'),card=$('.ps-welcome-card',welcome),sample=$('#pd-sample')
  const cat=['All guides','Describing data','Comparing groups','Relationships']
  const catalog=[
+  ['frequency','Frequencies','Class year',1,'bar','counts categories class years'],
+  ['donut','Parts of a whole','Class year',1,'bar','pie circles percentages'],
+  ['density','Area under a curve','Chronotype',1,'normal','density curves smoothing'],
+  ['violin','Score distributions','Scores by method',2,'bar','violin mirrored distribution'],
+  ['ratings','Likert survey','Responses',1,'ratings','ratings response levels'],
+  ['matrix','Correlation matrix','Correlations',3,'matrix','correlation grid'],
   ['normal','Normal distribution','Exam scores',1,'bell','normal model bell curve scores z-score z score z-scores z scores standardized standard deviation rank percentile percentiles area Gaussian ties probability'],
   ['screen','Descriptive statistics','Screen time',1,'hist','variance spread standard deviation sd mean median quartiles iqr shape center centre spread variation standard deviation histogram bins box plot outliers descriptive distributions'],
-  ['errors','Confidence intervals & error bars','Sleep by residence',1,'ci','precision standard deviation standard error means uncertainty SD SE CI'],
+  ['errors','Confidence intervals & error bars','Sleep by residence',2,'ci','precision standard deviation standard error means uncertainty SD SE CI'],
   ['independent','Independent samples t-test','Sleep by residence',2,'ind','Welch Student means two groups differences p value'],
   ['paired','Paired t-test','Weekly stress',2,'pair','matched pairs change differences dependent samples p value'],
   ['oneway','One-way ANOVA','Study method',2,'bar','means F ratio variance exam score p value'],
@@ -7680,7 +7705,7 @@ window.learningLibrary=(()=>{
   label(384,147,'z','#46648b')
   return im
  }
- const home=control('home','Learning Library',()=>open(),div('home-ico',icon('book')),make('strong','home-title','Learning Library'),make('span','home-sub','Explore statistics with guided examples.'),make('b','home-go','Browse lessons',icon('arrow')))
+ const home=control('home','Learning Library',()=>open(),div('home-ico',icon('book')),make('strong','home-title','Learning Library'),make('span','home-sub','Textbook, investigations and chart guides. Start with an example.'),make('b','home-go','Browse lessons',icon('arrow')))
  const banner=div('choices')
  sample.before(banner);banner.append(sample,home)
  const query=make('input','search')
@@ -7698,48 +7723,30 @@ window.learningLibrary=(()=>{
  filters.append(...tabs);filters.setAttribute('role','group');filters.setAttribute('aria-label','Filter lessons')
  const practiceFor={normal:'6.1',screen:'2.8',errors:'8.2',independent:'10.1',paired:'10.4',oneway:'13.1',twoway:'twoway',repeated:'repeated',pearson:'12.2',regression:'12.3'}
  function guideQuery(value){return tidyKey(value.replace(/[-‐‑–]/g,' ')).replace(/,/g,'')}
- function paint(){
-  const key=guideQuery(query.value)
-  const list=catalog.filter(l=>(!which||l.topic===which)&&key.split(' ').every(w=>guideQuery([l.name,l.chart,cat[l.topic],l.tags,['paired','independent'].includes(l.id)?'same graph different study compare designs t tests':['pearson','regression'].includes(l.id)?'same graph different questions compare questions sleep and gpa correlation regression causation cause survey claim mistake':''].join(' ')).includes(w)))
-  tabs.forEach((b,j)=>b.setAttribute('aria-pressed',String(j===which)))
-  content.replaceChildren()
-  const featured=list[0]?.id==='normal'&&!key
-  if(featured){
-   const id=list[0],resume=last?.lesson===id&&PS_SHELL.project===last.project
-   const launch=control('launch','Open Normal distribution',()=>chooseLesson(id),resume?'Continue lesson':'Open guide',icon('arrow'))
-   const cover=div('cover',div('copy',div('overline','Exam scores',make('span','sep','·'),'4 steps'),make('h2','hero-title',id.name),
-    div('desc','Where does a score of 80 put you in the class? Explore z-scores and percentiles, then compare the curve with the class.'),launch),div('illustration',art()))
-   content.append(cover)
-  }
-  const remaining=list.slice(featured?1:0)
-  const heading=div('heading',make('h2','subhead',key?'Search results':which?cat[which]:featured?'More guides':'Chart guides'),make('span','count',plur(remaining.length,'guide')))
-  if(remaining.length){
-   const grid=div('list');if(remaining.length===9)grid.classList.add('nl-grid')
-   for(const item of remaining){
-    const active=last?.lesson===item&&last.project===PS_SHELL.project
-    const row=control('row','Open '+item.name,()=>chooseLesson(item),div('mini',mark(item.art)),div('rowtext',make('strong','name',item.name),make('span','chart',item.chart)),active?make('span','recent','Last opened'):null,icon('next'))
-    row.dataset.lesson=item.id
-    grid.append(row)
-   }
-   content.append(heading,grid)
-  }else if(!list.length){
-   content.append(div('empty',icon('book'),make('strong','emptyhead','No matching lessons'),div('hint','Try a topic like “mean” or a dataset like “sleep”.'),control('clear','Show all lessons',()=>{which=0;query.value='';paint();query.focus()},'Show all lessons')))
-  }
-  status.textContent=plur(list.length,'lesson')+' available'; if(key)course.related(content,'guides',query.value)
-  card.scrollTop=0
+ function paint(){course.paintGuides()}
+ let projectTitle
+ function libraryTitle(label='Learning Library'){
+  if(!card.classList.contains('ll-open')||document.body.classList.contains('pa-print'))return
+  const title=label+' · Pandion Studio'
+  if(document.title!==title)document.title=title
  }
- query.oninput=()=>{if(query.value)which=0;paint()}
- section.onkeydown=e=>{if(e.key==='Escape'&&query.value){e.preventDefault();e.stopPropagation();query.value='';paint();query.focus()}}
  function dismiss(){
+  if(card.classList.contains('ll-open')&&projectTitle!=null){document.title=projectTitle;projectTitle=null}
   course.close();card.classList.remove('ll-open');section.hidden=true
   welcome.setAttribute('aria-labelledby','ps-welcome-title')
  }
  function open(){
   if(!welcome.offsetWidth)PS_SHELL.showWelcome()
+  if(!card.classList.contains('ll-open'))projectTitle=document.title
   card.classList.add('ll-open');section.hidden=false
+  libraryTitle()
   welcome.setAttribute('aria-labelledby','lib-title')
-  which=0;query.value='';paint();course.open()
-  setTimeout(()=>{if(!section.hidden&&!card.classList.contains('pa-studying')){const heading=$('#lib-title');heading.tabIndex=-1;heading.focus({preventScroll:true})}},34)
+  course.open()
+  if(!section.hidden&&!card.classList.contains('pa-studying')){
+   const heading=$('#lib-title')
+   heading.tabIndex=-1
+   heading.focus({preventScroll:true})
+  }
  }
  function find(l){
   const chart=PS_SHELL.project.charts.find(c=>c.name===l.chart)
@@ -7747,6 +7754,11 @@ window.learningLibrary=(()=>{
   const r=chart.roles[chart.module]||{}
   const v=PS_SHELL.project.table?.columns
   if(!v?.screen_hours||!v?.student_id||!v?.stress_wk1||!v?.study_method)return
+  if(l.id==='density'&&chart.module==='distplotbuilder'&&r.var==='screen_hours'&&r.groupVar==='chronotype')return chart
+  if(l.id==='violin'&&chart.module==='plotbuilder'&&r.yvar==='exam_score'&&r.xvar==='study_method'&&!r.groupVar)return chart
+  if(['donut','frequency'].includes(l.id)&&chart.module==='freqplotbuilder'&&r.var==='class_year'&&!r.groupVar)return chart
+  if(l.id==='ratings'&&chart.module==='likertplotbuilder'&&r.items?.includes('q2_support'))return chart
+  if(l.id==='matrix'&&chart.module==='corrplotbuilder'&&['screen_hours','sleep_hours','gpa','exam_score'].every(k=>r.vars?.includes(k)))return chart
   if(l.id==='normal'&&chart.module==='distplotbuilder'&&r.var==='exam_score'&&!r.groupVar&&!r.facetVar)return chart
   if(l.id==='screen'&&chart.module==='distplotbuilder'&&r.var==='screen_hours'&&!r.groupVar&&!r.facetVar)return chart
   if(['errors','independent'].includes(l.id)&&chart.module==='plotbuilder'&&r.yvar==='sleep_hours'&&r.xvar==='residence'&&!r.groupVar)return chart
@@ -7754,11 +7766,27 @@ window.learningLibrary=(()=>{
   if(l.topic===3&&chart.module==='xyplotbuilder'&&r.xvar==='sleep_hours'&&r.yvar==='gpa')return chart
   if(['oneway','twoway'].includes(l.id)&&chart.module==='plotbuilder'&&r.xvar==='study_method'&&r.yvar==='exam_score'&&!!r.groupVar===(l.id==='twoway'))return chart
  }
+ function chartInProject(l){
+  if(!window.PS_SHELL?.project?.charts?.length)return
+  const chart=find(l)
+  if(!chart)return
+  // A chart may still have its sample name after a student reassigns columns.
+  const r=chart.roles[chart.module]
+  const type=chart.options?.[chart.module]?.graphType
+  if(l.id==='donut'&&!['pie','donut'].includes(type))return
+  if(l.id==='frequency'&&['pie','donut'].includes(type))return
+  if(['violin','density'].includes(l.id)&&type!==l.id)return
+  if(['paired','repeated'].includes(l.id)&&!['stress_wk1','stress_wk6','stress_wk12'].every((k,i)=>r.measures[i]===k))return
+  if(['pearson','regression','twoway'].includes(l.id)&&r.groupVar!=='residence')return
+  if(l.id==='ratings'&&!['q1_belonging','q2_support','q3_workload','q4_facilities','q5_recommend'].every(k=>r.items.includes(k)))return
+  return chart
+ }
  function separate(l){
-  course.guides()
   const url=new URL(location.href);url.search='';url.hash=''
   url.searchParams.set('example',Date.now().toString(36)+Math.random().toString(36).slice(2,10))
   url.searchParams.set('lesson',l.id);if(l.id==='screen')url.searchParams.set('spread','1')
+  if(course.offer(l,url))return
+  course.guides()
   const a=make('a','launch','Open example in new tab',icon('arrow'))
   a.href=url.href;a.target='_blank';a.rel='noopener'
   content.replaceChildren(div('empty',icon('book'),make('strong','emptyhead',l.name),div('hint','This lesson uses the prepared '+l.chart+' chart. Open a separate copy to keep your current project in place.'),a,control('clear','Back to lessons',paint,'Back to lessons')))
@@ -7773,7 +7801,8 @@ window.learningLibrary=(()=>{
   const state=saved.get(chart)||{id:null,open:'',answers:new Map()}
   const reuse=(['screen','normal'].includes(l.id)||stage>0&&(key!=='pearson'||!!state[key]?.regression===(l.id==='regression')))&&state[key]?.show
   for(const k of ['errors','independent','paired','repeated','pearson','twoway','oneway','screen','normal'])if(state[k])state[k].show=false
-  state[key]=l.id==='screen'&&stage===2?{show:true,stage:2,spread:1}:stage===12?pearsonStudy.guideState():reuse?{...state[key],show:true}:{show:true,stage:l.id==='errors'?stage:0,regression:l.id==='regression',reversed:false}
+  const general=['frequency','ratings','matrix','donut','density','violin'].includes(l.id)
+  if(!general)state[key]=l.id==='screen'&&stage===3?{show:true,stage:2,spread:0}:l.id==='screen'&&stage===2?{show:true,stage:2,spread:1}:stage===12?pearsonStudy.guideState():reuse?{...state[key],show:true}:{show:true,stage:l.id==='errors'?stage:0,regression:l.id==='regression',reversed:false}
   if(course.visit?.id===l.id)course.visit.apply(state,key);saved.set(chart,state);last={lesson:l,project:PS_SHELL.project}
   leave()
   if(PS_SHELL.workspace()!=='chart')PS_SHELL.setWorkspace('chart')
@@ -7791,15 +7820,16 @@ window.learningLibrary=(()=>{
     return
    }
    const quick=$('#pd-quick')
-   if(!b.offsetWidth&&quick?.offsetWidth)quick.click()
+   const compact=document.body.classList.contains('pd-compact')||document.body.classList.contains('ps-phone')
+   if(quick&&(compact||(!b.offsetWidth&&quick.offsetWidth)))quick.click()
    else{
     if(!b.offsetWidth&&$('#pd-setup')?.offsetWidth)$('#pd-setup').click()
     b.click()
    }
    setTimeout(()=>{
     if(job!==serial||PS_SHELL.chart()!==chart||PS_SHELL.workspace()!=='chart'||welcome.offsetWidth)return
-    const tab=$('#cv-panel .xp-pt-step[aria-current]')
-    if(tab){const title=$('#cv-panel .xp-pt-title');if(title){title.tabIndex=-1;title.focus({preventScroll:true})}return}
+    const tab=$(general?'#cv-panel .xp-ap-content':'#cv-panel .xp-pt-step[aria-current]')
+    if(tab){const title=$(general?'#cv-panel .xp-title':'#cv-panel .xp-pt-title');if(title){title.tabIndex=-1;title.focus({preventScroll:true})}return}
     if(++tries<8){setTimeout(launch,90);return}
     open();separate(l)
    },140)
@@ -7808,7 +7838,13 @@ window.learningLibrary=(()=>{
  }
  function ready(){
   const target=window.llTicket&&catalog.find(l=>l.id===new URLSearchParams(location.search).get('lesson'))
-  if(target)chooseLesson(target,new URLSearchParams(location.search).has('spread')?2:0)
+  const request=new URLSearchParams(location.search)
+  if(target&&request.has('section')&&find(target)){
+   open()
+   course.openAt(request.get('section'),Number(request.get('setting')),target.id)
+   return
+  }
+  if(target)chooseLesson(target,request.has('quartiles')?3:request.has('spread')?2:0)
   else open()
  }
 // Fixed teaching examples. The only survey values come from a pinned sample fixture.
@@ -7922,7 +7958,7 @@ function numberline(title,values,stat,caption,unit='Points',domain){
  const h=Math.min(w,148/Math.max(...m.values()))
  for(const [x,j,i] of dots)g.dot(x,259-(j+.58)*h,.435*h,i===values.length-1&&stat.some(a=>a[3])?amber:blue,'none',0,.83)
  stat.forEach(([v,t,c],i)=>{const y=19+i*29;g.line(X(v),y+12,X(v),260,c,2,'4 3');g.chip(X(v),y,t,c,c===teal?'#dff5ee':'#fff0df')})
- return g.done(caption)
+ return g.done(caption,{series:values})
 }
 function tailGraph(z,df,side,p){
  const t=df!=null,h=Math.min(12,Math.max(4,abs(z)+.55)),a=abs(z)
@@ -7951,7 +7987,7 @@ function gridSample(ids,colour,legend,header='One square per student'){
   g.box(x,y,22,19,set.has(i)?colour(i):'#e2ebf5',3)
  }
  g.text(318,295,legend,navy,15,620)
- return g.done('Each position is a survey row, in the original order. Pale squares are outside the selection.')
+ return g.done('Each position is a survey row, in the original order. Pale squares are outside the selection.',{selection:ids.map(index=>[index,colour(index)])})
 }
 function drawIds(n,kind,seed){
  const N=scores.length
@@ -8011,7 +8047,7 @@ lesson('1.5','Collect paired measurements','Does a changed measuring rule introd
  const x=[12,14,15,19,21,26,29,31],d=[.5,-.5,0,.5,0,-.5,0,0].map(n=>n+shift)
  const g=graph('Paired readings'),X=axes(g,5,40,'Length (cm)')
  x.forEach((n,i)=>{const y=48+26*i;g.line(X(n),y,X(n+d[i]),y,ink,1.8);g.dot(X(n),y,6,blue);g.dot(X(n+d[i]),y,4,amber,'white',1)})
- return out(g.done('Blue marks the reference reading. Orange marks the second reading on the same object.'),
+ return out(g.done('Blue marks the reference reading. Orange marks the second reading on the same object.',{first:x,differences:d}),
  [['Objects',8],['Mean change',f(mean(d))+' cm'],['SD of changes',f(sd(d))]],
  'Subtract the reference from each second reading. Sum the differences and divide by 8. Here '+f(sum(d))+' ÷ 8 = '+f(mean(d))+' cm.',
  'A constant offset moves the average difference without changing its spread. Repeating a biased measurement more often does not remove that bias.',{d:mean(d),sd:sd(d)})
@@ -8387,6 +8423,7 @@ function sampling(pool,name,unit,{power,batch=1,total=0}){
  g.path(seq(251,i=>{const x=min+(max-min)*i/250;return(i?'L':'M')+X(x)+' '+(260-h*N*dx/se*norm((x-mu)/se))}).join(' '),teal,2.8)
  g.line(X(mu),34,X(mu),260,amber,1.6,'4 3');g.chip(X(mu),18,'Center '+f(mu))
  const figur=g.done(pairedView?'Both panels use the same hours scale. Bar heights use separate frequency scales. Teal approximates the sample means with a normal curve.':'Blue shows simulated frequencies. Teal is a normal approximation scaled to bin width. Axis limits adapt to n.')
+ figur.sample={pool,vals,n,total}
  return out(figur,[['Predicted center',f(mu)],['Predicted SD',f(se,3)],['Simulated SD',f(sd(vals),3)]],
  'Population mean '+f(m,4)+', SD '+f(s,5)+'. '+(total?'E(sum) = nμ. SD(sum) = '+f(s,5)+' × √'+n:'E(mean) = μ. SE(mean) = '+f(s,5)+' ÷ √'+n)+' ≈ '+f(se,3)+'.',
  'Draw independently with replacement. First '+(total?'sum':'mean')+' ≈ '+f(vals[0])+'. Average over 800 samples ≈ '+f(mean(vals))+'. '+(n===1?'One draw retains the original shape.':pairedView?'Compare the widths. The individuals stay fixed as the means cluster more tightly.':'Larger samples often smooth skew. Check the spread numerically as the axis changes.'),{mu,se,avg:mean(vals),s:sd(vals),count:sum(counts)})
@@ -8733,6 +8770,7 @@ function scatter(points,name,horizontal,vertical,{line=true,fit=regression(point
   }else g.line(X(x0),260,X(x0),Y(pred),amber,1.6,'4 3')
   g.dot(X(x0),Y(pred),6,amber,'white',1.5);g.chip(clamp(X(x0),275,565),20,'ŷ = '+f(pred))}
  const result=g.done(caption||'Each dot is one complete observation. Teal shows the fitted line.')
+ result.sample={points,slope:b,intercept:a,chosen,original:fit.original}
  if(points===pts&&chosen>=0)result.pick={help:'Select a student by choosing a dot.',at:(x,y)=>{
   let best=26**2,row
   points.forEach(([u,v],i)=>{const dist=(X(u)-x)**2+(Y(v)-y)**2;if(dist<best){best=dist;row=i+1}})
@@ -8796,7 +8834,7 @@ lesson('12.6','Outliers and influence','Can one point change the fitted slope?',
  [slide('x','Added x',1,22,19),slide('y','Added y',0,22,4),opts('use','Fit',['Original','With point'],1)],({x,y,use})=>{
  const base=[[1,2],[2,4],[3,3],[4,6],[5,5],[6,8],[7,9],[8,10],[9,9],[10,12]],A=regression(base),all=base.concat([[x,y]]),B=regression(all),F=use?B:A
  const diff=B.slope-A.slope,lev=1/B.n+(x-B.m)**2/B.dx
- return out(scatter(all,'One added observation','Predictor','Response',{chosen:10,fit:{...F,x:B.x,y:B.y},caption:'Orange is the added point. Toggle which observations determine the line.'}),
+ return out(scatter(all,'One added observation','Predictor','Response',{chosen:10,fit:{...F,x:B.x,y:B.y,original:A},caption:'Orange is the added point. Toggle which observations determine the line.'}),
  [['Original slope',f(A.slope,3)],['New slope',f(B.slope,3)],['Leverage',f(lev,3)]],
  'Leverage = 1/n + (x − x̄)²/SSₓ. Slope change = '+f(diff,3)+'. Residual for the displayed line = '+f(y-F.intercept-F.slope*x)+'.',
  'Move x toward the center. The point can retain a large residual while its effect on slope shrinks. Investigate unusual cases before excluding them.',{diff,lev,slope:B.slope})
@@ -8835,7 +8873,7 @@ function groupChart(xs,labels,t,unit,lo,hi){
   g.line(X(t.means[i]),Y-19,X(t.means[i]),Y+19,amber,3)
   g.text(600,Y-27,'Mean '+f(t.means[i]),amber,14,630,'end')
  })
- return g.done('Dots are observations. Orange ticks mark group means. The dashed line marks the overall mean.')
+ return g.done('Dots are observations. Orange ticks mark group means. The dashed line marks the overall mean.',{groups:xs,names:labels})
 }
 lesson('13.1','One-way ANOVA','Do exam means differ across study methods?',
  'The omnibus null states that all three population means are equal. Compare variation among group means with variation inside the groups. These are observational survey data.',
@@ -9291,11 +9329,11 @@ const studies=(()=>{
  return {cases,reg:{data:lineData,model:full,other:sensitivity,most},res:{data:homes,model:groups(),other:groups(true)},time:{data:paired,model:change(),other:change(true),early},f,pv,mean}
 })()
 
-return {chapters,themes,lessons,esc,explainSteps,practiceLabs,studies}
+return {chapters,themes,lessons,esc,explainSteps,practiceLabs,studies,cross,years,tden,norm,chiDen,studentRows:rows}
 }
 
  const course=connectCourse(createCourse(window.PSStat,{"class_year":["First-year","Sophomore","Sophomore","Junior","Senior","First-year","Sophomore","Sophomore","First-year","First-year","First-year","Senior","Junior","Senior","First-year","Senior","First-year","Junior","Senior","First-year","Junior","Senior","Sophomore","Sophomore","First-year","First-year","First-year","Sophomore","Sophomore","First-year","Sophomore","First-year","Sophomore","Sophomore","First-year","Sophomore","Junior","First-year","First-year","Junior","Senior","First-year","First-year","Sophomore","Sophomore","Senior","Senior","First-year","Sophomore","Junior","Sophomore","Sophomore","Sophomore","Junior","Sophomore","Sophomore","Senior","Junior","Senior","Sophomore","Junior","Sophomore","Junior","Sophomore","First-year","First-year","Junior","Junior","First-year","Sophomore","Junior","Senior","Senior","Sophomore","Senior","First-year","Senior","First-year","First-year","Sophomore","Sophomore","Senior","First-year","First-year","Junior","Junior","First-year","Sophomore","Senior","Sophomore","Senior","Junior","Senior","Sophomore","Junior","Sophomore","Junior","Junior","Junior","Junior","First-year","First-year","Junior","First-year","Senior","First-year","Sophomore","Sophomore","Sophomore","Sophomore","First-year","Sophomore","Sophomore","Sophomore","Senior","Senior","Senior","First-year","Senior","Senior","Sophomore","First-year","Senior","Senior","Junior","First-year","First-year","Sophomore","Senior","Junior","Junior","First-year","Junior","Sophomore","Sophomore","Senior","Junior","Sophomore","Senior","Junior","First-year","Senior","Junior","First-year","Sophomore","First-year","Junior","Sophomore","First-year","Junior","First-year","Senior","Sophomore","Sophomore","Sophomore","First-year","Sophomore","Junior","Sophomore","Sophomore","Senior","First-year","Sophomore"],"residence":["On campus","On campus","Off campus","On campus","On campus","On campus","On campus","On campus","Off campus","On campus","On campus","Off campus","On campus","On campus","On campus","Off campus","On campus","Off campus","Off campus","On campus","On campus","Off campus","Off campus","On campus","On campus","On campus","On campus","On campus","Off campus","On campus","On campus","On campus","Off campus","Off campus","On campus","Off campus","Off campus","On campus","On campus","Off campus","Off campus","On campus","On campus","On campus","On campus","Off campus","Off campus","On campus","On campus","Off campus","Off campus","Off campus","On campus","Off campus","Off campus","Off campus","Off campus","On campus","Off campus","On campus","Off campus","On campus","Off campus","Off campus","On campus","On campus","Off campus","On campus","On campus","On campus","On campus","Off campus","Off campus","Off campus","Off campus","On campus","Off campus","Off campus","On campus","Off campus","On campus","On campus","Off campus","On campus","Off campus","On campus","On campus","On campus","On campus","On campus","Off campus","On campus","Off campus","On campus","Off campus","Off campus","On campus","Off campus","On campus","On campus","On campus","On campus","On campus","On campus","Off campus","On campus","On campus","On campus","Off campus","On campus","On campus","Off campus","On campus","Off campus","Off campus","Off campus","On campus","On campus","Off campus","Off campus","Off campus","On campus","Off campus","Off campus","On campus","On campus","On campus","Off campus","On campus","Off campus","On campus","On campus","On campus","On campus","On campus","On campus","On campus","Off campus","Off campus","On campus","On campus","Off campus","Off campus","On campus","On campus","On campus","Off campus","Off campus","On campus","Off campus","Off campus","Off campus","On campus","Off campus","On campus","On campus","On campus","On campus","On campus","Off campus","Off campus","On campus","On campus"],"study_method":["Cramming","Cramming","Mixed","Spaced","Mixed","Mixed","Spaced","Mixed","Cramming","Mixed","Mixed","Spaced","Cramming","Mixed","Spaced","Cramming","Spaced","Cramming","Mixed","Cramming","Mixed","Spaced","Mixed","Cramming","Mixed","Spaced","Cramming","Mixed","Cramming","Cramming","Spaced","Mixed","Spaced","Cramming","Mixed","Mixed","Mixed","Mixed","Mixed","Cramming","Mixed","Mixed","Cramming","Spaced","Cramming","Cramming","Spaced","Spaced","Mixed","Spaced","Cramming","Mixed","Mixed","Spaced","Spaced","Cramming","Mixed","Spaced","Spaced","Cramming","Spaced","Spaced","Mixed","Spaced","Spaced","Spaced","Cramming","Cramming","Spaced","Spaced","Cramming","Spaced","Spaced","Cramming","Cramming","Mixed","Mixed","Mixed","Cramming","Mixed","Mixed","Mixed","Spaced","Mixed","Spaced","Spaced","Cramming","Spaced","Mixed","Mixed","Cramming","Mixed","Cramming","Cramming","Spaced","Mixed","Cramming","Cramming","Cramming","Cramming","Cramming","Spaced","Spaced","Mixed","Spaced","Mixed","Mixed","Spaced","Mixed","Mixed","Mixed","Cramming","Cramming","Mixed","Spaced","Mixed","Spaced","Cramming","Mixed","Cramming","Mixed","Cramming","Spaced","Mixed","Cramming","Mixed","Cramming","Spaced","Cramming","Spaced","Cramming","Cramming","Spaced","Cramming","Cramming","Spaced","Cramming","Mixed","Cramming","Mixed","Cramming","Cramming","Spaced","Mixed","Mixed","Cramming","Cramming","Spaced","Mixed","Cramming","Cramming","Mixed","Spaced","Cramming","Mixed","Cramming","Mixed","Cramming","Spaced","Mixed","Spaced","Spaced","Mixed"],"sleep_hours":[8.1,6.6,5.6,7.2,6.2,5.2,6.7,7.4,7.8,6.5,8.2,6.8,6.3,7.3,6.8,6.2,8.2,6.5,7.2,7.0,7.9,9.3,7.8,null,7.6,7.3,9.6,8.5,7.1,5.5,8.1,9.2,6.4,6.9,5.3,6.2,6.8,7.6,7.5,7.0,8.0,5.7,8.2,5.3,7.2,8.6,7.1,7.6,6.8,6.0,7.0,8.5,6.5,7.0,6.9,7.4,5.7,7.8,7.3,6.5,6.9,4.5,7.2,5.4,6.3,5.8,7.2,5.0,6.2,8.4,7.2,6.5,7.5,6.5,6.9,6.6,8.5,6.9,6.2,6.5,6.2,6.9,8.3,6.6,6.1,6.1,8.2,5.2,6.6,8.6,7.0,9.7,9.0,6.5,7.1,7.1,6.3,7.5,9.5,5.6,7.1,8.0,6.4,7.3,7.0,7.8,7.0,8.5,8.1,8.0,5.5,6.8,6.1,5.9,8.5,5.1,8.5,7.6,7.2,8.4,6.9,6.7,7.2,6.4,7.5,7.9,5.8,6.7,6.4,7.0,8.2,5.8,7.4,6.2,6.4,5.8,4.9,7.7,8.9,6.0,6.1,null,6.2,8.2,7.9,5.9,6.9,7.6,8.7,8.8,7.5,6.5,5.1,6.2,6.5,7.2,7.2,5.9,8.5,8.5,7.9,7.6,6.3],"gpa":[3.27,2.66,2.84,2.65,3.23,3.15,3.16,2.42,3.24,1.96,2.62,1.94,2.72,3.56,3.9,2.54,3.08,2.87,3.05,2.98,2.9,3.94,3.12,2.38,3.61,2.94,3.32,3.09,2.56,3.13,2.85,3.74,3.45,2.47,2.59,2.95,2.59,2.94,2.85,2.03,3.62,3.41,3.88,2.77,3.27,3.78,2.5,3.83,2.6,2.1,3.0,3.47,3.65,3.96,3.22,4.0,2.43,3.08,2.74,2.88,3.33,2.48,3.06,2.91,2.31,3.55,3.1,2.84,2.71,4.0,3.39,3.47,4.0,3.37,2.74,3.13,3.38,3.24,3.32,2.86,3.25,2.95,3.35,2.65,2.5,3.28,3.86,2.74,3.48,2.89,3.44,3.31,3.39,3.1,2.99,3.22,2.9,3.02,2.67,2.86,2.32,3.12,null,2.64,3.18,2.83,2.29,3.81,3.66,3.16,2.5,3.19,2.95,2.61,3.69,3.44,2.89,3.99,3.11,3.16,2.82,2.95,3.58,2.53,2.42,2.35,2.57,3.75,2.95,2.86,2.91,2.86,3.28,3.13,2.72,2.65,1.9,2.59,3.05,3.28,2.12,2.06,2.89,3.45,2.9,3.14,2.41,2.32,2.53,2.81,3.06,2.56,2.67,3.14,3.12,2.64,2.52,2.79,2.54,3.45,3.06,3.09,3.04],"exam_score":[79.0,50.0,77.0,62.0,84.0,49.0,70.0,65.0,53.0,51.0,73.0,59.0,58.0,71.0,83.0,73.0,82.0,62.0,59.0,56.0,78.0,78.0,60.0,55.0,78.0,76.0,75.0,91.0,62.0,57.0,76.0,72.0,61.0,77.0,52.0,68.0,61.0,56.0,74.0,47.0,76.0,67.0,76.0,74.0,62.0,56.0,52.0,85.0,61.0,67.0,62.0,65.0,73.0,99.0,100.0,82.0,52.0,79.0,60.0,57.0,55.0,59.0,67.0,68.0,65.0,77.0,60.0,55.0,71.0,81.0,68.0,75.0,92.0,62.0,64.0,56.0,77.0,58.0,55.0,57.0,84.0,85.0,83.0,47.0,78.0,78.0,65.0,68.0,62.0,61.0,68.0,59.0,75.0,94.0,75.0,79.0,81.0,61.0,69.0,52.0,45.0,74.0,72.0,58.0,64.0,55.0,50.0,77.0,63.0,89.0,61.0,71.0,66.0,70.0,96.0,83.0,61.0,69.0,68.0,61.0,69.0,65.0,85.0,57.0,61.0,67.0,64.0,59.0,70.0,78.0,58.0,47.0,71.0,75.0,60.0,61.0,42.0,67.0,62.0,58.0,48.0,52.0,80.0,71.0,61.0,73.0,59.0,69.0,64.0,47.0,57.0,70.0,56.0,63.0,67.0,57.0,79.0,63.0,76.0,54.0,71.0,70.0,47.0],"screen_hours":[4.7,4.9,7.2,8.6,2.3,7.9,7.6,5.8,2.5,6.6,4.3,14.0,4.7,3.6,4.1,3.4,2.5,7.4,8.3,3.9,5.7,4.7,3.1,7.3,3.9,5.0,5.0,3.2,2.2,4.4,7.4,7.0,5.4,4.4,4.5,2.5,3.6,4.0,5.0,4.5,6.2,4.8,4.6,4.9,6.7,6.6,8.3,6.4,5.5,7.8,5.2,6.3,7.5,2.6,3.7,2.9,10.2,3.4,3.8,10.5,5.2,7.4,14.0,6.1,6.6,3.4,5.1,7.1,11.8,2.1,3.2,6.0,3.8,4.8,4.5,11.8,5.4,null,6.9,8.4,4.4,3.5,3.0,4.6,6.0,7.4,5.6,6.1,9.2,7.6,6.1,3.2,4.5,8.0,2.8,7.4,5.7,4.4,6.5,6.7,7.9,2.7,2.8,5.4,2.9,3.6,5.1,6.8,3.0,4.0,6.5,5.2,6.5,6.8,3.8,7.4,5.0,4.5,5.9,4.5,7.7,4.7,7.1,8.0,7.9,3.6,5.6,3.2,4.7,3.8,7.1,9.6,11.1,4.7,4.9,4.9,9.5,9.1,6.0,5.6,6.6,7.0,5.6,6.1,4.8,2.5,7.1,6.9,3.6,3.3,3.7,4.6,8.9,4.6,8.2,4.8,5.2,5.9,8.4,5.0,4.8,6.4,5.1],"stress_wk1":[5.9,2.2,2.4,6.3,3.9,2.1,3.7,2.6,4.6,3.0,7.0,7.3,5.3,2.5,4.3,2.7,6.3,7.3,2.7,4.0,3.0,2.7,4.7,4.9,3.2,6.2,2.1,2.9,7.1,5.9,6.7,5.9,4.7,2.9,4.3,6.1,3.6,6.4,6.2,7.8,3.6,7.2,3.7,6.9,4.3,5.3,7.1,3.7,5.3,4.4,3.8,3.1,8.3,7.8,3.4,4.4,3.9,2.2,4.6,5.9,5.5,6.7,2.8,5.8,6.3,4.5,3.4,3.7,4.3,4.7,6.0,3.0,2.1,3.8,4.5,4.6,5.0,7.4,4.1,3.3,5.5,8.0,4.6,3.9,8.1,4.4,3.7,4.1,3.6,2.9,1.5,4.6,3.8,7.2,9.2,4.6,8.5,3.9,4.7,3.7,3.9,5.6,5.7,5.6,3.2,6.0,5.8,4.2,3.2,2.4,2.8,3.9,6.2,4.2,5.1,6.5,5.6,3.0,3.0,1.7,6.1,4.2,4.6,6.3,3.7,3.3,7.0,1.8,4.1,7.6,1.6,6.7,5.9,3.9,3.5,7.3,3.3,4.5,4.0,5.4,6.0,6.8,0.3,3.6,3.9,8.9,5.5,1.7,3.3,6.1,2.3,1.8,4.0,5.2,6.4,4.3,4.1,6.2,3.9,1.2,3.2,5.7,8.7],"stress_wk6":[9.0,4.3,3.9,4.1,4.9,3.2,4.3,4.7,2.7,4.0,5.2,7.2,5.8,5.1,7.8,5.4,5.5,4.0,1.9,5.8,3.7,4.0,4.3,5.8,4.9,5.5,4.3,0.0,4.3,4.7,6.7,5.3,4.0,6.7,8.4,5.5,5.4,5.3,4.4,5.0,4.2,4.9,6.9,7.4,5.0,6.2,7.9,3.9,5.6,4.5,3.2,5.2,5.8,5.9,5.6,2.5,7.6,4.2,null,5.4,4.7,7.5,2.3,7.1,4.1,6.9,4.3,6.3,4.8,4.0,6.7,6.3,4.3,1.6,6.5,7.4,4.0,9.3,3.5,4.8,4.1,7.2,2.9,4.1,8.3,6.2,3.8,6.2,4.2,4.9,2.6,3.4,4.5,8.2,7.5,2.3,5.4,6.9,3.9,6.5,4.8,4.8,6.5,4.4,2.0,2.5,4.0,0.4,5.5,1.3,4.9,6.5,8.7,3.9,4.1,7.9,5.1,1.3,5.5,3.4,6.7,6.1,6.0,1.4,4.4,3.3,5.7,4.3,4.6,4.6,5.2,5.6,4.9,10.0,4.0,6.0,6.2,4.8,2.8,7.3,5.5,4.5,1.5,4.0,3.8,8.8,6.3,8.0,6.9,3.2,2.8,2.8,9.1,4.3,3.9,6.7,6.2,2.7,4.4,2.3,6.8,7.5,5.1],"stress_wk12":[4.3,7.0,5.5,5.8,7.0,5.6,7.9,4.0,4.9,4.9,6.5,9.1,null,2.8,7.2,7.7,8.2,5.3,4.9,5.1,5.8,5.8,5.1,5.1,7.7,5.7,5.9,2.7,6.5,7.8,8.0,7.6,3.6,5.6,9.8,8.9,6.0,8.4,8.4,6.9,5.4,10.0,6.7,9.4,6.5,6.4,6.4,4.9,4.9,4.4,6.8,7.1,8.5,8.2,4.5,5.3,7.7,8.3,4.2,5.5,4.6,null,3.9,7.6,9.4,7.1,2.1,8.4,8.4,6.9,5.7,8.7,7.6,4.1,4.5,8.2,7.1,8.1,5.1,7.1,5.5,8.8,2.9,4.3,6.7,4.3,5.0,5.1,7.3,4.8,5.9,4.5,5.0,9.4,9.1,4.6,null,5.8,6.1,4.5,6.2,7.8,7.3,5.6,3.1,3.2,6.2,2.3,6.4,4.0,6.6,6.6,7.6,6.9,8.1,10.0,7.1,5.4,5.4,6.8,10.0,2.7,5.8,8.8,7.2,7.7,6.9,6.7,5.6,8.9,7.5,7.9,7.6,6.3,4.0,7.9,9.3,4.5,3.3,7.3,7.5,8.4,4.8,7.5,3.0,7.8,6.8,5.8,4.6,null,3.5,4.3,5.9,4.3,6.5,7.0,5.9,5.2,7.1,3.2,7.1,5.3,8.1],"student_id":["S001","S002","S003","S004","S005","S006","S007","S008","S009","S010","S011","S012","S013","S014","S015","S016","S017","S018","S019","S020","S021","S022","S023","S024","S025","S026","S027","S028","S029","S030","S031","S032","S033","S034","S035","S036","S037","S038","S039","S040","S041","S042","S043","S044","S045","S046","S047","S048","S049","S050","S051","S052","S053","S054","S055","S056","S057","S058","S059","S060","S061","S062","S063","S064","S065","S066","S067","S068","S069","S070","S071","S072","S073","S074","S075","S076","S077","S078","S079","S080","S081","S082","S083","S084","S085","S086","S087","S088","S089","S090","S091","S092","S093","S094","S095","S096","S097","S098","S099","S100","S101","S102","S103","S104","S105","S106","S107","S108","S109","S110","S111","S112","S113","S114","S115","S116","S117","S118","S119","S120","S121","S122","S123","S124","S125","S126","S127","S128","S129","S130","S131","S132","S133","S134","S135","S136","S137","S138","S139","S140","S141","S142","S143","S144","S145","S146","S147","S148","S149","S150","S151","S152","S153","S154","S155","S156","S157","S158","S159","S160","S161","S162","S163"]}))
-function connectCourse({chapters,themes,lessons,esc,explainSteps,practiceLabs,studies}){
+function connectCourse({chapters,themes,lessons,esc,explainSteps,practiceLabs,studies,cross,years,tden,norm,chiDen,studentRows}){
  const active=new Map(),notes=new Map()
  const headings={"1.1": "Definitions of Statistics, Probability, and Key Terms", "1.2": "Data, Sampling, and Variation in Data and Sampling", "1.3": "Frequency, Frequency Tables, and Levels of Measurement", "1.4": "Experimental Design and Ethics", "1.5": "Data Collection Experiment", "1.6": "Sampling Experiment", "2.1": "Stem-and-Leaf Graphs (Stemplots), Line Graphs, and Bar Graphs", "2.2": "Histograms, Frequency Polygons, and Time Series Graphs", "2.3": "Measures of the Location of the Data", "2.4": "Box Plots", "2.5": "Measures of the Center of the Data", "2.6": "Skewness and the Mean, Median, and Mode", "2.7": "Measures of the Spread of the Data", "2.8": "Descriptive Statistics", "3.1": "Terminology", "3.2": "Independent and Mutually Exclusive Events", "3.3": "Two Basic Rules of Probability", "3.4": "Contingency Tables", "3.5": "Tree and Venn Diagrams", "3.6": "Probability Topics", "4.1": "Probability Distribution Function (PDF) for a Discrete Random Variable", "4.2": "Mean or Expected Value and Standard Deviation", "4.3": "Binomial Distribution", "4.4": "Geometric Distribution", "4.5": "Hypergeometric Distribution", "4.6": "Poisson Distribution", "4.7": "Discrete Distribution (Playing Card Experiment)", "4.8": "Discrete Distribution (Dice Experiment Using Three Regular Dice)", "5.1": "Continuous Probability Functions", "5.2": "The Uniform Distribution", "5.3": "The Exponential Distribution", "5.4": "Continuous Distribution", "6.1": "The Standard Normal Distribution", "6.2": "Using the Normal Distribution", "6.3": "Normal Distribution (Lap Times)", "6.4": "Normal Distribution (Pinkie Length)", "7.1": "The Central Limit Theorem for Sample Means (Averages)", "7.2": "The Central Limit Theorem for Sums", "7.3": "Using the Central Limit Theorem", "7.4": "Central Limit Theorem (Pocket Change)", "7.5": "Central Limit Theorem (Cookie Recipes)", "8.1": "A Single Population Mean using the Normal Distribution", "8.2": "A Single Population Mean using the Student t Distribution", "8.3": "A Population Proportion", "8.4": "Confidence Interval (Home Costs)", "8.5": "Confidence Interval (Place of Birth)", "8.6": "Confidence Interval (Women\u2019s Heights)", "9.1": "Null and Alternative Hypotheses", "9.2": "Outcomes and the Type I and Type II Errors", "9.3": "Probability Distribution Needed for Hypothesis Testing", "9.4": "Rare Events, the Sample, Decision and Conclusion", "9.5": "Additional Information and Full Hypothesis Test Examples", "9.6": "Hypothesis Testing of a Single Mean and Single Proportion", "10.1": "Two Population Means with Unknown Standard Deviations", "10.2": "Two Population Means with Known Standard Deviations", "10.3": "Comparing Two Independent Population Proportions", "10.4": "Matched or Paired Samples", "10.5": "Hypothesis Testing for Two Means and Two Proportions", "11.1": "Facts About the Chi-Square Distribution", "11.2": "Goodness-of-Fit Test", "11.3": "Test of Independence", "11.4": "Test for Homogeneity", "11.5": "Comparison of the Chi-Square Tests", "11.6": "Test of a Single Variance", "11.7": "Lab 1: Chi-Square Goodness-of-Fit", "11.8": "Lab 2: Chi-Square Test of Independence", "12.1": "Linear Equations", "12.2": "Scatter Plots", "12.3": "The Regression Equation", "12.4": "Testing the Significance of the Correlation Coefficient", "12.5": "Prediction", "12.6": "Outliers", "12.7": "Regression (Distance from School)", "12.8": "Regression (Textbook Cost)", "12.9": "Regression (Fuel Efficiency)", "13.1": "One-Way ANOVA", "13.2": "The F Distribution and the F-Ratio", "13.3": "Facts About the F Distribution", "13.4": "Test of Two Variances", "13.5": "Lab: One-Way ANOVA"}
  const compareSections=['12.2','12.3','12.4','12.5']
@@ -9321,16 +9359,18 @@ function connectCourse({chapters,themes,lessons,esc,explainSteps,practiceLabs,st
  const printLink=(a='lab',name='Print lab')=>action(a,name,'print','quiet')
  const goFocus=selector=>{const target=find(selector);if(target)target.focus({preventScroll:true})}
  const mode=t=>{
-  tab=t;panel.hidden=t==='guides';top.hidden=t==='study';filters.hidden=content.hidden=t!=='guides'
-  card.classList.toggle('pa-big',t!=='guides')
+  if(t==='guides')libraryTitle('Chart guides')
+  else if(document.title.endsWith('Chart guides · Pandion Studio'))libraryTitle()
+  tab=t;panel.hidden=t==='guides';top.hidden=t==='study';filters.hidden=true;content.hidden=t!=='guides'
+  card.classList.add('pa-big')
   card.classList.toggle('pa-studying',t==='study')
   for(const b of tabsRow.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.do===t))
-  query.placeholder=t==='investigations'?'Search investigations':t==='guides'?'Search chart guides':'Search all 80 sections'
+  query.placeholder=t==='investigations'?'Search investigations':t==='guides'?'Search chart guides':'Search the textbook'
   query.setAttribute('aria-label',query.placeholder)
   welcome.setAttribute('aria-labelledby',t==='study'?'pa-title':'lib-title')
   card.scrollTop=0
  }
- const guides=(value='')=>{mode('guides');current=null;panel.replaceChildren();query.value=value;which=0;paint()}
+ const guides=(value='',enabled=0)=>{mode('guides');current=null;fromGuide=null;panel.replaceChildren();query.value=value;which=enabled;paint()}
  let fromGuide=null
  function practice(guide){
   const id=practiceFor[guide]
@@ -9347,7 +9387,7 @@ function connectCourse({chapters,themes,lessons,esc,explainSteps,practiceLabs,st
   return '<div class="pa-art" aria-hidden="true">'+d+'</div>'
  }
  function item(l){
-  return '<button type="button" class="pa-item" data-section="'+l.id+'"><span class="pa-id">'+(l.practice?'Guide':l.id)+'</span><span class="pa-name"><b>'+esc(l.title)+'</b><span>'+esc(l.q)+'</span></span>'+
+  return '<button type="button" class="pa-item" data-section="'+l.id+'"><span class="pa-id">'+(l.practice?'Guide':l.id)+'</span><span class="pa-name"><b>'+esc(l.title)+'</b><span>'+esc(reader.question(l))+'</span></span>'+
     (lastId===l.id?'<span class="pa-last">Last opened</span>':'')+glyph('right')+'</button>'
  }
  // Navigation and vocabulary shared by the three library views.
@@ -9369,7 +9409,8 @@ const aliases={
 const words=t=>tidyKey(t.replace(/[-‐‑–]/g,' ')).replace(/['’]/g,'').replace(/[^a-z0-9.]+/g,' ').trim()
 const phrase=t=>words(t).replace(/^(?:chapter|section) (\d+(\.\d+)?)$/,'$1').split(' ').filter(w=>!['how','do','i','the','find','a','what','is','to','calculate','of','an','my','can','does','and'].includes(w)).join(' ')
 function searchLessons(raw){
- const key=phrase(raw)||words(raw)
+ const pattern=words(raw).replace(/^ch\.? *(\d+)$/, 'chapter $1').replace(/\bvs\.?(?=\s)/g,'versus')
+ const key=phrase(pattern)||pattern
  if(!key)return []
  const rank=l=>{
   if(/^\d+(\.\d+)?$/.test(key))return (key.includes('.')?l.id===key:l.chapter===+key&&!l.practice)?1:0
@@ -9385,10 +9426,7 @@ function searchLessons(raw){
  }
  return lessons.concat(practiceLabs).map(l=>[l,rank(l)]).filter(x=>x[1]).sort((a,b)=>b[1]-a[1]).map(x=>x[0])
 }
-function starter(){
- return '<button type="button" class="st-start" data-quick="2.5">Start here <span>Find the average of 12 study times</span>'+glyph('ar')+'</button>'
-}
-const tabHelp=['Learn one idea','Explore a dataset','Follow a graph']
+const tabHelp=['Learn one idea','Explore a dataset','Read a chart']
 tabsRow.querySelectorAll('button').forEach((b,i)=>{
  b.title=tabHelp[i]
  const label=document.createElement('span'),hint=document.createElement('small')
@@ -9398,16 +9436,15 @@ tabsRow.querySelectorAll('button').forEach((b,i)=>{
 function related(host,place,value){
  if(!value.trim())return
  const hits=searchLessons(value),other=dom('div','related')
- const go=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=e=>{e.stopPropagation();fn()};other.append(b)}
- if(place!=='course')for(const l of hits.slice(0,2))go('Textbook · '+(l.practice?'':l.id+' ')+l.title,()=>{fromGuide=null;query.value='';prevSearch='';study(l.id)})
+ const go=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=e=>{e.stopPropagation();fn(label)};other.append(b)}
+ if(place!=='course')for(const l of hits.slice(0,2))go('Textbook · '+(l.practice?'':l.id+' ')+l.title,item=>{if(place==='guides'){chartReader.openRelated({book:l.id},item);return}fromGuide=null;query.value='';prevSearch='';study(l.id)})
  if(place!=='guides'){
-  const set=new Set(hits.slice(0,2).map(x=>x.guide))
-  if(hits[0]?.id==='2.5')set.add('screen')
-  for(const g of catalog.filter(g=>set.has(g.id)||phrase(g.name)===phrase(value)).slice(0,2))go('Chart guide · '+g.name,()=>chooseLesson(g))
+  const options=chartReader.matches(value)
+  for(const g of options.slice(0,2))go('Chart guide · '+g.title,item=>chartReader.start(g.id,false,{place,query:value,item}))
  }
  if(place!=='investigations'){
   const match=invest.matches(value)[0]
-  if(match)go('Investigation · '+match[1].name,()=>invest.begin(match[0]))
+  if(match)go('Investigation · '+match[1].name,item=>place==='guides'?chartReader.openRelated({investigation:match[0]},item):invest.begin(match[0]))
  }
  if(!other.children.length)return
  other.insertAdjacentHTML('afterbegin','<span>Also in the library</span>')
@@ -9456,13 +9493,14 @@ function exactInputs(root){
 
 
 // Per-tab learning state stays outside project autosave, exports and the Notebook.
-const storageKey='studio-launch-rc-v1-learning-v2'
+const storageKey='studio-explain-v1-learning-v2'+(window.psReadingSample?'-reader':'')
 let storageOK=true,restore=null,booted=false
 try{
  sessionStorage.setItem(storageKey+'.probe','1');sessionStorage.removeItem(storageKey+'.probe')
- restore=JSON.parse(sessionStorage.getItem(storageKey)||'null')
+ const raw=sessionStorage.getItem(storageKey)
+ if(raw)try{restore=JSON.parse(raw)}catch{restore=null}
 }catch{storageOK=false}
-const draftLabel=()=>storageOK?'Draft in this tab · survives reload':'Temporary draft · copy before leaving'
+const draftLabel=()=>storageOK?'Kept in this tab. Copy before closing.':'Temporary. Copy before leaving.'
 const safeInt=(x,min,max,fallback=0)=>Number.isInteger(x)&&x>=min&&x<=max?x:fallback
 const cleanText=(t,max=1000)=>typeof t==='string'?t.slice(0,max):''
 function cleanValues(l,v){
@@ -9477,7 +9515,7 @@ function cleanValues(l,v){
 }
 function remember(open=!section.hidden&&!!welcome.offsetWidth){
  if(!booted||!storageOK)return
- const rec={open,chapter,lastId,tab,search:tab==='guides'?query.value:prevSearch,current:current?.id,values:[...active],notes:[...notes],lessons:simple.snapshot(),spread:spreadLesson.snapshot(),inv:invest.snapshot(),scroll:card.scrollTop}
+ const rec={open,chapter,lastId,tab,search:tab==='guides'?query.value:prevSearch,current:current?.id,reader:reader.save(),guides:chartReader.save(),values:[...active],notes:[...notes],lessons:simple.snapshot(),spread:spreadLesson.snapshot(),inv:invest.snapshot(),scroll:card.scrollTop}
  try{sessionStorage.setItem(storageKey,JSON.stringify(rec))}
  catch{storageOK=false;for(const el of panel.querySelectorAll('[data-draft]'))el.textContent=draftLabel()}
 }
@@ -9486,17 +9524,19 @@ function resumeTab(){
  if(!restore)return false
  const r=restore;restore=null
  try{
-  for(const [id,v] of r.values||[])if(lookup(id))active.set(id,cleanValues(lookup(id),v))
-  for(const [id,note] of r.notes||[])if(lookup(id))notes.set(id,cleanText(note))
-  simple.hydrate(r.lessons);spreadLesson.hydrate(r.spread);invest.hydrate(r.inv)
+  const rows=data=>Array.isArray(data)?data.filter(Array.isArray):[]
+  for(const [id,v] of rows(r.values))if(lookup(id))active.set(id,cleanValues(lookup(id),v))
+  for(const [id,note] of rows(r.notes))if(lookup(id))notes.set(id,cleanText(note))
+  chartReader.restore(r.guides);reader.restore(r.reader);simple.hydrate(r.lessons);spreadLesson.hydrate(r.spread);invest.hydrate(r.inv)
   lastId=lookup(r.lastId)?.id||''
-  chapter=safeInt(r.chapter,1,13,2)
+  chapter=safeInt(r.chapter,1,13,1)
   query.value=prevSearch=cleanText(r.search,150)
   if(!r.open){browse(prevSearch);return true}
-  if(r.tab==='study'&&lookup(r.current))study(r.current)
+  if(r.tab==='study'&&chartReader.resume(r.guides))return true
+  if(r.tab==='study'&&lookup(r.current))study(r.current,'resume')
   else if(r.tab==='study'&&invest.active())invest.resume()
   else if(r.tab==='investigations')invest.list(invest.search())
-  else if(r.tab==='guides')guides(prevSearch)
+  else if(r.tab==='guides')guides(prevSearch,safeInt(r.guides?.group,0,3))
   else browse(prevSearch)
   card.scrollTop=safeInt(r.scroll,0,1e6)
   return true
@@ -9515,8 +9555,12 @@ function markLesson(){
 window.addEventListener('popstate',()=>{
  if(!booted)return
  if(!section.hidden&&tab==='study'){
+  const back=find('.tx-lesson .tx-bar [data-tx=priorback]')
+  if(back){back.click();return}
+  if(chartReader.currentGuide()){chartReader.back();return}
+  if(chartReader.returnFromBook())return
   if(!current&&invest.active()){invest.list(invest.search());return}
-  query.value=prevSearch;browse(prevSearch,false);goFocus('.pa-item[data-section="'+lastId+'"]')
+  query.value=prevSearch;browse(prevSearch,false);reader.focusIndex()
  }else if(section.hidden&&visit?.chart===PS_SHELL.chart()&&PS_SHELL.workspace()==='chart'){
   const btn=document.querySelector('#cv-panel .sl-guide-book,#cv-panel .xp-pt-sp-book')
   if(btn?.offsetWidth)btn.click()
@@ -9533,7 +9577,7 @@ const chartTargets={
 let visit=null
 function chartAction(id){return chartTargets[id]||'See on a chart'}
 function openExample(l,stage){
- const item=catalog.find(c=>c.id===(l.id==='2.7'?'screen':l.guide)),v=l.id==='2.7'?spreadLesson.view():simple.view(l)
+ const item=catalog.find(c=>c.id===(l.id==='2.7'?'screen':l.guide)),v=reader.values(l)||(l.id==='2.7'?spreadLesson.view():simple.view(l))
  const info={
   '2.2':'Each bar now counts students by daily screen time, in hours.',
   '2.3':'Here the quartiles describe daily screen time in hours.',
@@ -9553,7 +9597,7 @@ function openExample(l,stage){
   twoway:'These are the observed groups, with their actual sizes and gaps.',
   repeated:'Each line follows a student in the survey. The six-person example stays in the lesson.'
  }
- visit={id:item.id,chart:null,topic:l.id,info:info[l.id],scroll:card.scrollTop,search:prevSearch,
+ visit={id:item.id,reading:!!reader.values(l),chart:null,topic:l.id,info:info[l.id],scroll:card.scrollTop,search:prevSearch,
   apply(state,key){
    this.chart=PS_SHELL.project.charts.find(c=>c.name===item.chart)
    if(l.id==='12.2'||l.id==='12.4'){
@@ -9588,14 +9632,24 @@ function openExample(l,stage){
   let ch=chapter
   const key=tidyKey(search),list=key?searchLessons(search):unit(ch)
   const nav=chapters.map((t,i)=>i?'<button type="button" class="pa-ch" data-ch="'+i+'" '+(i===ch&&!key?'aria-current="true"':'')+'><span>'+chip(i)+'</span>'+esc(t)+'</button>':'').join('')
+  const select='<label class="tx-select"><span>Chapter</span><select aria-label="Choose a chapter">'+
+   (key?'<option value="" selected>Browse chapters</option>':'')+
+   chapters.map((t,i)=>i?'<option value="'+i+'" '+(i===ch&&!key?'selected':'')+'>'+i+'. '+esc(t)+'</option>':'').join('')+'</select></label>'
+  const first=list[0],resume=lookup(lastId),canResume=resume&&!resumeActivity
+  const near=canResume&&resume.chapter===ch,begin=near?resume:first
+  const resumeLink=resume&&!near?'<button type="button" class="pa-resume" '+(resumeActivity?'data-resume':'data-section')+'="'+lastId+'"><b>Resume '+(resume.practice?'example':lastId)+'</b><span>'+esc(resume.title)+'</span>'+glyph('ar')+'</button>':''
+  const intro=ch===1&&!lastId?'Statistics helps us answer questions with data. Try one change and see what happens.':reader.chapters[ch]
   const cover=key?'<div class="pa-search-results"><h2>'+list.length+' matching '+(list.length===1?'section':'sections')+'</h2>'+action('clear','Clear search','close','quiet')+'</div>':
-   '<div class="pa-cover"><div><div class="pa-meta">Chapter '+ch+' &nbsp;·&nbsp; '+list.length+' sections</div><h2>'+esc(chapters[ch])+'</h2><p>'+themes[ch]+'</p>'+(ch===2?starter():'')+'</div>'+smallPlot(ch)+'</div>'
-  const next=lookup(lastId)
-  panel.innerHTML='<div class="pa-index"><nav aria-label="Chapters"><h2>Introductory statistics</h2>'+nav+
-  (next?'<button type="button" class="pa-resume" '+(resumeActivity?'data-resume':'data-section')+'="'+lastId+'"><b>'+(resumeActivity&&activityTitle(lastId)==='Review'?'Review ':'Resume ')+(next.practice?'example':lastId)+'</b><span>'+esc(next.title)+'</span>'+glyph('ar')+'</button>':'')+'</nav>'+
-   '<div class="pa-chapter">'+cover+(!key?'<div class="pa-tbar"><div><h3>Explore this chapter</h3><span class="ga-invite">Choose a topic to explore it and practice.</span></div>'+printLink('chapter','Print chapter labs')+'</div>':'')+
-   list.map(l=>'<div class="ga-row">'+item(l)+'</div>').join('')+(!list.length?'<p class="pa-hint">Try a chapter number or a topic such as sampling, correlation or confidence.</p>':'')+
+    '<div class="pa-cover tx-cover"><div><div class="pa-meta">Chapter '+ch+' &nbsp;·&nbsp; '+list.length+' sections</div><h2>'+esc(chapters[ch])+'</h2><p>'+esc(intro)+'</p>'+
+    '<button type="button" class="st-start" data-quick="'+begin.id+'">'+(near?'Continue':ch===1?'Start here':'Start chapter')+'<span>'+(!begin.practice?begin.id+' &nbsp;':'')+esc(begin.title)+'</span>'+glyph('ar')+'</button></div>'+smallPlot(ch)+'</div>'
+  panel.innerHTML='<div class="pa-index tx-index"><nav aria-label="Chapters"><h2>Introductory statistics</h2>'+nav+select+resumeLink+'</nav>'+
+   '<div class="pa-chapter">'+cover+(!key?'<div class="pa-tbar"><h3>In this chapter</h3>'+printLink('chapter','Print chapter worksheets')+'</div>':'')+
+   list.map(l=>'<div class="ga-row">'+item(l)+'</div>').join('')+(!list.length?'<p class="pa-hint">Try a section number like 2.5 or a word like average. You can also choose a chapter.</p>':'')+
    '<div class="pa-credit">Companion to <cite>Introductory Statistics 2e</cite> · OpenStax &nbsp; '+action('about','About this course','','link')+'</div></div></div>'
+  find('.tx-select select').onchange=e=>{
+   if(!e.target.value)return
+   chapter=Number(e.target.value);query.value='';browse();goFocus('.tx-select select')
+  }
   if(!key&&ch===13){
    const more=dom('div','companions','<h3>Chart Guide companions</h3>'+practiceLabs.map(item).join(''))
    find('.pa-credit').before(more)
@@ -9955,7 +10009,7 @@ const spreadLesson=(()=>{
   const returning=visit?.topic===id&&visit.chart===PS_SHELL.chart()
   prevSearch=returning?visit.search:''
   if(!returning)state.page=0
-  study(id)
+  study(id,'linked',button)
   if(returning)card.scrollTop=visit.scroll
  }
  function report(){
@@ -9975,7 +10029,7 @@ const spreadLesson=(()=>{
   function render(target){
    const practicing=drill()
    root.classList.toggle('sp-practice',practicing)
-   root.innerHTML='<div class="pa-tools">'+action('index','Textbook','left','quiet')+
+   root.innerHTML='<div class="pa-tools">'+(reader.backToReader(id)||action('index','Textbook','left','quiet'))+
     '<span class="pa-divider"></span><span class="pa-breadcrumb">2.7 &nbsp;·&nbsp; Descriptive statistics</span><span class="pa-grow"></span>'+
     act('chart',glyph('ruler')+(source?'Back to chart':chartAction(id)),'pa-btn','title="Screen time · Open the Spread step in Chart Guides"')+
     '<details class="sp-menu"><summary aria-label="Copy and print" title="Copy and print">'+menuIcon+'</summary><div>'+
@@ -11734,7 +11788,7 @@ const simple=(()=>{
   if(!returning&&saved.has(id))saved.get(id).page=0
   origin={id,b,offset:$('#ps-settings-panel').scrollTop}
   fromGuide=null;prevSearch=returning?visit.search:''
-  study(id)
+  study(id,'linked',b)
   if(returning)card.scrollTop=visit.scroll
  }
  function back(){
@@ -11805,7 +11859,7 @@ const simple=(()=>{
    card.scrollTop+=Math.min(first.getBoundingClientRect().top-min,Math.max(0,end.getBoundingClientRect().bottom-max))
   }
   function tools(){
-   const index=action('index',fromGuide?'Chart guides':'Textbook','left','quiet')
+   const index=reader.backToReader(id)||action('index',fromGuide?'Chart guides':'Textbook','left','quiet')
    const menu=act('copy',glyph('copy')+(state.page===3?'Copy reflection':state.page?'Copy this question':'Copy result'))+act('print',glyph('print')+(state.page===3?'Print example and reflection':state.page?'Print original lesson worksheet':'Print worksheet'))+
     (id==='12.2'||id==='12.4'?act('reader',glyph('book')+'Explore Pearson’s r'):'')+
     (['10.1','10.4','10.5'].includes(id)?act('design',glyph('lab')+'Same graph, different study'):'')+
@@ -12115,7 +12169,2338 @@ const simple=(()=>{
   })
   goFocus('#pa-title')
  }
- function study(id){
+// A first reading shares the course's worked examples and numerical engine.
+// One small experiment per topic, followed by an independent transfer question.
+// Changing an example never writes data or replaces a student's free-form lab.
+const reader=(()=>{
+ const content={"1.1":{"key":"seed","options":[1.0,2.0,3.0],"previous":"","question":"Can 16 students tell us about a class of 163?","intro":"The whole class is our *population*. The 16 students we pick are a *sample*. Their average is the score each would get if they shared their points equally.","picture":["One square per student","The 16 filled squares are the students picked this time. Each empty square is still part of the class."],"metrics":["Sample average","{m1}","Class average","{m2}"],"prompt":"Select Group B. Which average changes when we pick a new group of 16?","labels":["Group A","Group B","Group C"],"observations":["This group averages {m1} points. That’s higher than the class average. We can check because we know all 163 scores.","The sample average fell to {m1}. The class average stayed at {m2}. A different group of 16 gave us a closer estimate.","This time the sample average is {m1}, below the class average of {m2}. Even a fair draw can miss in either direction."],"how":"To find the average, or *mean*, add the 16 scores and divide by 16. Here {total} ÷ 16 is about {m1} points. The class average always uses all 163 scores.","reflect":["Why can two samples give different answers about the same class?","The two groups can include different students. Their averages can differ even though the class and its average stay the same."],"check":["A librarian wants the average length of all 240 visits on Monday. She times 30 visits chosen at random.","Which visits are the population for her question?"],"answers":[["All 240 Monday visits","Her question covers every visit that Monday. The 30 timed visits are her sample."],["The 30 visits she timed","Those visits give the estimate. Whose time is she trying to estimate?"],["Every visit this year","Check the time period. Her question covers just one Monday."]],"focus":"Which average changes when we pick a new group of 16?","objective":"Distinguish the group of interest from the people measured.","context":"Each student has an exam score. Score is a *variable* because it can differ from student to student. The recorded scores are our *data*. The average for a sample is a *statistic*. We can use it to estimate the class average, a *parameter*. In a real survey we usually don’t have everyone’s answers to check against."},"1.2":{"key":"method","options":[0.0,3.0,2.0],"previous":"1.1","question":"Who gets left out of a survey?","intro":"We want to hear from students who live on campus and students who live elsewhere. The *sampling method* is the rule we use to pick people.","picture":["16 students from the same class","Each filled shape represents a selected student. Empty squares show the rest of the class."],"metrics":["On campus","{s1}","Off campus","{off}"],"prompt":"Select Campus only. Can anyone who lives off campus get picked?","labels":["Random","Campus only","By year"],"observations":["Everyone had a chance. This draw includes people from both places. A different random draw could give a different mix.","All 16 live on campus. A rule that excludes commuters can keep pushing our estimate in one direction. That’s *bias*.","We picked four students at random from each year. That guarantees a voice for each year, but the two residence counts could vary."],"how":"Each time, subtract {s1} campus residents from 16 to get {off} off campus. Even a balanced count cannot tell you whether the selection rule was fair. Check who could be chosen.","reflect":["When could 16 interviews tell us more than 100?","Picking at random from the whole class can include people we would miss by only interviewing people in the same building."],"check":["A driver wants opinions from riders on two separate bus routes. Interviews only happen on route A.","How could the driver hear from both routes?"],"answers":[["Pick riders at random on each route","Both sets of riders get a chance to describe their trips. The selection rule fixes the gap."],["Interview more riders on route A","Could someone who only uses route B ever be interviewed?"],["Interview each rider on A twice","A second answer from the same person still leaves one route unheard."]],"focus":"Does everyone in the class have a chance to be picked?","objective":"Spot a group a survey rule leaves out.","context":"To learn about bus riders, ask who could get into the survey. A poll at a single morning stop can miss every afternoon rider, even if hundreds respond."},"1.3":{"key":"what","options":[0.0,1.0,2.0],"previous":"1.1","question":"What does “45 students” tell us?","intro":"A *frequency* counts people in a group. A *percentage* tells us how many that would be out of every 100. We have 163 students in four school years.","picture":["Students by school year","Read the label under each bar. In the running total, each bar also includes all earlier years."],"metrics":["First-year students","{m1}","Share of all students","{m2}"],"prompt":"Select Percent. Does the first bar still represent 45 students?","labels":["Counts","Percent","Running total"],"observations":["The first bar counts 45 first-year students. A count alone leaves out the size of the whole class.","Those 45 students are about 28 out of every 100. The numbers on the bars changed units. The students stayed put.","The last bar reaches 100% because it includes all four years. A running total is useful here because the years have a natural order."],"how":"Divide 45 by 163 and multiply by 100 to get about 27.6%. Count each person once. Categories like residence have no natural first or last place, so adding them in order would be arbitrary.","reflect":["Why give a percentage alongside a count?","A percentage tells me the size of the group relative to everyone who could be counted."],"check":["Last year 10 of 50 students cycled to school. This year 10 of 100 students cycle.","What happened to the percentage who cycle?"],"answers":[["It fell from 20% to 10%","The same 10 cyclists make up a smaller share when there are twice as many students."],["It stayed the same","The number of cyclists stayed at 10. What happened to the number of all students?"],["It doubled","Twice as many people attend. Did twice as many people ride a bike?"]],"focus":"How does the first bar describe the same students in different ways?","objective":"Distinguish a count, a percentage and a running total.","context":"Residence gives names with no natural order (*nominal*). School years have an order (*ordinal*), so a running total makes sense. With numbers, Celsius temperatures have meaningful intervals (*interval*). Hours slept also have a true zero, so twice as long has meaning (*ratio*)."},"1.4":{"key":"design","options":[0.0,1.0,2.0],"previous":"1.1","question":"Did one study group get a head start?","intro":"Forty volunteers are about to try two ways of studying. These are their average scores *before* anyone tries either method.","picture":["Starting scores out of 100","The bars compare the two groups before teaching starts. A taller bar means a higher starting average."],"metrics":["Usual group","{m0}","New group","{m1}"],"prompt":"Select Chance to assign groups at random. Did the gap shrink?","labels":["Students choose","Chance","By level"],"observations":["The students with higher starting scores all chose the new method. A later lead could reflect what they knew at the start.","Chance assigned the methods. This time the gap shrank from 20 points to 1.50. A random draw can still leave a large gap.","We assigned methods at random within each starting level. Each group gets ten higher and ten lower scorers. Grouping by level first is called *blocking*."],"how":"New group minus usual group gives {m1} − {m0} = {m2} points. The sign tells you who started ahead. Participation should be voluntary, assignment fair and individual scores private.","reflect":["Why measure students before trying a new method?","A starting gap could explain a later difference. Assigning methods by chance helps separate the effect of a method from differences between students."],"check":["Volunteers can choose a tutoring app. Nearly all experienced readers choose it. They read faster at the end.","What makes it hard to credit the app?"],"answers":[["The app group may have started faster","Experience could influence both the choice to use the app and reading speed. We need a fair comparison."],["The volunteers gave consent","Consent protects people. Which difference between the groups could also affect speed?"],["Reading speed is a number","A number can be a useful measure. Think about how the two groups formed."]],"focus":"How similar are the two groups before the study begins?","objective":"Identify a competing explanation for a result.","context":"Students using the usual method are our *control group*. Picking people at random helps us describe a population. Assigning volunteers to methods at random helps us study cause and effect."},"1.5":{"key":"shift","options":[2.0,0.0,-2.0],"previous":"","question":"Can a ruler make an object seem to grow?","intro":"We measure eight unchanged objects twice. A *pair* is two readings of the same object. The second ruler may add or subtract the same amount each time.","picture":["Two lengths per object","Each row is one object. A square sits inside a circle when the two readings agree. Farther right means longer."],"metrics":["First pair’s change","{s1}","Average change","{s2}"],"prompt":"Select No shift. Do the marks in each pair line up?","labels":["Add 2 cm","No shift","Subtract 2 cm"],"observations":["Every second reading is higher. The extra length comes from the ruler even though the objects stayed the same.","The average change is zero. Some pairs still differ by half a centimeter because small reading errors cancel out.","The second readings now look too short. Repeating a measurement with the same faulty ruler cannot fix a consistent error."],"how":"Subtract each first reading from its partner. Add the eight differences and divide by eight. The average is {s2}. Moving every second mark the same distance leaves the differences just as spread out.","reflect":["Why can repeated measurements agree and still be wrong?","If a ruler adds the same extra length every time, the readings can agree closely and still be too high."],"check":["A scale reads 102 grams three times for a sealed 100-gram weight.","What should we check first?"],"answers":[["Whether the scale adds 2 grams","Each reading is 2 grams high. Repeating the same error gives consistent readings with the wrong result."],["Whether averaging the readings gives 100","Sharing three identical readings equally returns the same reading. How far is that from the known weight?"],["Whether the weight grew each time","All three readings are identical. What could explain a steady gap from the known weight?"]],"focus":"Do the marks in each pair line up? Look for a pattern.","objective":"Separate a consistent measurement error from small random differences.","context":"Measure something of known length to check a ruler. Agreement across several tries tells you about consistency. Agreement with the known length tells you about accuracy."},"1.6":{"key":"size","options":[0.0,1.0,2.0],"previous":"1.1","question":"How much can a sample average wander?","intro":"We picked a random group of students and averaged their exam scores. The group’s size is the *sample size*. We repeated this 120 times. Each dot shows one group’s average.","picture":["120 groups from one class","The line marks the whole class average. A narrower pile means the group averages agree more closely."],"metrics":["Students per group","{m0}","Spread of averages","{m2} points"],"prompt":"Select 32 students. Do the dots bunch up or spread out?","labels":["8 students","16 students","32 students"],"observations":["Small groups can contain several unusually high or low scores. Their averages scatter across a wider range.","Each student now has less pull on the average. Across many samples the averages tend to move closer together.","The averages form the tightest pile here. Larger random samples usually give more consistent estimates. One sample can still miss."],"how":"Average each group separately. Then measure how far the 120 averages typically fall from their center. That spread is their standard deviation. Here it is about {m2} points.","reflect":["Why does each dot stand for a whole group?","We want to see how the answer changes from one sample to another, so each dot records one sample’s average."],"check":["Two teams repeatedly sample bus trips at random from the same large city. One averages 5 trips at a time. The other averages 50.","Whose averages will usually vary less?"],"answers":[["The team using 50 trips","An unusually long trip has less pull when its time is shared across 50 trips. Larger random samples usually give more stable averages."],["The team using 5 trips","Imagine adding a one-hour delay to one trip. Which team has fewer trips to share the extra hour?"],["Both vary equally because the city is the same","The city stays the same. The number of trips behind each dot changes."]],"focus":"Do the group averages bunch up or spread out?","objective":"Explain how sample size affects the consistency of estimates.","context":"Within each group we pick different students. The next group starts with the full class again. That makes the 120 dots comparable even if the same student appears in several groups."},"2.1":{"key":"view","options":[0.0,1.0],"previous":"1.3","question":"Can you still find one student’s exact score?","intro":"A *stem* holds the tens digit. A *leaf* holds the ones digit. Joining them gives a score. A bar groups several possible scores into one count.","picture":["12 exam scores","Read a stem and one leaf together. In the bar view “40s” groups all scores from 40 through 49."],"metrics":["Scores included","{m0}","{lowName}","{lowest}"],"prompt":"Find 49, then select Bars. Can you still read that exact score?","labels":["Stems and leaves","Bars"],"observations":["Find the 4 on the left and the 9 beside it. Together they say 49. Each digit on the right counts one student.","One student is in the 40s. The bar alone cannot tell you whether that student got 40 or 49. Grouping hides the ones digit."],"how":"Count the leaves one at a time or add the heights of the bars. Both totals are 12. Connecting counts with a line can show a pattern when the groups have a meaningful order.","reflect":["When might you keep the stems and leaves?","I would keep them if I needed the exact scores later. Bars are quicker for comparing the sizes of groups."],"check":["One bar says six people read between one and five books. All you have is the bar.","What do you know for sure?"],"answers":[["Six people were in this group","The bar keeps the count. Different mixes of reading amounts could lead to the same count."],["Someone read exactly five books","Five is the last value allowed in the group. Does a person have to land on that value?"],["The average was three books","Three is the middle of the possible values. What if all six read one book?"]],"focus":"Can you tell exactly what each person scored?","objective":"Read an exact score and say what grouping hides.","context":"Use stems and leaves to keep the original scores. Use bars to compare counts. Use a line to follow a sequence, such as the number of visitors each hour."},"2.2":{"key":"bins","options":[0.0,1.0,2.0],"previous":"1.3","question":"Can the same scores make taller bars?","intro":"A *histogram* groups nearby numbers into bands called bins. Each score belongs to one band. Here a bar’s height counts students in that band.","picture":["163 exam scores","The numbers above the bars count students. Each band includes its starting score and stops just before the next one."],"metrics":["Students counted","{m0}","Tallest bar","{m2} students"],"prompt":"Select 10 points. What happens to the tallest count?","labels":["5 points","10 points","20 points"],"observations":["The narrow bands show small changes in the pattern. The busiest band contains 30 students.","Each wider band now combines two neighboring bands. The highest count rises to 52 with exactly the same class.","There are fewer bars. The band from 60 up to 80 contains 97 scores. You can no longer see how they split between the 60s and the 70s."],"how":"Our bin width, or *class width*, is {m1} points. The first band starts at 40 and stops just before {edge}. Count every score in each band once. The counts always add to 163. Use equal widths when comparing counts by height.","reflect":["Why look at more than one band width?","Wide bands can hide smaller peaks. Narrow bands can make small differences look important. I would check which features survive a change of width."],"check":["A teacher combines the 60s bar with the 70s bar. They held 12 and 15 scores.","How many scores belong in the combined bar?"],"answers":[["27","The two bands contain different people. Each contributes once to the new count of 12 + 15."],["15","That keeps only the taller band. What happens to the 12 students in the other one?"],["About 14","An average would describe a typical old bar. The new bar must include every person from both."]],"focus":"What happens to the tallest count as the bars get wider?","objective":"Build a bin and explain what changes when bins widen.","context":"Joining the counts at the centers of the bands gives a *frequency polygon*. A *time series* is different. It puts time on the bottom axis, so you can follow changes from day to day."},"2.3":{"key":"p","options":[25.0,50.0,75.0],"previous":"1.3","question":"How does one score compare with the class?","intro":"Line the scores up from smallest to largest. A *percentile* is a score at a chosen position in that line. The 50th percentile is the middle, also called the median.","picture":["163 scores in order","Each dot marks one student. The line marks the score at the chosen position. Several students can share it."],"metrics":["Score at this position","{m1} points","At or below it","{m2}"],"prompt":"Select 50th. Which score is in the middle?","labels":["25th","50th","75th"],"observations":["The first quarter ends at 59 points. Several students tied there, so counting everyone up to and including 59 gives more than 25%.","Student 82 in the ordered list scored 66 points. There are 81 positions on either side.","The third quarter ends at 75 points. The middle half of the scores runs from 59 to 75 points. These two boundaries are called quartiles."],"how":"Here we use position 1 + 162 × the chosen fraction. Position {s0} gives {m1} points. Between two positions we use the corresponding fraction of the distance between their scores.","reflect":["Does the 75th percentile have to be 75 points?","It happens to be 75 points here. In another class, the score three quarters of the way along the list could be very different."],"check":["A race time of 28 minutes is at the 60th percentile. There are no ties.","How should you read that?"],"answers":[["About 60% of times are 28 minutes or less","A percentile describes where the time falls in the ordered results. A smaller time is faster in a race."],["The runner took 60 minutes","The recorded time is 28 minutes. What does the 60 describe?"],["The runner beat about 60% of the field","Finishing in fewer minutes is faster. Think about which side of 28 contains the faster runners."]],"focus":"What share of the class scored at or below this mark?","objective":"Distinguish a percentile from the percentage of points earned.","context":"Here we count steps between ordered positions. Other books and software can place a cutoff slightly differently, especially in small groups. Tied scores can share a cutoff."},"2.4":{"key":"high","options":[12.0,16.0,28.0],"previous":"2.3","question":"When does a dot fall beyond the whisker?","intro":"A *box plot* puts the middle half of the times in a box. The line inside marks the middle value, or *median*. The arms, or whiskers, reach the lowest and highest times inside the limits.","picture":["Weekly study hours for 12 students","Follow the right whisker. A time past the dashed upper limit appears as a separate dot beside the box."],"metrics":["Right whisker","{s4} h","Upper limit","{s3} h"],"prompt":"Select 16 hours. Does the right whisker follow the last dot?","labels":["12 hours","16 hours","28 hours"],"observations":["All times are within the limits. The right whisker reaches the last student at 12 hours.","Sixteen crosses the upper limit. The whisker ends at 10, the largest remaining time inside. Check what happened before deciding whether to keep 16.","The dot travels farther away. The middle half stays in place, so the limit and the whisker stay put."],"how":"The box runs from 4 to 8.25 hours. Its width is 4.25. Add one and a half widths to the upper edge to get 8.25 + 1.5 × 4.25 = 14.625 hours. This rule flags unusual values for review.","reflect":["How can a whisker get shorter when the largest time grows?","Once a time crosses the limit, it is shown separately. The whisker ends at the next highest observed time within the limit."],"check":["A delivery took 46 minutes and appears beyond the upper limit of the box plot.","What should you do first?"],"answers":[["Check the record and circumstances","An unusual time could be a genuine delay or a recording error. The flag alone cannot tell us which."],["Delete that delivery","What if a real road closure caused the delay? The plot only signals an unusual value."],["Move the whisker to 46","The whisker follows the largest time inside the limit. Where is 46 relative to that limit?"]],"focus":"Does the right whisker reach the last dot?","objective":"Use a box plot to flag an unusual value for review.","context":"The distance from the lowest to the highest time is the *range*. The width of the box is the *interquartile range* (IQR). It covers the middle half by position. A long whisker can span a large gap with very few students in it."},"2.5":{"key":"high","options":[16.0,28.0,40.0],"previous":"","question":"Which average changes when one student studies longer?","intro":"The *mean* shares all the hours equally. The *median* is the middle of the sorted times. A *mode* is a time that appears most often.","picture":["12 students’ weekly study hours","The two middle values are marked. Two students studied 4 hours and two studied 6, so 4 and 6 are both modes."],"metrics":["Mean","{m0} h","Median","{m1} h"],"prompt":"Select 28 hours. Which changes more, the mean or the median?","labels":["16 hours","28 hours","40 hours"],"observations":["Together the students studied 80 hours. Sharing that total gives 6.67 hours each. Both middle students studied 6 hours.","One student added 12 hours. Shared across 12 students, that adds one hour to the mean. The two middle times are still 6.","Compared with 16 hours, the last time grew by 24 hours. The mean rises by 2 hours. The middle stays at 6."],"how":"Add all 12 times. The mean is {hours} ÷ 12 ≈ {m0} hours. With 12 values the middle falls between positions 6 and 7. Average them to get (6 + 6) ÷ 2 = 6 hours.","reflect":["Why might you choose the median for a typical study week?","One very long week pulls the mean up. The median still describes the middle of these students’ times."],"check":["Five waits, in minutes, are 2, 3, 4, 5 and 6. The longest wait becomes 26 minutes.","Which summary stays at 4 minutes?"],"answers":[["The median","The third wait is still 4. The total rises from 20 to 40 minutes, so the mean rises from 4 to 8."],["The mean","The five waits now total 40 minutes. How much would each person wait if everyone shared that time equally?"],["Both the mean and median","Read the middle wait and then add up all five waits. Which of those two calculations uses the new 26?"]],"focus":"Which changes more, the mean or the median?","objective":"Predict which measure of center moves when an extreme value changes.","context":"The two tallest stacks tie for first place. A set with two modes is *bimodal*. For a typical commute, the median limits the pull of one long delay. To budget for the month, the mean includes that delay."},"2.6":{"key":"shape","options":[1.0,0.0,2.0],"previous":"2.5","question":"Which way does a long tail pull the mean?","intro":"A *tail* is the thin end of a pile of values. We call a lopsided shape skewed. Here you can move one finishing time far away from the others.","picture":["13 finishing times","Each dot is one time. Watch which end stretches out and which side of the median the mean lands on."],"metrics":["Mean","{m0} min","Median","{m1} min"],"prompt":"Select Long left tail. Which way does the mean move?","labels":["Balanced","Long left tail","Long right tail"],"observations":["The two sides mirror each other. Both the mean and median are 20 minutes.","One person finishes much earlier. The tail extends left. The total falls, pulling the mean below the median.","One person takes much longer. The tail extends right. The total rises, pulling the mean above the median."],"how":"The middle time is the seventh value. Changing an end by 9 minutes changes the total by 9. Shared across 13 people, that moves the mean by about 0.69 minutes. Name skew by the tail you see.","reflect":["How do you decide whether a distribution is skewed to the right?","I look for a long thin end stretching toward larger values. The tallest stack can be on the left."],"check":["Most deliveries take about 20 minutes. A few take over an hour. A graph runs from shorter to longer times, left to right.","Where would you expect the long tail?"],"answers":[["On the right","The few long delays stretch the distribution toward high values on the right."],["On the left","Locate the one-hour deliveries relative to the 20-minute deliveries. Which side has the unusual values?"],["At the tallest bar","The tall bar shows where most trips gather. Look for the thin end that extends away from that group."]],"focus":"Which way does the mean move? Compare it with the median.","objective":"Name the direction of skew from the longer tail.","context":"Look at the whole shape first. The mean often shifts toward a long tail, but comparing the mean and median alone can mislead you when a graph has several peaks."},"2.7":{"key":"high","options":[16.0,28.0,40.0],"previous":"2.5","question":"How far apart are these study times?","intro":"The *mean* is the average. The *standard deviation* measures how far the times typically sit from that mean. A bigger value means more spread.","picture":["Weekly study hours for 12 students","Each dot is a student. The bracket shows one standard deviation starting at the mean. Use the hour buttons to move the last dot."],"metrics":["Mean","{m0}","Standard deviation","{m2}"],"prompt":"Select 28 hours. Which grows more, the mean or the standard deviation?","labels":["16 hours","28 hours","40 hours"],"observations":["The mean is 6.67 hours. One standard deviation spans about 3.80 hours. That distance describes the group’s spread.","The mean rose by one hour, but the spread grew by about three hours. A faraway time counts heavily because we square each distance.","One student is far from the group. The standard deviation is now larger than the mean. A single unusual value can have that much influence."],"how":"Subtract the mean from each time. Multiply each difference by itself and add those squares to get about {ss} square hours. Divide by 11 to estimate the *variance*, {m1}. Why 11? The 12 differences must add to zero, so knowing 11 fixes the last. The square root converts variance back to hours, giving {m2}.","reflect":["Why does a single faraway time matter so much?","We square each distance. A distance of 4 hours contributes 16 square hours, four times what a distance of 2 hours contributes."],"check":["Team A practices for 5, 5 and 5 hours. Team B practices for 2, 5 and 8 hours. Both average 5 hours.","Which team has a larger standard deviation?"],"answers":[["Team B","Team B has two times 3 hours from its mean. All of Team A’s times equal its mean, so its spread is zero."],["Team A","Find the distance from each of Team A’s times to 5 hours. How large are those distances?"],["They have the same spread","The averages match. Now compare how far the shortest and longest times are from 5 in each team."]],"focus":"Which changes more, the average or the spread?","objective":"Connect an unusual distance to variance and standard deviation.","context":"A distance of 3 hours on either side contributes 3 × 3 = 9 square hours. *Variance* combines the squared distances. The square root asks which number, zero or greater, times itself gives the variance. That brings us back to hours."},"2.8":{"key":"x","options":[14.0,6.0,0.0],"previous":"2.7","question":"Can one screen-time entry change the story?","intro":"Of 163 students, 162 reported daily screen time. We’ll change one entry in a copy. The *mean* is the average. The *standard deviation* measures how far times typically are from that average.","picture":["162 reported screen times","The square marks the edited time in hours. Look at its distance from the cluster of students around 5 hours."],"metrics":["Mean","{m0} h","Standard deviation","{m2} h"],"prompt":"Select 6 hours. Does the spread shrink?","labels":["14 hours","6 hours","0 hours"],"observations":["A 14-hour day is well above the average. Before changing a real record we would check with the student.","Six hours is close to the average. The spread shrinks. One change among 162 people moves the mean by only about three minutes.","Zero is far below the average. Compared with 6 hours, the mean is lower and the spread is higher. Distance matters in either direction."],"how":"Replacing 14 with {value} changes the total by {delta} hours. Divide the change by 162 to find the shift in the mean. The missing answer stays missing. A real zero would mean no screen time.","reflect":["Why would treating a blank as zero change the meaning?","A blank means we do not know. A zero says we measured no screen time. Using a zero would invent an observation."],"check":["In a sleep survey, 49 students answered and one skipped the question.","What can you accurately report?"],"answers":[["The mean for the 49 who answered","Report the number of responses and the missing answer. Their average describes the respondents."],["The mean for all 50 using zero for the blank","Did the student say they got no sleep? A blank gives no number of hours."],["The exact mean for all 50 using a typical night for the blank","An estimate for one night could be wrong. Whose actual sleep amounts do we know?"]],"focus":"Compare 6 hours and 0 hours. Which gives a larger spread?","objective":"Explain why a missing value and a measured zero are different.","context":"If people with especially long screen times skip the question, the average for those who answered could be too low for the whole class. Report who answered and how many were missing."},"3.1":{"key":"what","options":[0.0,1.0,2.0],"previous":"1.3","question":"What is the chance of picking someone who fits a rule?","intro":"Imagine picking one of 163 names at random. An *event* is the result we are looking for. Its *complement* covers every other result.","picture":["Students by year and residence","Read across a year, then down a residence column. The dark cells count people who meet the rule."],"metrics":["Fits the rule","{m1}","Outside the rule","{m2}"],"prompt":"Select On campus. How much chance is left outside the rule?","labels":["First-year","On campus","Both"],"observations":["We can pick any of 45 first-year students. The other 118 are outside this rule. Together the two chances cover everyone.","Now 95 students fit. That leaves 68 of the 163 outside the rule, so the chance of picking someone off campus is 41.7%.","Only 41 students meet both conditions. Anyone missing even one condition belongs to the complement."],"how":"Divide the {m0} matching names by all 163 names to get {m1}. Subtract that percentage from 100% to get {m2} outside the rule. Every name had an equal chance.","reflect":["Why do the two chances always add to 100%?","Every result either meets the rule or falls outside it. Nothing is missed or counted twice."],"check":["A raffle has 100 tickets. Exactly 15 win a prize. You choose one at random.","What is the chance of getting no prize?"],"answers":[["85%","There are 100 − 15 = 85 tickets without a prize. Winning and missing cover the whole draw."],["15%","That counts the winning tickets. How many tickets are left?"],["50%","There are two possible descriptions, win or miss. Do they cover equal numbers of tickets?"]],"focus":"How much chance is left outside the rule?","objective":"Find a probability by counting what falls outside the event.","context":"All 163 names form the *sample space*, the full list of possible results. In a raffle, “win a prize” and “win nothing” cover every ticket. “Win first prize” and “win second prize” leave out losing tickets."},"3.2":{"key":"caseId","options":[0.0,1.0],"previous":"3.1","question":"Can two events happen together?","intro":"An event is a result we care about. *Independent* means learning one result leaves the other chance unchanged. *Disjoint* means the events cannot happen together.","picture":["Two events with a 50% chance each","Each column is a possible die roll. A space marked “Both” meets the two rules together."],"metrics":["Chance of both","{m0}","Independent?","{m2}"],"prompt":"Select Odd and even. Can both happen on one roll?","labels":["Heads and even","Odd and even"],"observations":["Flip a fair coin and roll a separate fair die. Even after seeing heads, three of six faces are even. The two events are independent.","Roll one die. If you know it’s odd, there is no chance it’s even. The two events are disjoint and knowing one changes the other chance."],"how":"For independent events multiply their chances. Half of a half is a quarter. Heads and even happen together 25% of the time in the model. Odd and even on one roll have zero overlap.","reflect":["Why do independent events sometimes happen together?","Independence means information about one event leaves the other chance alone. A coin can show heads while a separate die shows 2."],"check":["You draw one card from a deck. Each card has exactly one suit.","How are “a heart” and “a club” related?"],"answers":[["They cannot happen together","A single card has one suit. Knowing it is a heart rules out a club. The events are disjoint."],["Knowing one leaves the other chance unchanged","If someone tells you the card is a heart, could it still be a club?"],["They must happen together","Find a card that belongs to both suits. How many suits can one card have?"]],"focus":"Can the two events happen together?","objective":"Distinguish two separate chances from two rules that cannot overlap.","context":"Ask two questions. Could both happen? Would learning one change the chance of the other? Two possible events that cannot happen together are *mutually exclusive*. When knowing one changes the chance of the other, they are *dependent*."},"3.3":{"key":"op","options":[0.0,1.0],"previous":"3.1","question":"What is the difference between “or” and “and”?","intro":"Of 163 students, 45 are first-years and 95 live on campus. Some fit both descriptions. *Or* includes anyone in at least one group. *And* requires both.","picture":["Two overlapping groups","The 41 in the middle belong to both groups. Read the numbers to compare group sizes. The circles show membership."],"metrics":["Students who count","{matches}","Chance of a match","{m2}"],"prompt":"Select Both only. Which people still count?","labels":["Either or both","Both only"],"observations":["Add the three inside regions once each. We get 4 + 41 + 54 = 99 students. Adding the two whole groups would count the 41 twice.","Only the overlap meets both conditions. Four first-years live off campus, and 54 campus residents are in later years. Neither group qualifies."],"how":"For “or” add 45 and 95, then subtract the overlap of 41 once. For “and” use just the overlap. Divide the matching count by 163 to find the chance of picking a match at random.","reflect":["Why would adding the two group totals give too many people?","The same 41 students contribute to both totals. Taking one copy away counts each of them just once."],"check":["Ten students sing, eight dance and three do both. You need a seat for each student who sings or dances.","How many seats do you need?"],"answers":[["15","Ten plus eight counts the three performers in both groups twice. Subtract three to get 15 different people."],["18","Picture a student who sings and dances. How many times did the two lists count that person?"],["3","Three people do both. Does a singer who never dances also need a seat?"]],"focus":"Which people does this rule include?","objective":"Count each person once when groups overlap.","context":"For the chance of both, multiply the chance of picking a first-year by the campus share *among first-years*. That gives (45 ÷ 163) × (41 ÷ 45) = 41 ÷ 163. Multiplying two whole-class shares would assume independence."},"3.4":{"key":"which","options":[0.0,1.0,2.0],"previous":"3.1","question":"How can the same 41 students give different chances?","intro":"There are 41 first-year students living on campus. A *conditional probability* narrows the people we can pick from using something we already know.","picture":["First-years living on campus","The cell with 41 stays in place. The highlighted total tells you how many people are eligible to be picked."],"metrics":["Eligible students","{m1}","Chance of a match","{m2}"],"prompt":"Select First-years. How many students can we pick from now?","labels":["Everyone","First-years","On campus"],"observations":["Any student could be picked. The 41 who meet both conditions are about a quarter of all 163.","We know the student is a first-year. Of 45 first-years, 41 live on campus. That is almost everyone in this smaller group.","We know the student lives on campus. Now 41 of 95 campus residents are first-years. That is fewer than half."],"how":"Start with the eligible group. Divide 41 by {m1} to get {m2}. The bottom number in the fraction is the denominator. It tells us which group represents 100%.","reflect":["Why do “of the first-years” and “of the campus residents” give different answers?","The 41 students in both groups stay the same. The first question divides by 45 and the second divides by 95."],"check":["A club has 60 members. Twenty are new. Of those 20, eight signed up to volunteer.","What share of new members volunteered?"],"answers":[["8 out of 20","“Of new members” sets the group at 20. Eight of those 20 volunteered, which is 40%."],["8 out of 60","That would compare the eight with the entire club. Which members did the question name?"],["20 out of 60","That tells us how many members are new. Which of the new members also volunteered?"]],"focus":"Which group does the 41 come from now?","objective":"Choose the right group to divide by after learning a condition.","context":"A two-way table lists counts for two features at once. Read “among first-years” as “cover every other row.” Read “among campus residents” as “cover every other housing column.”"},"3.5":{"key":"order","options":[0.0,1.0],"previous":"3.4","question":"Can two routes lead to the same answer?","intro":"A *probability tree* splits a group in stages. We want a first-year student who lives on campus. Each branch narrows the choices.","picture":["Two steps to the same 41 students","Follow the upper path from left to right. The second split uses only the people who made it through the first."],"metrics":["Pass the first step","{m0}","Pass both steps","{m2}"],"prompt":"Select Residence first. Does the final chance change?","labels":["Year first","Residence first"],"observations":["Start with 45 first-years out of 163. Then keep the 41 who live on campus. We end with 41 of the original 163.","Start with 95 campus residents out of 163. Keep the 41 first-years. It is a different route to the same people."],"how":"Multiply the chance of the first step by the chance of the next step within that group. Here {m0} times {m1} gives about {m2}. Using the counts avoids rounding along the way.","reflect":["Why does changing the order leave the final chance alone?","The intermediate groups differ, but both routes keep the same people who meet both rules."],"check":["Half the students join a club. Of the club members, half also play a sport.","What share of all students do both?"],"answers":[["One quarter","Out of 100 students, about 50 join. Half of those 50 is 25. Both steps together keep a quarter."],["One half","Half make it through the first step. How many of that half make it through the second?"],["Everyone","The second half is a share of the first group. Start with 100 and cut the group in half twice."]],"focus":"Does the order change the final chance?","objective":"Combine two steps while keeping track of who remains eligible.","context":"At each split the two counts must add up to the incoming count. The path that meets both rules gives the same 41 people as the overlap of the two circles in the *Venn diagram* in 3.3."},"3.6":{"key":"which","options":[1.0,2.0],"previous":"3.4","question":"Can both 91% and 43% be right?","intro":"Two reporters use the same survey. Both count the 41 students who are first-years and live on campus. Their headlines start with different groups.","picture":["One count, two possible headlines","The 41 students appear in both headlines. Find the total for the group used in each headline."],"metrics":["People in the group","{m1}","Share who fit both","{m2}"],"prompt":"Select Campus residents. Who is counted in the total?","labels":["First-years","Campus residents"],"observations":["Of the 45 first-years, 41 live on campus. About 91% is correct when the headline starts with first-years.","Of the 95 campus residents, 41 are first-years. About 43% is correct when the headline starts with campus residents."],"how":"Write the headline as a fraction first. The count on top is 41. The group named after “of” supplies the bottom number, {m1}. The result is {m2}.","reflect":["What should a reader ask when a headline reports a percentage?","I would ask which people count as the whole group and how many of them have the feature in the headline."],"check":["Twelve of 30 musicians also play a sport. There are 60 athletes in all.","Which sentence correctly uses 12 out of 60?"],"answers":[["20% of athletes are musicians","The bottom number 60 counts athletes. Of those athletes, 12 are musicians."],["20% of musicians are athletes","How many musicians are there? Use that number when the sentence starts with musicians."],["60% of athletes are musicians","Sixty is a count of people. What fraction of that group is 12?"]],"focus":"Who counts toward the total in this headline?","objective":"Check which group a reported percentage refers to.","context":"Read a headline as “Out of ___ people in this group, ___ have this feature.” Fill in counts before converting to a percent. Reversing the groups changes the question."},"4.1":{"key":"weight","options":[0.0,1.0],"previous":"3.1","question":"Must every face on a die be equally likely?","intro":"Each possible roll of a die gets a share of the total chance. That share is its *probability mass*. All six shares must add to 100%.","picture":["One roll of a six-sided die","Each bar’s height shows how often we expect that face over many rolls. Watch the bar for six."],"metrics":["Chance of a six","{six}","Chance of a four","{m0}"],"prompt":"Select Weighted die. Where does the extra chance for six come from?","labels":["Fair die","Weighted die"],"observations":["All six bars match. Each face gets one sixth of the total chance, about 16.67%.","Six gets half the chance. The other five faces split the remaining half equally. Each now has a 10% chance."],"how":"A fair die gives 100% ÷ 6 to each face. The weighted die gives 50% to six and 50% ÷ 5 to each other face. Rounded percentages may add up to a little more or less than 100%.","reflect":["What must happen if one face becomes more likely?","The other faces together must lose the same amount of chance because one roll has exactly one result."],"check":["A spinner has only three possible colors. Red gets 50% and blue gets 30%.","What chance is left for green?"],"answers":[["20%","Red and blue use 80% between them. Green gets the 20% that remains."],["One third","Equal chances would need three equal shares. Look at the two shares already assigned."],["80%","You added the two known shares. How much more would bring that total to 100%?"]],"focus":"Where does any extra chance for six come from?","objective":"Assign probabilities so that all outcomes together account for 100%.","context":"The number we get by rolling is a *random variable*. Its possible values are separate, so it’s *discrete*. A list of the values and their chances is its probability distribution. Here each chance sets the height of a bar."},"4.2":{"key":"fee","options":[3.0,2.0,6.0],"previous":"4.1","question":"Is a chance at $18 worth the entry fee?","intro":"You pay once to roll a fair die. A six wins $18. All other faces win nothing. The *expected value* is the average result we would approach over many plays.","picture":["After paying for one roll","Five faces lose the fee. One face wins the prize minus the fee. The chances stay the same when the price changes."],"metrics":["Gain on a six","{s0}","Long-run gain per play","{gain}"],"prompt":"Select the $2 fee. What happens to the average gain?","labels":["$3 fee","$2 fee","$6 fee"],"observations":["Averaged over many rolls the prize is worth $3 per play. Paying $3 leaves a long-run gain of zero, even though each play wins or loses money.","The prize still averages $3 and playing costs $2. That leaves a $1 gain per play on average. Five of the six faces still lose money.","Paying $6 for an average prize of $3 means losing $3 per play on average. One lucky roll can still earn $12."],"how":"Imagine each face appearing once. The six rolls pay one $18 prize. That is $18 ÷ 6 = $3 per play before fees. Subtract the fee each time. Actual sets of six rolls can differ.","reflect":["Why can a game have a positive expected gain even when most plays lose?","A large occasional prize can outweigh several small losses. The average combines each amount with how often it occurs."],"check":["A fair coin pays $8 for heads and nothing for tails. Each flip costs $3.","What is the average gain per play over many flips?"],"answers":[["Gain $1","Half the time the prize is $8, so it averages $4 per flip. Subtract the $3 fee to get $1."],["Gain $5","That is what remains on a winning flip. What do you lose on a tails flip?"],["Gain $4","The prize averages $4 before costs. How much do you pay to play each time?"]],"focus":"Compare the $2 and $6 fees. How does the gain change?","objective":"Calculate a long-run average after paying a cost.","context":"The prize can be $0 or $18. These are $3 below and $15 above its average. The average squared distance is (5 × 9 + 225) ÷ 6 = 45. Taking the square root gives a *standard deviation* of about $6.71. A fixed fee changes the average and leaves that risk unchanged."},"4.3":{"key":"op","options":[0.0,2.0,1.0],"previous":"4.1","question":"How different are “exactly four” and “at least four”?","intro":"Imagine 10 independent attempts with a 40% chance of success each time. One try cannot change the next. A *binomial count* is how many succeed.","picture":["Successes in 10 tries","Each bar represents one possible number of successes. The marked bars all count toward the answer."],"metrics":["Chance of exactly 4","{s0}","Chance under your rule","{m0}"],"prompt":"Select At least 4. Which bars now count?","labels":["Exactly 4","At least 4","At most 4"],"observations":["Only the bar at 4 counts. Four is the most likely single count here, but it happens only about a quarter of the time.","Keep 4 and every higher count, through 10. Accepting several possible counts raises the chance to about 62%.","Keep everything from 0 through 4. Both “at least” and “at most” include 4, so these two events overlap."],"how":"Each bar combines the ways to get its count. Add the chances for the marked bars to get {m0}. You can add them because a set of 10 tries finishes with just one count.","reflect":["Why is “at least four” more likely here than “exactly four”?","Every result with exactly four successes qualifies, and results with five through ten qualify too."],"check":["A prize goes to anyone who solves at least three of five puzzles.","Which counts win?"],"answers":[["3, 4 or 5","Three reaches the minimum. Any higher count also qualifies."],["Only 3","Would solving one more puzzle take a prize away?"],["4 or 5","Think about a player who reaches the exact minimum of three."]],"focus":"Which bars count toward the chance?","objective":"Distinguish an exact count from a range of counts.","context":"Use the binomial model when you set the number of tries in advance, each has just two outcomes, the chance stays the same and the tries are independent. Counting made shots out of ten could fit those rules."},"4.4":{"key":"p","options":[20.0,40.0,80.0],"previous":"4.1","question":"How long until the first success?","intro":"Try again until you win once. The chance stays the same on every independent attempt. A *geometric model* counts the attempts including the win.","picture":["Attempt that brings the first win","The first bar means a win right away. Later bars require earlier misses. The pattern continues beyond the picture."],"metrics":["Average tries","{m1}","First win on try 3","{m0}"],"prompt":"Select 80%. What happens to the average number of tries?","labels":["20%","40%","80%"],"observations":["At one chance in five, you wait five tries on average. A first win can still come on try one or much later.","The average falls to 2.5 tries. That is an average across games. Every individual game still takes a whole number of tries.","Four in five games end on the first attempt in the long run. Few last long enough to win for the first time on try three."],"how":"Divide 100 by the success percentage, {value}, to get an average of {m1} attempts. A first win on try three needs exactly two misses followed by a win.","reflect":["How could the average wait be two and a half attempts?","Some games finish earlier and some later. The total attempts divided by the number of games can include a fraction."],"check":["You flip a fair coin until the first heads. Your sequence is tails, tails, heads.","How many flips does this model record?"],"answers":[["3","It counts both misses and the flip that first succeeds."],["2","You counted the tails. Does the successful flip also take a turn?"],["1","One head ends the game. How many attempts did it take to get there?"]],"focus":"How does a higher chance change the average wait?","objective":"Count attempts up to and including the first success.","context":"The game stops at the first win. Winning on try three requires a miss, another miss and a win in that exact order. Multiply the three chances along that path."},"4.5":{"key":"marked","options":[2.0,8.0,16.0],"previous":"3.4","question":"What changes when you keep each ticket you draw?","intro":"Five tickets come out of a box of 20, one at a time, *without replacement*. Each ticket you keep changes the mix left in the box.","picture":["Marked tickets among five draws","The bars show the chance of each count in your hand. The marked bar means exactly two matches."],"metrics":["Average marked in hand","{m1}","Chance of exactly 2","{m0}"],"prompt":"Select 8 marked. How likely is a hand with exactly two?","labels":["2 marked","8 marked","16 marked"],"observations":["There are only two marked tickets in the entire box. Getting both in five draws is unusual.","Eight of 20 are marked. Hands average two matches. Just under 40% have exactly two. Try 16 marked next.","Now four out of five tickets are marked. Most hands have more than two matches. Exactly two has become unusual again."],"how":"Before the first draw, {value} of the 20 tickets are marked. After you keep a marked ticket, the box has {remaining} marked out of 19. The average in a hand is 5 × {value} ÷ 20. This count model is called hypergeometric.","reflect":["Why does drawing one marked ticket change the next chance?","I keep the ticket, so the box loses one ticket and one of its marked tickets. Both counts matter for the next draw."],"check":["A bag holds three red and seven blue beads. You take out a red bead and keep it.","What is the chance the next bead is red?"],"answers":[["2 out of 9","Two reds remain among nine beads. Both the number of reds and the total fell by one."],["3 out of 10","That was the first chance. Did you put the red bead back?"],["2 out of 10","You updated the red count. Count all the beads left in the bag too."]],"focus":"Is drawing exactly two always more likely with more marked tickets?","objective":"Update the next chance when an item stays out of the box.","context":"Keeping a ticket changes the next draw. If you put it back and mix the box each time, the original chance returns. That change would let you use a binomial count."},"4.6":{"key":"period","options":[0.0,1.0,2.0],"previous":"4.1","question":"How many people arrive while you watch?","intro":"A desk gets three visitors an hour on average. The *Poisson model* assumes separate arrivals occur independently at a steady average rate. It counts them in a time window.","picture":["Arrivals during one window","Each bar is a possible count. The marked bar asks about exactly three arrivals. Very high counts extend past the picture."],"metrics":["Expected arrivals","{m1}","Chance of exactly 3","{m0}"],"prompt":"Select 2 hours. Where does the center of the bars move?","labels":["30 minutes","1 hour","2 hours"],"observations":["Half an hour brings 1.5 visitors on average. Some half hours can pass with no one arriving.","An hour brings three on average. Exactly three is just one possibility. Counts of two and four also happen often.","Twice the time gives twice the expected count. The most likely counts shift right and exactly three becomes less common."],"how":"Multiply the hourly rate by the hours watched. Three visitors per hour × {duration} gives {m1} expected arrivals. If everyone arrives together after a lecture, the steady independent model needs rethinking.","reflect":["Does a rate of three per hour mean someone must arrive every 20 minutes?","No. The rate describes many hours together. Even with a steady chance of arrivals, individual gaps can be short or long."],"check":["A printer receives two jobs per hour on average at a steady rate.","What is the expected count over three hours?"],"answers":[["6 jobs","Two per hour for three hours gives 2 × 3 = 6 on average. A particular period can differ."],["2 jobs","Two is the average for one hour. How many hours are we watching?"],["Exactly 6 jobs every time","Six is the center of the model. Does the model force the same count in every window?"]],"focus":"Where is the center of the bars?","objective":"Use an arrival rate to predict a count over a fixed time.","context":"The *rate* describes a typical number per unit of time. The count in one time window is a whole number. A fractional average is possible because we combine many windows."},"4.7":{"key":"suit","options":[0.0,1.0],"previous":"4.5","question":"How likely is at least one match in five cards?","intro":"Draw five cards from a shuffled deck of 52. Keep each card. There are four aces and thirteen hearts. *At least one* includes every hand with one or more matches.","picture":["Matches in a five-card hand","The bar at zero shows hands with no matches. All the other bars together give the chance of a match."],"metrics":["No matches","{none}","At least one","{m0}"],"prompt":"Select Any heart. Watch the bar for zero matches.","labels":["Any ace","Any heart"],"observations":["Most hands miss all four aces. About 34 in 100 hands include one or more.","There are more hearts to find. Only about 22 in 100 hands miss them all. The chance of at least one rises to about 78%."],"how":"Start with {unmatched} cards that miss the target out of 52. After one miss that becomes {left} out of 51. Multiply the five successive chances of missing, then subtract from 100%.","reflect":["Why might it be easier to count hands with no matches?","No matches is one case. Everything else counts toward at least one, including two or more."],"check":["The chance that none of five cards is a queen is about 66%.","About how often do you get at least one queen?"],"answers":[["34%","No queens and at least one queen cover all hands. Subtract 66% from 100%."],["66%","That is the chance of missing every queen. What share remains?"],["One fifth","There are five cards. Does that tell us the chance of a queen without knowing the deck?"]],"focus":"How often would there be zero matches?","objective":"Use the chance of zero matches to find the chance of any match.","context":"Keeping each card changes what is left. Even a very good shuffle cannot bring the same card back into this hand. This is another case of drawing without replacement."},"4.8":{"key":"k","options":[10.0,3.0,18.0],"previous":"4.1","question":"Why are some dice totals so rare?","intro":"Roll three separate fair dice and add their spots. Each ordered roll is equally likely. Several different rolls can give the same *total*.","picture":["216 possible rolls of three dice","Each bar combines the rolls that give one total. Watch the marked bar as you change the goal."],"metrics":["Rolls that work","{ways} of 216","Chance of this total","{m0}"],"prompt":"Select Total 3. Compare its bar with the bar for 10.","labels":["Total 10","Total 3","Total 18"],"observations":["Several combinations work, including 1, 3, 6 in any order. There are 27 ordered rolls that add to 10.","Only 1, 1, 1 works. Increasing even one die would take the total above 3.","Only 6, 6, 6 works. The highest and lowest totals are equally rare."],"how":"Each die has six faces. There are 6 × 6 × 6 = 216 equally likely ordered rolls. Divide the {ways} that work by 216 to get {m0}.","reflect":["Why do equally likely rolls produce unequal chances for totals?","Some totals collect many different ways to roll. The extreme totals collect just one way each."],"check":["Now roll two fair dice, one red and one blue.","Which total has more ways to happen?"],"answers":[["7","Seven comes from 1 and 6, 2 and 5, or 3 and 4 in either order. Two comes only from 1 and 1."],["2","List the ways to get 2. Then look for pairs that make 7."],["Both have the same number of ways","Each ordered pair has the same chance. Do both totals have the same number of pairs?"]],"focus":"How does this bar compare with the bar for 10?","objective":"Count the different ways to make a total.","context":"Give the dice different colors. Red 1, green 3, blue 6 and red 6, green 3, blue 1 both total 10. Their colors show why those are two different rolls."},"5.1":{"key":"w","options":[3.0,6.0,0.0],"previous":"3.1","question":"How can a shaded region show a chance?","intro":"Imagine arriving at a random time between buses that come exactly 10 minutes apart. A wait can include fractions of a second. In this *continuous* model, chance is measured by area.","picture":["A wait between 0 and 10 minutes","The whole rectangle represents 100% of waits. A shaded band starts at minute 2. If the window has no width, only a line remains."],"metrics":["Width of the window","{m1}","Chance inside","{m2}"],"prompt":"Select Exactly 2 min. What happens to the area?","labels":["2 to 5 min","2 to 8 min","Exactly 2 min"],"observations":["Three of the ten minutes are covered. The shaded area fills 30% of the rectangle.","Twice the width at the same height gives twice the area. Six minutes cover 60% of all possible waits.","An exact time gives a line with no width. Its area is zero. A clock that rounds to 2 minutes would include a whole range of actual times."],"how":"The height is 1 ÷ 10, or 10% chance per minute. This is the *density*. Multiply the height by {value} minutes to find the area, {m2}. A window with no width has no area.","reflect":["How can a line have height and still show zero chance?","We need some width to get an area. A single exact time has none. An interval around that time can have positive area."],"check":["A random wait fills a flat rectangle from 0 to 20 minutes. You shade from 5 to 10 minutes.","What fraction is shaded?"],"answers":[["One quarter","The window is 5 minutes wide out of 20. With constant height it covers a quarter of the area."],["One half","Ten is halfway along the line. Did the shading start at zero?"],["Zero","Is the shaded region just one instant, or does it have width?"]],"focus":"How much of the rectangle is shaded?","objective":"Use a region’s area to find a chance for a continuous wait.","context":"Counting buses gives separate whole numbers, called *discrete* values. Timing a wait gives continuous values. Narrow a window around 2 minutes. Its area shrinks as the width approaches zero. That’s how a model can give zero chance to each exact time and still produce a wait every time."},"5.2":{"key":"end","options":[10.0,15.0,6.0],"previous":"5.1","question":"Will a less frequent bus change your chance of a short wait?","intro":"Buses keep an exact schedule. You arrive at a random moment. Every equal-length stretch of possible waiting time is equally likely. This is a *uniform distribution*.","picture":["Waiting between 2 and 5 minutes","Watch the width and height of the full rectangle. The darker window stays three minutes wide."],"metrics":["Time between buses","{value} min","Chance of 2 to 5 min","{m2}"],"prompt":"Select 15 minutes. How much of the rectangle is shaded?","labels":["10 minutes","15 minutes","6 minutes"],"observations":["The window takes up 3 of the 10 minutes. A wait in this window has a 30% chance.","The full rectangle stretches wider and gets shorter. The same window is a smaller share of the whole, just 20%.","The rectangle is narrower and taller. Three of six minutes now account for half of the possible waits."],"how":"The total area must stay at 1, or 100%. With {value} minutes between buses, use height 1 ÷ {value}. Multiply by the three-minute width to get {m2}.","reflect":["Why must the rectangle get shorter when it gets wider?","The full rectangle always represents all possible waits. To keep the same area, an increase in width must be balanced by a decrease in height."],"check":["A bus runs exactly every 12 minutes. Riders arrive at random times.","Which wait is more likely?"],"answers":[["0–2 and 7–9 minutes are equally likely","Both windows are two minutes wide inside the same flat distribution. Each covers 2 of 12 minutes."],["0–2 minutes because it is sooner","Compare the widths and heights. Does the rectangle give extra height to earlier times?"],["7–9 minutes because the numbers are larger","The numbers locate the window. How many minutes lie inside each window?"]],"focus":"How much of the schedule fits in our window?","objective":"Explain how a fixed window’s chance depends on the full range.","context":"In a uniform model, sliding a window left or right inside the full range keeps its chance the same. If a window goes past the longest possible wait, only the part inside still counts."},"5.3":{"key":"a","options":[0.0,3.0,9.0],"previous":"3.4","question":"Does waiting longer mean a call is due?","intro":"A help desk gets independent calls at an average rate of one every five minutes. This *exponential model* describes the wait for the next call.","picture":["Of those still waiting, who gets a call soon?","The top bar starts with everyone. Now imagine zooming in on just the people still waiting. They make up the entire lower bar."],"metrics":["Still waiting","{m0}","Call in next 4 min if waiting","{m2}"],"prompt":"Select 9 minutes. Does the chance in the next 4 minutes change?","labels":["0 minutes","3 minutes","9 minutes"],"observations":["Everyone is still waiting at the start. About 55 of every 100 will get a call within four minutes.","Only about 55% have waited this long. Of those still waiting, about 55% will get a call in the next four minutes.","Few waits last this long. Among the people still waiting, the next four-minute chance remains about 55%. This property is called memorylessness."],"how":"Of all waits, {m0} reach the chosen time and {m1} end in the next four minutes. Divide the second percentage by the first to get about {m2}. Use unrounded values for the calculation.","reflect":["Why can fewer people still be waiting while their next chance stays the same?","As time passes some waits end. The model keeps the arrival rate steady, so those still waiting face the same chance over the next four minutes."],"check":["A help desk uses the same steady-rate model for independent messages. One person just started watching. Another has seen no message for 10 minutes.","Who is more likely to see a message in the next minute?"],"answers":[["Both have the same chance","The model uses the same rate for the next minute. Previous silence gives no extra information about the next arrival."],["The person who waited longer","Would a message be scheduled to make up for the silence under this model?"],["The person just starting","The rate for the next minute is unchanged. Does waiting use up a fixed number of future messages?"]],"focus":"Does the chance of a call in the next 4 minutes change?","objective":"Read a conditional chance among people still waiting.","context":"An earlier wait would matter for a bus due on a timetable. This model has no timetable. A quiet period neither builds up calls nor makes a new call less likely."},"5.4":{"key":"kind","options":[0.0,1.0],"previous":"5.2","question":"Can two waits average five minutes but feel different?","intro":"You reach a stop at random. One service runs exactly every ten minutes. The other has independent arrivals averaging one bus every five minutes. Both give a five-minute average wait.","picture":["Waits between 10 and 15 minutes","Look between the two dashed lines. Can a wait extend into that region? The random model continues beyond the right edge."],"metrics":["Average wait","5 min","Chance of 10 to 15 min","{s2}"],"prompt":"Select Random arrivals. Can you now wait longer than ten minutes?","labels":["Exact schedule","Random arrivals"],"observations":["The next scheduled bus is always within 10 minutes. The window has no area inside the rectangle. The chance is zero.","Most waits are short, but a small part of the curve stretches beyond 10 minutes. About 9 in 100 waits last between 10 and 15 minutes."],"how":"A regular bus and a random arrival time give a flat wait from 0 to 10. With random buses, about 13.53% of waits reach 10 minutes and 4.98% reach 15. The difference is about 8.55%.","reflect":["Why is the average alone a poor guide if you absolutely must arrive on time?","Both waits average five minutes, but only one model puts a firm limit on how long I can wait. I would check the long waits too."],"check":["A machine releases one part exactly every eight minutes. You arrive at a random point between releases and the machine is working.","Which model fits the wait?"],"answers":[["A flat distribution from 0 to 8 minutes","Equal-length parts of the cycle are equally likely. The longest possible wait is eight minutes."],["A model that allows a wait of 20 minutes","How long until the next release if you just missed one?"],["A wait of exactly four minutes every time","Four is the average. Would someone who arrived just before the next release also wait four minutes?"]],"focus":"Can you wait more than ten minutes?","objective":"Choose a waiting model from the way arrivals happen.","context":"Check for a hard limit. With perfect ten-minute service a wait longer than ten minutes would contradict the model. With independent random arrivals, long waits are unusual but possible."},"6.1":{"key":"x","options":[67.0,55.0,80.0,90.0],"previous":"2.7","question":"Is a score of 80 the same as the 80th percentile?","intro":"The bell curve centers on the average of 66.90 points. Its spread sets the size of one step, a *standard deviation* of 11.51 points. A *z-score* counts these steps above or below the average.","picture":["Exam scores on a normal curve","Find the vertical score marker. The shaded area on its left estimates the percentage of scores below it. That gives the percentile."],"metrics":["z-score","{m1}","Below this score","{m2}"],"prompt":"Select 80 points. What percent of scores fall below 80?","labels":["67 points","55 points","80 points","90 points"],"observations":["A score of 67 is almost at the center. Its z-score is close to zero. About half of the model lies below it.","A negative z-score puts 55 below the average. The shaded area has shrunk to about 15%, so 55 is near the 15th percentile.","The marker is 1.14 standard deviations above the mean. About 87% of the model is below it. That puts 80 near the 87th percentile.","At 90 almost the entire curve is to the left. Only about 2 out of 100 scores in this model would be higher."],"how":"Subtract the mean from {value}. The difference is {m0} points. Divide by 11.51 points to get a z-score of about {m1}. The model estimates a rank. Counting actual scores may give a different percentage.","reflect":["What is the difference between a score and a percentile?","A score counts points. A percentile locates that score among other scores. In this model, 80 points is around the 87th percentile."],"check":["On another test the mean is 70 points and the standard deviation is 10 points. Jordan earns 60.","Where does Jordan’s score fall?"],"answers":[["One standard deviation below the mean","Sixty is 10 points below 70. That is one spread step down, so the z-score is −1."],["One standard deviation above the mean","Compare 60 with 70 first. On which side of the mean should the score sit?"],["At the 60th percentile because the score is 60","The point score gives a location on the horizontal axis. Would a score below the center of the bell curve have more than half the area to its left?"]],"focus":"How does the area to the left change with the score?","objective":"Translate a score into standard steps and a percentage below it.","context":"On the *standard normal* curve the center is 0 and one standard deviation is 1. About 68% of the area lies within one step of the center, 95% within two and 99.7% within three. This is called the *empirical rule*."},"6.2":{"key":"p","options":[50.0,90.0,99.0],"previous":"6.1","question":"Which score marks the top tenth?","intro":"This bell curve has a mean of 67 points and a standard deviation of 11. A *percentile cutoff* is the score with a chosen percentage of the model below it.","picture":["From a percentage to a score","The shaded part is below the cutoff. The unshaded part on the right is above it."],"metrics":["Below the cutoff","{m0}","Cutoff","{m2} points"],"prompt":"Select 90% below. Find the score where the top 10% begins.","labels":["50% below","90% below","99% below"],"observations":["Half of a symmetric bell curve lies below the mean. The middle cutoff is exactly 67 points.","To leave the top tenth unshaded we need about 81.10 points. On a whole-point test, 82 is the first whole score above this cutoff.","Only 1% lies beyond the cutoff. Reaching it takes about 92.59 points in this model. Actual scores may be limited or tied."],"how":"The selected area corresponds to a z-score of about {m1}. Start at 67 and move that many steps of 11 points. Using the unrounded z-score gives {m2} points.","reflect":["How would you find a cutoff for the top quarter?","Leave 25% on the right, so look for the score with 75% of the area below it. Then read that score on the horizontal axis."],"check":["A coach wants a height cutoff for the tallest 5% of a group modeled by a smooth curve.","What percentage should be below it?"],"answers":[["95%","The tallest 5% are on the right. The remaining 100% − 5% is below the cutoff."],["5%","A cutoff with 5% below would mark the shortest people. Which end does the coach want?"],["50%","That splits the group in half. How much should remain in the upper group?"]],"focus":"What share of the scores is above the cutoff?","objective":"Find the score that leaves a given share above it.","context":"Top 10% means 10 of every 100 are above the mark. Work backward from the other 90. This method uses a smooth model, so a real class with ties might need a policy for the last place."},"6.3":{"key":"s","options":[3.0,6.0],"previous":"6.1","question":"Is a fast lap unusual in this group?","intro":"Laps average 72 seconds. A 69-second lap is faster than average. The *standard deviation* tells us how spread out the times are around 72.","picture":["Lap times in seconds","Smaller times are faster. The shaded area to the left of 69 represents laps faster than 69 seconds."],"metrics":["z-score for 69 seconds","{m1}","Faster than 69 s","{m2}"],"prompt":"Select 6 seconds to double the spread. What share of laps beat 69 seconds?","labels":["3 seconds","6 seconds"],"observations":["The cutoff sits one full standard deviation below the mean. About 16 in 100 laps beat it.","The same three-second gap now covers half a standard deviation. More of this wider curve falls below 69, about 31 in 100 laps."],"how":"Subtract 72 from 69 to get −3 seconds. Divide by the selected spread of {value} seconds to get {m1}. The vertical marker stays at the same time on both curves.","reflect":["Why might a low time percentile mean a strong performance?","A low time beats most of the longer times. I need to know whether a higher or lower measurement is better before interpreting a percentile."],"check":["An athlete’s finish time is at the 10th percentile in a race with no ties.","How did the athlete do?"],"answers":[["Faster than about 90% of finishers","About 10% took even less time. The other 90% took longer."],["Faster than only 10% of finishers","Smaller times mean faster finishes. What share of times was longer?"],["Exactly 10 seconds faster than average","A percentile gives a relative position. Do we know any actual times in seconds?"]],"focus":"What share of laps beat 69 seconds?","objective":"Explain why the same gap can look different on two scales.","context":"Three seconds matters more when laps are usually close together. Divide the difference by the standard deviation to express a time in standard steps, called a *z-score*."},"6.4":{"key":"precision","options":[0.0,1.0,2.0],"previous":"5.1","question":"What could a recorded length of 6 cm mean?","intro":"Imagine finger lengths on a smooth bell curve around 6 cm. A ruler *rounds* many nearby lengths to the same mark. Wider spacing between marks changes which lengths count.","picture":["Lengths recorded as 6 cm","Look for the shaded band around 6. Its edges are halfway to the neighboring marks on the ruler."],"metrics":["Lengths included","{range}","Chance of recording 6","{m2}"],"prompt":"Select 0.1 cm marks. Which lengths now count as 6 cm?","labels":["Exact length","0.1 cm marks","0.2 cm marks"],"observations":["One exact length is a line with zero width, so it has zero area in the model. A rounded measurement works differently.","Lengths between about 5.95 and 6.05 cm round to 6. The band holds about 8% of the model.","The band widens to the range from 5.90 to 6.10 cm. Roughly twice as many lengths now register as 6, although the fingers did not change."],"how":"Start at 6 cm. Go half the distance between marks in each direction. The chance is the area from {m0} to {m1} cm. The rule for exact halfway ties makes no difference to the area of a continuous model.","reflect":["Why could two observers report different numbers of 6 cm fingers?","If their rulers have different spacing, different ranges of actual lengths can round to the same mark."],"check":["A timer rounds to the nearest whole second. It displays 10 seconds.","Which actual time could have produced that display?"],"answers":[["10.3 seconds","It is closer to 10 than to 11. It falls within half a second of the displayed time."],["10.8 seconds","Which whole number is nearest to 10.8?"],["9.2 seconds","Find the halfway point between 9 and 10. Which side contains 9.2?"]],"focus":"Compare the two rulers. Which counts more lengths as 6 cm?","objective":"Distinguish an exact length from a length rounded to a ruler mark.","context":"A display reading of 6.0 cm tells us how the length was recorded. More precise rulers give narrower bands of lengths for each reading."},"7.1":{"key":"power","options":[0.0,1.0,2.0,3.0],"previous":"1.6","question":"What happens when we average more screen times?","intro":"Draw daily screen times from a hat. Put each slip back. Average a group of draws. Repeat 800 times for a picture of how averages vary, called a *sampling distribution*.","picture":["800 groups of screen times","Both rows use the same hours along the bottom. Compare their widths around the dashed average. Each row has its own height scale."],"metrics":["Expected average","{m0} h","Predicted spread","{m1} h"],"prompt":"Choose 16 draws. Does the bottom pile look more like a bell?","labels":["1 draw","4 draws","16 draws","64 draws"],"observations":["With one draw an average is just one person’s time. The lower pile still has a long right side.","When we average four screen times, each has less pull. The predicted spread of averages, called the standard error, is half as large.","Averages gather near 5.68 hours. The lower pile looks more like a bell. The pattern of individual times up top has stayed the same.","Averages now crowd tightly around the same center. The predicted spread is just over a quarter of an hour."],"how":"The spread of sample averages is the *standard error*. Divide the individual spread of 2.2 hours by {root}, the square root of {group}, to get {m1} hours. A square root times itself gives the group size.","reflect":["Why can averages look bell-shaped when individual values do not?","Each average combines many independent draws. High and low values often balance. The pattern of averages can approach a bell even though the original times stay skewed."],"check":["A shop has many small orders and a few huge ones. You repeatedly average 64 independent orders from the same stable population with finite spread.","What pattern would you usually expect compared with single orders?"],"answers":[["Averages cluster closer to the same center","Combining many orders reduces the pull of any single purchase. The averages are less spread out and can look more bell-shaped."],["Individual orders become less spread out","Did any customer change what they bought? Which pile is made of averages?"],["Every average is identical","An unusually large order can still appear in a sample. Does averaging remove all chance variation?"]],"focus":"What shape do the group averages make?","objective":"Explain why sample averages bunch up while the original values stay spread out.","context":"The *central limit theorem* helps explain the shape. For large independent samples from the same population with finite spread, averages follow an increasingly bell-shaped pattern when measured in standard steps. The original times can remain lopsided."},"7.2":{"key":"power","options":[0.0,1.0,2.0,3.0],"previous":"7.1","question":"Do totals settle down the way averages do?","intro":"Draw exam scores independently, allowing repeats. Instead of sharing the points across the group, *add* them. Repeat 800 times to see how much group totals vary.","picture":["Totals from 800 groups","Zero means a group scored the expected total. Left of zero means fewer points. Watch how far the totals spread from zero."],"metrics":["Expected total","{m0}","Predicted spread","{m1}"],"prompt":"Choose 4 scores. How much does the spread grow?","labels":["1 score","4 scores","16 scores","64 scores"],"observations":["The sum of one score is the score itself. The expected total is about 67 points and the spread is about 11.47 points.","Four scores give four times the expected total. The spread doubles because each independent score adds variation.","The total can now vary by more points. Across groups of 16, the spread is four times the spread of a single score.","A sum of 64 scores has eight times the spread of one score. Dividing each sum by 64 would give the much steadier average."],"how":"Multiply the original mean by {group} for the expected total. Multiply the original spread by the square root of {group}, which is {root}. That gives a spread of about {m1} points.","reflect":["How can a total vary more even while an average varies less?","Each extra observation can move the sum. An average divides that sum by the group size, so each individual value has less pull."],"check":["A store records totals from independent sales with the same spread. A morning has four sales. An afternoon has sixteen.","Compared with morning totals, how spread out are afternoon totals in dollars?"],"answers":[["Twice as spread out","Four times as many independent sales multiply the spread of the sum by the square root of 4, which is 2."],["Half as spread out","That pattern fits the average sale. Are we adding or averaging the dollar amounts?"],["Four times as spread out","Four is the change in the number of sales. The spread of a sum uses the square root of that change."]],"focus":"How does the spread change as you add more scores?","objective":"Predict how adding more independent scores changes the spread of a sum.","context":"A sum keeps every extra point. Under the same conditions as for averages, large groups give a roughly bell-shaped distribution of sums. For independent scores, the variances add. Four scores give four times the variance, so the standard deviation doubles. A mean then divides the sum by four."},"7.3":{"key":"total","options":[0.0,1.0],"previous":"7.2","question":"Can a $52 average and a $1,872 total tell the same story?","intro":"A shop fills 36 independent orders. Orders average $50, with a standard deviation of $12. We use a bell curve to approximate the chance of beating a sales target.","picture":["One target for 36 orders","Look at the cutoff and the area to its right. Only the units change when you switch views."],"metrics":["Target","{target}","Chance of beating it","{m2}"],"prompt":"Select Total. Watch the numbers and the shaded area.","labels":["Average","Total"],"observations":["The average target is $52, two dollars above the usual $50. That is one standard error above the average we expect for 36 orders.","An average of $52 gives a total of $1,872. That total is $72 above the expected $1,800, also one spread step. The shaded chance stays the same."],"how":"Multiply an average by 36 to get its total. The $2 spread of the average becomes a $72 spread for the total. Both cutoffs are one step above the center. A bell curve is an approximation here.","reflect":["Why must the two chances agree?","The very same sets of 36 orders clear both targets. I just multiply the average and its cutoff by 36 to compare totals."],"check":["Five friends split a bill equally. They want the average cost to stay below $12 each.","What is the matching target for the total?"],"answers":[["Below $60","Five shares of $12 make $60. Dividing a total below $60 by five gives an average below $12."],["Below $12","Twelve dollars is one person’s limit. How many shares make up the bill?"],["Below $2.40","You divided the per-person cost by five. Would combining everyone’s shares make the total smaller?"]],"focus":"What changes about the scale and the shaded chance?","objective":"Translate a cutoff between an average and a total.","context":"Every set contains 36 orders. A $1 increase in its average means $36 more in the total. If the number of orders could change too, we would need to know it before converting the target."},"7.4":{"key":"total","options":[1.0,0.0],"previous":"7.2","question":"How can the average coin be worth 10.25 cents?","intro":"A jar has equal numbers of 1, 5, 10 and 25 cent coins. Draw four times, replacing each coin. Repeat for 800 groups. Record either the *sum* or the *mean* of each group.","picture":["Four draws per group","Each bar counts groups. Read the bottom scale. The dashed line marks the long-run average."],"metrics":["Expected result","{m0}¢","Predicted spread","{m1}¢"],"prompt":"Select Mean. What happens to the scale in cents?","labels":["Sum","Mean"],"observations":["A single coin averages 10.25 cents over many draws. Four draws have an expected total of 41 cents. An actual total always has a whole number of cents.","The bars look the same because the scale changed too. Divide each sum by four. Both the expected value and its spread become a quarter as large. The mean can include part of a cent."],"how":"The four possible values add to 41 cents. All are equally likely, so one draw averages 41 ÷ 4 = 10.25 cents. Four draws have an expected total of 4 × 10.25 = 41 cents.","reflect":["Why is it possible to get an average that is not a coin in the jar?","An average is what each draw would contribute if the total were shared equally. It can fall between the values of individual coins."],"check":["You pick one 1-cent coin and one 10-cent coin.","What is their average value?"],"answers":[["5.5 cents","The total is 11 cents. Dividing by two gives 5.5 cents, even though there is no half-cent coin in this jar."],["11 cents","That is the combined value. How many coins must share the total?"],["It must be a coin in the jar","Imagine splitting the total equally on paper. Does either coin have to be worth exactly that amount?"]],"focus":"What happens to the scale in cents?","objective":"Convert a distribution of totals into a distribution of averages.","context":"Changing from sum to mean divides every total by the same number. The bottom scale shrinks by that factor. Exactly the same groups go into corresponding bars."},"7.5":{"key":"batch","options":[1.0,2.0,3.0],"previous":"7.1","question":"Why do the bars change each run?","intro":"Ten cookies have 1 to 20 chips each. A *simulation* averages four random picks, returning each cookie after counting its chips. It does this 800 times.","picture":["800 averages of four cookies","Each bar counts groups with a similar average. The dashed line marks the predicted center. Compare the two spreads below."],"metrics":["Predicted spread","{m1}","Spread in this run","{m2}"],"prompt":"Choose Run B. Does the prediction change?","labels":["Run A","Run B","Run C"],"observations":["This run is slightly less spread out than the model predicts. The tray and the drawing rule determine the prediction.","New draws change the bars and spread. The tray and group size stayed the same, so the prediction held.","The measured spread is now a little above the prediction. Random runs can land on either side of it."],"how":"The tray contains 1, 2, 2, 3, 3, 3, 4, 6, 12 and 20 chips per cookie. Their population spread is about 5.64. Divide by the square root of four to predict a spread of about 2.82 chips for the averages.","reflect":["Why is a small difference between runs reasonable?","A run uses only some of the possible groups. Which groups come up varies. The predicted spread depends on the same tray and group size every time."],"check":["Two classmates each simulate 100 flips of a fair coin. They see 46 heads and 53 heads.","What best explains the difference?"],"answers":[["Random runs can give different counts","Each flip has the same chance. A finite run need not contain exactly half heads."],["One person must have used an unfair coin","Is it possible to get two heads in a row on a fair coin? Random runs can depart from half."],["The next run must balance the first two","Does a new independent flip know whether earlier flips were heads or tails?"]],"focus":"Which number stays fixed from run to run?","objective":"Separate variation in a simulation from the spread predicted by the model.","context":"The *law of large numbers* says that as we repeat independent draws from this tray, our running average tends toward the tray average. The prediction for groups of four stays fixed. The computer’s measured spread can vary from run to run."},"8.1":{"key":"size","options":[1.0,3.0,0.0],"previous":"7.1","question":"How precisely can a sample estimate a class average?","intro":"A sample averages 70 points. A *confidence interval* gives a range of plausible averages for the whole class. Here we know how spread out the class scores are, their *standard deviation* (SD).","picture":["95% confidence interval for the mean","The dot marks the sample average. The distance from the dot to either end is the margin of error. A shorter line gives a more precise estimate."],"metrics":["Students","{n}","Margin of error","±{m2} points"],"prompt":"Select 100 students. Watch where the line ends.","labels":["25 students","100 students","10 students"],"observations":["Start at 70 and go about 4.70 points each way. This range estimates the group average. Individual scores can be well outside it.","Four times as many independent observations halve the margin. The dot stays at 70 while both ends move closer to it.","A smaller sample leaves more uncertainty about the group average. The line stretches farther on both sides."],"how":"Assume independent scores from a bell-shaped population with a known standard deviation of 12. Divide 12 by the square root of {n} to get {s0}. For 95% confidence multiply that by about 1.96. The resulting margin is {m2} points.","reflect":["Why is the interval shorter with more students?","Averages from larger random samples tend to vary less. With the same confidence level and spread, we can estimate the population average more precisely."],"check":["Two random surveys have the same average, known population spread and confidence level. One includes 20 people, the other 80.","Which estimate has a smaller margin of error?"],"answers":[["The 80-person estimate","Four times the sample size gives half the margin under these conditions. The larger sample average varies less from sample to sample."],["The 20-person estimate","Imagine one unusual score. Which average gives it more pull?"],["Both have the same margin","They share a center. What happens to the line’s length when more people contribute?"]],"focus":"How far is each end from the average?","objective":"Explain how sample size changes the margin of error.","context":"Imagine repeating the same study many times. A 95% method produces intervals that contain the true average about 95 times out of 100 under the model. The 95% describes this track record."},"8.2":{"key":"kind","options":[1.0,0.0],"previous":"8.1","question":"What if we have to estimate the spread too?","intro":"Ten randomly chosen students average 7 hours of sleep. Their spread, or *standard deviation* (SD), is 1.5 hours. Did we estimate this from just these 10 or do we know it for the population?","picture":["95% confidence interval for average sleep","The line shows a range of estimates for everyone’s average. It stays centered on 7 hours. Watch the two ends."],"metrics":["Estimated average","7 hours","Margin of error","±{m2} h"],"prompt":"Select Known. How does the interval compare with Estimated?","labels":["Estimated","Known"],"observations":["Only these ten students told us how spread out sleep is. A method called t allows extra room for that uncertainty, about 1.07 hours each way.","Now we assume the true spread is already known. Using the normal curve, called z here, gives a smaller margin of about 0.93 hours."],"how":"Assume independent observations from a bell-shaped population. Divide 1.5 by the square root of 10 to get about 0.474 hours. Multiply by {s1} to get a margin of {m2} hours. The t multiplier is larger for a small sample.","reflect":["Why does it matter where 1.5 hours came from?","An estimate from ten students can miss the true spread. The t method accounts for that extra uncertainty. If the population spread is known we can use z."],"check":["You estimate average commute time using 12 independent observations from a bell-shaped population. The only spread you have was calculated from those same 12 trips.","Which method accounts for estimating the spread?"],"answers":[["The t interval","The true population spread is unknown. With a small sample the t interval allows for uncertainty in the estimated spread."],["The z interval for a known spread","Having a number for the sample’s spread differs from knowing the spread for all trips. Where did yours come from?"],["An interval of zero width","A small sample gives one average. Could another random set of 12 trips give a different one?"]],"focus":"Which interval is wider? What did we have to estimate?","objective":"Choose a method by checking where the spread came from.","context":"The *standard error* estimates how much the sample mean varies across studies. Multiplying it by a number from the chosen curve gives the margin. For 95% intervals the t and z multipliers get closer as sample size grows."},"8.3":{"key":"ci","options":[1.0,2.0,0.0],"previous":"8.1","question":"How sure can we be about a survey percentage?","intro":"Of 100 people chosen at random, 58 say yes. This sample *proportion* is 58%. We want to estimate the percentage who would say yes in the whole population.","picture":["A range for the population percentage","The middle dot stays at 58%. The ends show a range for the whole population’s yes rate."],"metrics":["Lower end","{m1}","Upper end","{m2}"],"prompt":"Select 99% confidence. Which way do the ends move?","labels":["95%","99%","90%"],"observations":["In this example the range runs from 48.3% to 67.7%. It includes 50%, so a majority in the sample alone is weak evidence of a population majority.","A method designed to capture the true proportion more often needs a wider range for the same data. All 100 answers stay the same.","A lower confidence level permits a narrower range. Repeated surveys using this method will miss the true proportion more often."],"how":"Here we have 58 yes and 42 no, enough for a rough normal approximation with independent answers. Start at 58% and move about {points} percentage points each way. A 95% method aims to cover the true proportion about 95 times in 100 repeated surveys.","reflect":["Why would someone accept a wider range?","With the same data, a wider interval can give a method that captures the true percentage more often over repeated samples."],"check":["A pollster keeps all the answers fixed and changes from a 90% to a 99% confidence interval using the same method.","What should you expect?"],"answers":[["The interval gets wider","Greater confidence costs some precision when the sample stays the same."],["The sample percentage goes up","Did anyone change an answer? The confidence level sets how far to reach around the sample percentage."],["The interval gets narrower","A narrower interval has fewer possible values inside it. Would that make it easier to capture an unknown percentage?"]],"focus":"How does confidence affect the width of the interval?","objective":"Predict what happens to an interval when the confidence level rises.","context":"From 50% to 58% is a rise of eight *percentage points*. Use that unit to say how far each end is from 58%. The simple approximation used here can be poor with only a few yes or a few no answers."},"8.4":{"key":"e","options":[10.0,5.0,20.0],"previous":"8.1","question":"How many home sales should we sample?","intro":"We want the average sale price. Earlier sales suggest a spread of $60,000. Our *margin of error* is how far we plan to go either side of the estimate for 95% confidence.","picture":["How many sales to sample","Each bar shows a possible survey plan. The longer the bar, the more independent sales the plan needs."],"metrics":["Target margin","±{money}","Sales needed","{m1}"],"prompt":"Select $5,000. How many sales do we need to halve the margin?","labels":["$10,000","$5,000","$20,000"],"observations":["To get within about $10,000 on either side of the estimate, the plan calls for 139 sales. The calculation assumes the earlier spread is a good guide.","Halving the margin requires about four times as many sales. Collecting twice as many would still leave the range too wide.","Accepting twice the original margin reduces the plan to 35 sales. Fewer observations cost less to collect but leave more uncertainty."],"how":"Multiply $60,000 by about 1.96 for 95% confidence. Divide by {money}, then multiply that answer by itself. Round up to {m1} whole sales to meet the target under these assumptions.","reflect":["Why does twice the precision take so much more work?","The margin shrinks with the square root of the sample size. Halving the margin takes about four times as many independent observations."],"check":["A university planned 100 interviews. It now wants half the margin of error, keeping the same confidence level and estimated spread.","About how many interviews should it plan?"],"answers":[["400","The square root of 400 is twice the square root of 100. That halves the margin."],["200","Doubling the number helps. Does the square root of 200 double the square root of 100?"],["50","Fewer independent answers leave more uncertainty. Which direction must the sample size go?"]],"focus":"How many sales would you need for a smaller margin?","objective":"Plan how many observations are needed for a chosen margin.","context":"The target is half the planned interval width. It describes the precision of a method over many possible random samples. It cannot guarantee the error of this one estimate."},"8.5":{"key":"rate","options":[50.0,20.0,80.0],"previous":"8.3","question":"What if we have no idea how many will say yes?","intro":"A survey asks who was born in the state. We need a sample size before we know the answer. We plan for a margin of 5 percentage points at 95% confidence.","picture":["Planning for different yes rates","Bars count the people needed for each plan. These are guesses used for planning. No responses have been collected."],"metrics":["Assumed yes rate","{value}%","People needed","{m1}"],"prompt":"Select 20%. Does the survey need more or fewer people?","labels":["50%","20%","80%"],"observations":["A half-and-half split has the most variation in yes and no answers. Using 50% protects against underestimating the sample size when the rate is unknown.","At 20%, most answers would be no. We need fewer people if that planning guess is justified. If it is too low, the margin could exceed the target.","At 80%, most answers would be yes. Swapping yes and no leaves the variation the same, so the plan matches the 20% case."],"how":"Multiply the yes share by the no share. This product is largest at 0.50 × 0.50. Multiply the product by (1.96 ÷ 0.05) squared and round up. The usual large-population plan gives {m1} independent responses.","reflect":["Why choose a 50% planning value if no prior survey exists?","Half yes and half no is the most variable split. It gives the largest required sample for the chosen confidence level and margin in this model."],"check":["A club wants to estimate the percentage who use a new service. Nobody has surveyed members yet.","Which assumption gives the safest sample size for this approach?"],"answers":[["50% yes","A 50–50 split gives the maximum variation. This choice guards against planning for too few responses."],["10% yes","A strong guess that almost everyone says no reduces the planned sample. What if the answers are evenly split?"],["90% yes","Ninety percent yes is as lopsided as ten percent yes. Which split gives the most uncertainty?"]],"focus":"Compare 20% with 80%. Do they need the same number of people?","objective":"Plan for the most variable split when the yes rate is unknown.","context":"A margin of five percentage points around 40% would reach from 35% to 45%. Plan for enough completed responses. Inviting 300 people may give you fewer than 300 answers."},"8.6":{"key":"batch","options":[1.0,2.0,3.0],"previous":"8.1","question":"What does 95% confidence mean over many surveys?","intro":"In this simulation we know the population’s mean height is 165 cm. Each new sample gives a different estimate and a different interval. We can check which intervals reach the true mean.","picture":["30 separate 95% intervals","Each row is one sample. The vertical line is the true mean. A cross marks an interval that misses."],"metrics":["Reached 165 cm","{m0}","Target over many samples","{m2}"],"prompt":"Select Batch B. Count the intervals that miss the line.","labels":["Batch A","Batch B","Batch C"],"observations":["One interval misses. The other 29 reach 165 cm. Small batches can capture the true mean more or less often than 95%.","Two intervals miss the line. The true mean stayed at 165. It is the intervals that moved when new samples were drawn.","Two miss again, in different places. Confidence describes the method over many repetitions. It gives no guarantee for one batch."],"how":"Each simulated sample mean has a standard error of 1.40 cm. Add and subtract about 1.96 × 1.40 = 2.74 cm. Count the intervals that include 165, then divide by 30. This batch gives {m1}.","reflect":["What is the 95% describing?","If I kept taking new random samples and making intervals the same way, about 95% of those intervals would contain the fixed population mean under the model."],"check":["A research team computes one 95% confidence interval for a population mean.","What does the confidence level describe?"],"answers":[["How often the method captures the true mean in repeated samples","Under the assumptions the procedure generates intervals that contain the fixed mean about 95% of the time over many samples."],["The share of individuals whose heights are inside this interval","Each line estimates one population mean. Would that also tell us where individual measurements fall?"],["A 95% chance that the fixed mean is inside this particular finished interval","The mean and this interval are now fixed. In the simulation, what changes when you repeat the sampling?"]],"focus":"How many intervals miss the target in this batch?","objective":"Interpret confidence as a property of repeated intervals.","context":"In a real study the vertical line would usually be invisible. The true average is fixed, but we do not know its value. We can test a method in a simulation because we set that value ourselves."},"9.1":{"key":"side","options":[0.0,1.0,2.0],"previous":"7.1","question":"Which results would challenge a claim?","intro":"A school claims the average score is 65. Treat that as the starting claim, the *null hypothesis*. The *alternative* tells us which differences we are looking for. We choose it before looking at scores.","picture":["Three questions about a mean of 65","If the claim holds, shading shows the chance of results at least as far in the planned direction. We estimate the spread from these scores."],"metrics":["Average of 163 scores","66.90","Chance under the claim","{chance}"],"prompt":"Select Higher. Which end of the curve counts now?","labels":["Either way","Higher","Lower"],"observations":["If 65 is right, a result this far above or below it would be unusual. The two shaded ends count departures in both directions.","We planned to look only for an increase. The result is above 65, so only the small upper end counts. It is about half the two-sided chance.","We planned to look for a decrease. Our average is above 65. Nearly the whole curve is at or below that result, so it offers little evidence of a decrease."],"how":"The sample average is 1.90 points above 65. Divide the unrounded gap by the estimated typical fluctuation of a sample average, {s1} points. This gives a t score of {m0}. The shaded fraction is the p-value. Assume independent, randomly sampled students.","reflect":["Why decide on a direction first?","If I choose the direction after seeing which way the data go, I give myself two chances to find a surprise while counting only one."],"check":["A factory’s bags should average 500 grams. Bags that are too heavy waste material. Bags that are too light disappoint customers.","Which question fits this inspection plan?"],"answers":[["Is the average different from 500 grams in either direction?","Both overfilling and underfilling matter, so both ends of the curve count."],["Is the average above 500 grams?","That would catch waste. Would it also catch underfilling?"],["Is the average below 500 grams?","That would catch underfilling. Think about the second cost the factory cares about."]],"focus":"Which end would count if you had planned to test for a decrease?","objective":"Define an alternative before seeing which way the data point.","context":"A two-sided test looks for changes in either direction. A one-sided test looks in a direction you chose in advance. The shaded area is the *p-value*. It counts how often we’d get results at least as extreme if the starting claim and model held."},"9.2":{"key":"alpha","options":[1.0,0.0,2.0],"previous":"9.1","question":"What can go wrong when we look for an improvement?","intro":"A study tries to spot a 3-point gain. A *false alarm* means reporting improvement when there is none. *Power* is the chance of finding the gain when it really is 3 points.","picture":["How often the study would report improvement","The top bar assumes no gain. The bottom one assumes a real 3-point gain. A longer bar means the study reports improvement more often."],"metrics":["False alarm","{m0}","Power","{m2}"],"prompt":"Select 1%. Do fewer false alarms come at a cost?","labels":["5%","1%","10%"],"observations":["With this rule, about 5 in 100 studies with no gain give a false alarm. In a different set of studies with a true 3-point gain, about 44 in 100 detect it.","A stricter rule cuts false alarms. Now only about 20 in 100 studies detect the real gain. Most miss it.","A more lenient rule detects more real gains. It also reports improvement more often when there is none."],"how":"Here we use 25 independent scores and a normal model with a known standard deviation of 10. The false alarm rate is the chance of a Type I error. Missing a real 3-point gain is a Type II error. That chance is {m1}. Subtract it from 100% to get power.","reflect":["Why can’t we judge a study by its false alarm rate alone?","A study that almost never reports improvement may also miss most real improvements. I need to check power for a gain that matters."],"check":["Two teams plan the same study with the same sample size. One team requires stronger evidence before declaring a gain.","If a real gain of the planned size exists, what is the likely trade-off?"],"answers":[["The stricter team will miss it more often","With the data collection plan fixed, a stricter rule makes it harder to detect a real gain."],["The stricter team will catch it more often","The stricter rule removes some results from the set that counts as a discovery. Does that make a discovery easier?"],["Both teams must detect the gain every time","A real gain changes the pattern of results across many studies. Could one random sample still look ordinary?"]],"focus":"Do fewer false alarms come at a cost?","objective":"Distinguish a false alarm from a missed real improvement.","context":"Think of an alarm that sometimes rings when there is no smoke. Making it harder to trigger reduces false alarms. It can also make the alarm miss a real fire."},"9.3":{"key":"kind","options":[1.0,0.0],"previous":"8.2","question":"Which curve should we use to judge a difference?","intro":"Suppose 25 scores average 73. We’re checking a claim of 70. The choice of curve depends on how we got our measure of spread, 12 points.","picture":["How often would a result this extreme occur?","The ends of the curve count differences at least as extreme in either direction if the claim holds. Compare the shaded share."],"metrics":["Reference curve","{method}","Chance under the claim","{chance}"],"prompt":"Select Known. Watch the shaded share change.","labels":["Estimated","Known"],"observations":["We estimated the spread using the sample. The t curve leaves extra room at the ends for that uncertainty. About 22 in 100 results would be this extreme under the claim.","If the population spread is known, we can use the normal curve, called z. Its ends carry slightly less probability, about 21 in 100 here."],"how":"Assume independent scores from a normal population. Divide 12 by the square root of 25 to get 2.4 points. Our 3-point gap is 3 ÷ 2.4 = 1.25 typical fluctuations from 70. For estimated spread, use t with 25 − 1 = 24 degrees of freedom. The area in both ends gives the p-value.","reflect":["Why do the two methods give different answers for the same gap?","The t method accounts for having to estimate spread from the same small group. The z method uses the known population spread."],"check":["A researcher compares the mean of 16 independent, normally distributed response times with a target. The researcher estimated the spread from those 16 times.","Which reference curve fits?"],"answers":[["The t curve","The population spread is unknown. The t method accounts for estimating it from the sample."],["The z curve for a known spread","Where did the measure of spread come from? Could a new group of 16 give a different estimate?"],["Whichever gives the smaller probability","Choosing after seeing the result can exaggerate the evidence. What feature of the study tells us which method to use?"]],"focus":"Does the chance change even though the scores stay fixed?","objective":"Decide whether a test of a mean needs a t or a z curve.","context":"Two studies can both report a spread of 12. The key question is how they found it. A sample estimate could change in the next study. The t curve allows for that uncertainty."},"9.4":{"key":"alpha","options":[1.0,0.0,2.0],"previous":"9.1","question":"Can two teams make different decisions from the same data?","intro":"Our sample averages 66.90. If the true average were 65, how often would a test give a result at least this far away? That chance under the model is the *p-value*.","picture":["Same evidence, different rules","The dot is the p-value. Before testing, each team chose a cutoff. Values in the shaded band count as strong evidence against a mean of 65."],"metrics":["p-value","{chance}","Team’s cutoff","{choice}"],"prompt":"Select 1%. Does the dot move, or does the band change?","labels":["5%","1%","10%"],"observations":["The p-value is about 4.4%. It falls below the team’s 5% cutoff. This team would reject the claim of 65, assuming the model fits.","The p-value stays put. It is above 1%, so this team lacks enough evidence to reject 65. The result still leaves room for a difference.","The band reaches farther. The same p-value is below 10%, so this team would reject 65. A looser rule permits more false alarms."],"how":"Here we assume a known population standard deviation of 12 and independent random sampling. The average of 163 scores is about 66.90. Its distance from 65 equals {m0} standard errors. Count both ends of the normal curve. The cutoff is called *alpha*. A p-value below the cutoff is *statistically significant* by that rule.","reflect":["What does a p-value of 4.4% mean here?","If the mean were 65 and the model held, about 4.4% of repeated studies would produce a test result at least this far from the claim in either direction. It does not tell me the chance that 65 is true."],"check":["A team planned a 5% cutoff. Its test returns a p-value of 8%.","Which conclusion is justified?"],"answers":[["There is too little evidence to reject the starting claim at 5%","Eight percent exceeds the planned cutoff. The study leaves the question open."],["There is an 8% chance the starting claim is true","The calculation starts by assuming the claim. What kinds of repeated test results does the 8% count?"],["The starting claim has been proved true","Failing to find strong evidence against a claim leaves other values possible. Could the study have missed a real difference?"]],"focus":"Does the dot move, or does the band change?","objective":"Interpret the p-value under the claim and compare it with a planned cutoff.","context":"In 9.1 we estimated the spread, so a two-sided t test gave about 3.7%. Here we assume a known spread and use z. The same scores can give different p-values under different assumptions. Changing just the cutoff leaves the p-value alone."},"9.5":{"key":"ref","options":[7.0,6.7,7.5],"previous":"9.4","question":"Does average sleep differ from a target?","intro":"We have sleep reports from 161 students. A *one-sample t-test* compares their average with a proposed population average. Each study below has its own target, chosen in advance.","picture":["Where the target sits relative to the sample","The dot is our sample average. The line marks the target. If that target were true, the p-value measures how often we’d get a test result at least this far out in either direction."],"metrics":["Sample average","7.047 hours","Two-sided p-value","{chance}"],"prompt":"Select 6.7 hours. Does the p-value grow or shrink?","labels":["7 hours","6.7 hours","7.5 hours"],"observations":["The average is close to 7. If 7 were correct, a difference at least this extreme would be common. We have little evidence against it.","The observed average is well above 6.7 for this sample size and spread. A gap this extreme would be rare if 6.7 were correct.","The sample average is well below 7.5. The test counts extreme differences in either direction, so this target also gives a small p-value."],"how":"Two missing sleep reports are left out. Subtract {value} from 7.0472 hours. Divide by the estimated standard error of {s1} hours to get t ≈ {m0}. Compare both ends of a t curve with 160 degrees of freedom. Generalizing requires a suitable sample and independent observations.","reflect":["Why does the p-value change when nobody’s sleep changes?","Each target makes a different claim. A target farther from the sample mean produces a larger standardized distance and a smaller two-sided p-value here."],"check":["A class’s average test time is 42 minutes. Compare two proposed population averages using the same data and the same two-sided test.","Which target gives the smaller p-value?"],"answers":[["50 minutes","The 8-minute gap is more extreme than a 1-minute gap when the sample size and spread stay fixed."],["41 minutes","Measure the distance from 42 for both targets. Which one is farther away?"],["The two must be equal","The data are fixed. Did the gap between the data and the target also stay fixed?"]],"focus":"How far is the proposed mean from the sample average?","objective":"Explain how the distance to a proposed mean affects a two-sided test.","context":"A *standard error* describes how much averages tend to fluctuate. The t score counts how many of those steps separate the sample average from the target. The farther out the result, the smaller the two-sided p-value."},"9.6":{"key":"k","options":[50.0,59.0,65.0],"previous":"9.4","question":"How many yes votes would suggest a majority?","intro":"A random survey asks 100 people to vote yes or no. We want evidence that more than half of the population would vote yes. We start by assuming an even split.","picture":["Counting yes votes out of 100","Each square is a vote. Filled squares count yes. The line marks the expected 50. The p-value estimates the chance of this many yes votes or more if the population were evenly split."],"metrics":["Yes votes","{value} of 100","Approximate p-value","{chance}"],"prompt":"Select 59 yes. How far past halfway do the votes reach?","labels":["50 yes","59 yes","65 yes"],"observations":["Exactly half say yes. This gives no evidence of a majority. The smooth curve we use to estimate the chance puts half its area above the center.","Nine extra yes votes give a one-sided p-value of about 3.6% by the normal approximation. That is below a 5% cutoff. The sample supports a majority under this model.","Fifteen extra yes votes give much stronger evidence of a majority. Our conclusion still depends on how people were sampled."],"how":"With independent responses and a 50% starting claim, the expected count is 50 and its standard deviation is 5. Subtract 50 from {value}, then divide by 5 to get z = {m0}. Use the area to its right on the normal curve. An exact count calculation can differ.","reflect":["Why count only the high end here?","The study planned to look for more than half. A surprisingly small yes count would point in the opposite direction."],"check":["A random poll asks if support differs from 50% in either direction. It gets 42 yes votes out of 100.","Which outcomes should count as at least this far from 50?"],"answers":[["42 or fewer and 58 or more","Both ends are at least 8 votes from 50. The question asks about either direction."],["Only 42 or fewer","That would fit a question about lower support alone. Would an equally big rise also matter here?"],["Only exactly 42","Include results still farther from 50. Which counts are at least 8 votes away?"]],"focus":"How far past halfway do the votes reach?","objective":"Choose which tail of the distribution counts for a planned question.","context":"A *one-sided* test here counts only votes at or above our result. The exact count model uses whole numbers. A smooth bell curve estimates this chance and can give a slightly different answer near a decision cutoff."},"10.1":{"key":"reverse","options":[0.0,1.0],"previous":"9.5","question":"Which group sleeps longer, and by how much?","intro":"How long do students sleep? We treat students living on campus and those living off campus as *independent groups*. Each student belongs to one group and we assume their reports are unrelated.","picture":["Average hours of sleep","Subtract the second row from the first. The p-value asks how often we’d see a test result this extreme in either direction if both population averages were equal."],"metrics":["First minus second","{gap} h","Two-sided p-value","{chance}"],"prompt":"Select Off first. What changes when we switch the order?","labels":["On first","Off first"],"observations":["On campus minus off campus is about −0.18 hours. That is about 11 minutes less sleep on average for the on-campus students in this sample.","Off campus minus on campus is about +0.18 hours. The sign changed. The size of the gap and the chance of a result this extreme in either direction stayed the same."],"how":"We have 94 on-campus and 67 off-campus reports. Welch’s t-test uses each group’s own estimate of spread. Divide {s0} hours by the standard error of {s1} hours to get t ≈ {m0}. A p-value near 27% leaves too little evidence to claim a difference at a 5% cutoff.","reflect":["Does the difference prove that where students live changes sleep?","No. The two groups could differ in other ways, such as work hours. And a large p-value also leaves room for a real difference that this sample missed."],"check":["Two independent groups average 32 and 28 minutes of travel. A student reverses the group order and repeats the same two-sided test.","What changes?"],"answers":[["The difference goes from +4 to −4 minutes","The subtraction changes direction. Its size and the two-sided p-value stay the same."],["The size of the gap doubles","Draw the distance between 28 and 32. How far is it in the other direction?"],["The two-sided p-value changes","Both directions already counted in the original test. Did the size of the gap or its uncertainty change?"]],"focus":"What changes when we switch the order?","objective":"Reverse a subtraction and separate direction from the size of a gap.","context":"A two-sided p-value asks how often a test would give a result at least this extreme in either direction if the two population means were equal and our assumptions held. Reversing the subtraction swaps the ends of the curve."},"10.2":{"key":"other","options":[0.0,2.0,3.0],"previous":"8.1","question":"Can one small group limit a comparison?","intro":"Two independent groups average 74 and 70 points. Group 1 has 25 people. Change the size of group 2 to see how much the 4-point gap could vary across studies.","picture":["Uncertainty around a 4-point difference","The dot stays at 4. Each side of the line shows one *standard error*, the typical variation in the gap across studies. A shorter line means a more precise estimate."],"metrics":["Group 2 size","{choice}","Standard error","{error} points"],"prompt":"Select 64 people. Does the line grow or shrink?","labels":["10 people","64 people","100 people"],"observations":["Group 2 is small and its scores vary more. The standard error is larger than the gap we observed, so this is a fairly imprecise comparison.","The larger second group makes its average steadier. The line shortens even though we kept the observed gap at 4 points.","Adding more people to group 2 still helps. Now the first group, fixed at 25, accounts for most of the remaining uncertainty."],"how":"Assume independent normal populations with known standard deviations of 10 and 15. Add 10 × 10 ÷ 25 to 15 × 15 ÷ {n}, then take the square root. This gives a standard error of {error} points. For a z-test of equal means, divide 4 by this number.","reflect":["Could we remove all uncertainty by making only group 2 huge?","No. Group 1’s average would still vary from sample to sample. Both averages contribute to uncertainty in their difference."],"check":["Two independent groups have the same known spread. One contains 20 people, the other 200. You can recruit 20 more.","Where will they improve the precision of the comparison most?"],"answers":[["In the group with 20 people","Doubling the smaller group reduces its large contribution to the uncertainty much more than adding a few to the larger group would."],["In the group with 200 people","Its average is already steadier. Which group’s average is still more affected by a few unusual observations?"],["Either group helps equally","Both additions help. Compare doubling 20 with increasing 200 by only a tenth."]],"focus":"How does group size change the standard error?","objective":"Identify the contribution of each group to a comparison’s uncertainty.","context":"An *SD* is a standard deviation. Here the two SDs describe the spread of individual scores inside each population. A *standard error* describes how much the difference between sample averages can vary."},"10.3":{"key":"b","options":[47.0,62.0,77.0],"previous":"9.6","question":"How far apart are two yes rates?","intro":"Two independent groups of 100 answer the same yes or no question. Compare their percentages by subtraction. A difference between two percentages is measured in *percentage points*.","picture":["Yes responses in each group","The guide marks Group A’s 62%. The p-value asks how often the test would give a result this extreme in either direction if the populations had equal yes rates."],"metrics":["A minus B","{gap} points","Two-sided p-value","{chance}"],"prompt":"Select 62% in B. What happens to the gap?","labels":["47% in B","62% in B","77% in B"],"observations":["Group A has 15 more yes votes per 100. If the population rates matched, a gap this extreme in either direction would be unusual under the test model.","Both bars reach 62%. A gap of zero gives a p-value of 100%. The two populations could still differ. Try 77% in B.","Now A is 15 points lower. More people said yes overall. That changes the estimated variation, so the p-value differs slightly from the first example."],"how":"For this test, assume equal population rates. Combine all the yes votes, {yes} out of 200, to estimate one shared rate. Use that rate to find the typical fluctuation of the gap, about {sepp} percentage points. The gap divided by that fluctuation gives z ≈ {m0}.","reflect":["Why can two gaps of 15 points give slightly different p-values?","The mix of yes and no responses affects uncertainty. When the combined yes rate is farther from half, the same size gap can be more unusual."],"check":["Support rises from 40% in one group to 50% in another.","How many percentage points apart are the groups?"],"answers":[["10 percentage points","Subtract the two rates. The increase relative to the original 40% would be 25%, a different question."],["25 percentage points","Dividing the 10-point difference by the original 40% answers a relative-change question. What is the direct subtraction?"],["90 percentage points","Adding tells you the sum of the two rates. How far apart are their endpoints?"]],"focus":"How large is the gap? Which group has the higher rate?","objective":"Find a difference in percentage points and interpret its sign.","context":"A two-sided test considers gaps favoring either group. Assuming equal population rates, a small p-value means a result this extreme would be unusual in either direction. Check the size of the gap as well."},"10.4":{"key":"pair","options":[0.0,1.0,2.0],"previous":"9.5","question":"Did stress change for the same students?","intro":"Each student reported stress at several times. In a *paired comparison*, we subtract two scores for each person first. Then we average those differences.","picture":["Three students from the sample","Read across one row at a time. We subtract the later score from the earlier score. A minus sign means stress rose."],"metrics":["Students with both scores","{n}","Average difference","{gap} points"],"prompt":"Select Weeks 1 & 12. Check the first student’s row, then the average.","labels":["Weeks 1 & 6","Weeks 1 & 12","Weeks 6 & 12"],"observations":["For the first student, 5.9 − 9.0 = −3.1. Stress rose. Across all 162 complete pairs, the average rise was much smaller, about 0.38 points.","The first student’s stress fell from 5.9 to 4.3. Across all 159 pairs it rose by about 1.67 points on average. One person needn’t follow the overall pattern.","Now each comparison starts at week 6. The 158 students with both reports averaged about 1.26 points higher at week 12. Missing reports can change who contributes."],"how":"Use only students with both selected reports. The difference is earlier minus later. A paired t-test compares the average difference of {s0} with zero. Divide that difference by its standard error, {s1}, to get t ≈ {m0}. This assumes independent students. Repeated ratings from one student can be related.","reflect":["Why keep each student’s two scores together?","My question is about change within a person. Keeping scores together lets me measure individual changes and see how much they vary across students."],"check":["A researcher measures typing speed before and after practice. The same 30 students take both tests.","What is the first calculation for a paired comparison?"],"answers":[["Each person’s own change in speed","Each before score belongs with that student’s after score. The 30 changes are the observations for the paired test."],["The difference between the fastest people on each day","The fastest student might be a different person each time. What links the two observations for each learner?"],["The average of all 60 speeds together","One combined average loses the time order. Which two scores tell you how one person changed?"]],"focus":"How does the first student’s change compare with the average change?","objective":"Pair each person’s scores before averaging the changes.","context":"With earlier minus later, a negative result signals a rise. Reversing the order changes the sign. Missing follow-up reports also deserve attention because the people who responded could differ from those who stopped."},"10.5":{"key":"type","options":[0.0,1.0,2.0],"previous":"10.4","question":"How do I choose a comparison?","intro":"First ask what one answer looks like. Is it a number or a yes or no? For numbers, check whether the same person appears in both sets. The study design guides the choice.","picture":["What one record contains","Look at who gave each answer. Each number is a measurement. Yes or no tells us which category a person chose."],"metrics":["Data","{kind}","Method","{s0}"],"prompt":"Select Stress. Find the two numbers for the same student.","labels":["Sleep","Stress","Yes rates"],"observations":["Each student reports hours once. The groups contain different students. Welch’s t-test compares two independent group averages while allowing different amounts of spread.","Each student reports stress twice. Two scores belong to one person, so a paired t-test works with that student’s change.","Each person gives one yes or no. For two independent groups, compare the percentages who said yes with a two-proportion z-test."],"how":"{compare} These examples assume suitable sampling and independence between people. For repeated yes or no answers from the same people, an independent-groups test would be inappropriate.","reflect":["Why isn’t seeing two columns enough to choose a method?","Two columns might represent different groups or two measurements on the same people. I also need to know whether each answer is a measurement or a category."],"check":["A college asks a random sample of first-year students and a separate random sample of seniors whether they use the library. Each person answers yes or no once.","Which comparison fits these independent groups?"],"answers":[["A test of two proportions","The answer is yes or no. The quantity to compare is the share answering yes in each group."],["A paired t-test","Were the same students asked twice? Look for a person who links an answer in one group to an answer in the other."],["Welch’s t-test of average hours","Check the question. Did students report a number of hours, or a yes or no?"]],"focus":"What does each person contribute to this study?","objective":"Use the study design and the answer type to choose a comparison.","context":"Ask who could change places in the data. Matching one person’s before score to a different person’s after score breaks a real pair. For independent groups there was no person-to-person match to preserve."},"11.1":{"key":"df","options":[5.0,10.0,20.0],"previous":"9.4","question":"Is a mismatch score of 10 unusual?","intro":"A *chi-square* score measures mismatch. How many pieces can vary freely before a total fixes the rest? That count, the *degrees of freedom*, helps us judge the score.","picture":["Where 10 falls on a chi-square curve","The line stays at 10. The shaded area shows how often we’d see a score of 10 or more if the model fits."],"metrics":["Average score","{m0}","Chance of 10 or more","{m2}"],"prompt":"Select 20 pieces. Is most of the curve above or below 10?","labels":["5 pieces","10 pieces","20 pieces"],"observations":["With 5 degrees of freedom, 10 is twice the average score. Only about 8 in 100 results reach 10 under this model.","Now 10 is the average. A little less than half the curve lies above it. The long right end pulls the average above the middle value.","With more pieces contributing to the total, 10 looks small. Nearly 97 in 100 results reach it under the model."],"how":"A chi-square curve with {value} degrees of freedom has mean {value}. One way to build it is to square {value} independent standard normal scores and add them. Squaring makes each part zero or positive, so the total can never be negative.","reflect":["Why do we need the degrees of freedom to interpret a score?","A total made from more independent pieces tends to be bigger. The same score can be near the high end of one curve and quite ordinary on another."],"check":["Two chi-square curves have 4 and 16 degrees of freedom. A researcher marks the value 12 on both curves.","On which curve is a score of 12 or more less likely?"],"answers":[["The curve with 4 degrees of freedom","Its mean is 4. A score of 12 is much farther into its upper end than it is on the curve centered at 16."],["The curve with 16 degrees of freedom","Its mean is 16. Would reaching 12 be unusually high on that curve?"],["Equally likely on both curves","The line stays at 12. What happens to the curve when we add more independent pieces?"]],"focus":"Is most of the curve above or below 10?","objective":"Explain why the same chi-square score can be unusual in one setting and typical in another.","context":"Imagine splitting 100 votes among three choices. If you know the first two counts, you can work out the third. Only two counts are free to vary before the total fixes the last one. The controls here explore curves for several different numbers of free pieces."},"11.2":{"key":"add","options":[0.0,8.0,16.0],"previous":"11.1","question":"Do the choices match the proposed mix?","intro":"A café expects 40 of 100 customers to choose A, 40 to choose B and 20 to choose C. A *goodness-of-fit test* checks how far the actual counts stray from that plan.","picture":["Customers choosing each option","Short lines mark the expected counts. If the café’s proposed mix is right, the p-value estimates how often we’d see this much mismatch or more."],"metrics":["Chi-square score","{m0}","p-value","{chance}"],"prompt":"Select Move 8. Which two bars miss their targets?","labels":["No moves","Move 8","Move 16"],"observations":["All three counts match their targets exactly, giving a mismatch score of zero. Random choices would usually have at least some small gaps.","A has 8 extra and B has 8 fewer. Both gaps add to the score. Random variation could fairly often produce a mismatch this big under the plan.","Doubling both gaps makes the score four times as large. A mismatch at least this large would be rare if the proposed mix were right."],"how":"For A, multiply the gap of {value} by itself, then divide by 40. That gives {s1}. B adds the same amount. C adds zero. Two counts can vary freely because all three must total 100. Use 2 degrees of freedom and assume independent choices.","reflect":["Why don’t a surplus and a shortage cancel out?","We square each gap before adding. Being 8 above and 8 below both increase the mismatch score."],"check":["A spinner has three colors in known proportions. A student counts the colors in 120 independent spins.","What should a goodness-of-fit test compare?"],"answers":[["Actual counts with the counts predicted by the color proportions","The proposed mix gives an expected count for each color. The test combines the discrepancies across colors."],["Just the two most common colors","Each color has an expected count. What if the least common color is the one farthest from its target?"],["The total spins with the total predicted spins","Both totals must be 120. Could all the outcomes be one color and still total 120?"]],"focus":"Which bars miss their targets?","objective":"Compare a set of counts with a proposed mix of choices.","context":"The score is zero when every count meets its target. Moving a choice from B to A creates *two* gaps. Large scores count against the proposed mix, so the p-value counts the part of the curve at or above our score."},"11.3":{"key":"show","options":[0.0,1.0,2.0],"previous":"11.2","question":"Do students in every year have the same housing mix?","intro":"One survey recorded each student’s year and residence. If these two answers are *independent*, knowing the year tells us nothing about where a student lives.","picture":["Year and residence for 163 students","Follow the highlighted first-year, on-campus cell. Switch from the actual count to what we’d expect under independence."],"metrics":["First-year on campus","{cell}","Table shows","{unit}"],"prompt":"Select Expected. How does the highlighted number compare with 41?","labels":["Observed","Expected","Cell score"],"observations":["We counted 41 of the 45 first-year students living on campus. Across all years, 95 of 163 live on campus.","Apply that overall rate to the 45 first-year students. We’d expect about 26 on campus. An expected count is an average, so it can include a fraction.","The gap between 41 and 26.23 adds 8.32 to the mismatch score. All eight cells together give 38.92. The table gives strong evidence of an association under the model."],"how":"Multiply 45 by 95 and divide by 163 to get 26.23. Each cell contributes a score. Multiply the gap between the observed and expected counts by itself, then divide by the expected count. The whole table has 3 degrees of freedom. With independent records, the p-value is below 0.1%.","reflect":["Does this table explain why housing differs by year?","No. It shows a relationship in these data. Rules about housing or other factors could help explain it. The survey alone cannot identify a cause."],"check":["In a survey of 200 students, 50 ride a bike. Among the students, 40 are seniors.","If biking and year are independent, how many seniors would we expect to ride a bike?"],"answers":[["10","One quarter of all students ride a bike. One quarter of 40 seniors is 10."],["50","That is the count for the whole survey. What fraction of all 200 students does it represent?"],["20","That would be half the seniors. Is half of the entire group riding a bike?"]],"focus":"How does this number help us understand the count of 41?","objective":"Find the expected count in one cell if two characteristics are unrelated.","context":"If every year had the same housing mix, the first-year group would have the same on-campus share as the whole survey. We compare actual and expected counts in *every* cell to judge the evidence. One cell alone cannot tell the whole story."},"11.4":{"key":"diff","options":[52.0,40.0,60.0],"previous":"11.3","question":"Do three campuses have the same response pattern?","intro":"We sample 80 people separately at each campus and ask a yes or no question. A *test of homogeneity* checks whether the response proportions are the same across populations.","picture":["Yes counts from three campuses","The dashed line shows the expected yes count at each campus. The p-value measures how unusual this much mismatch would be if the campuses had equal rates."],"metrics":["Expected per campus","{s1} yes","p-value","{chance}"],"prompt":"Select 40 yes. Which way does the dashed line move?","labels":["52 yes","40 yes","60 yes"],"observations":["Campus B has 52 yes votes. Combining all three campuses gives an expected 44 per campus. The mismatch falls short of the evidence required at a 5% cutoff.","Each campus now has 40 yes votes out of 80. The observed rates match exactly. This does not guarantee identical rates for the entire populations.","With 60 yes at B, the combined rate also rises. B now stands far enough from the others to give strong evidence against a common pattern."],"how":"Combine {total} yes votes from 240 respondents. Multiply that proportion by 80 for an expected {s1} yes per campus. Combine discrepancies for both yes and no in all three samples. The chi-square score is {m1} with 2 degrees of freedom. Assume independent random samples.","reflect":["Why does changing B change the expected count for A?","Under the shared-rate model, all three samples help estimate that rate. Changing B changes the combined proportion even when A’s observations stay the same."],"check":["A researcher samples people separately in three cities and asks each person to choose bus, bike or car.","What question does a test of homogeneity answer?"],"answers":[["Is the mix of choices the same across the three cities?","The researcher took separate samples and measured the same category in all of them."],["Did city life cause people to change how they travel?","The study observes different groups once. Does it follow individuals or assign them a place to live?"],["Are there equal numbers of buses, bikes and cars in every city?","The responses measure people’s choices. The test can compare cities even if car travel is most popular everywhere."]],"focus":"What happens to the dashed line as the middle bar moves?","objective":"Combine samples to estimate a shared rate and compare each campus with it.","context":"Imagine all three campuses have one common yes rate. Our best estimate uses every vote. Each campus here has the same sample size, so we expect the same count at each. With unequal sample sizes, we would expect equal proportions."},"11.5":{"key":"kind","options":[0.0,1.0,2.0],"previous":"11.4","question":"Which chi-square question are we asking?","intro":"Counts can come from different study plans. Ask how the people were selected and what was recorded for each one. Those clues tell us what pattern to compare with the data.","picture":["How the counts were collected","Read the headings. Are we checking a proposed mix, linking two answers, or comparing separate samples?"],"metrics":["Study","{study}","Test","{s0}"],"prompt":"Select One survey. What two answers came from each student?","labels":["One choice","One survey","Three samples"],"observations":["One group chose A, B or C. We have a proposed 40%, 40%, 20% mix to check. This calls for goodness of fit.","Each student in one sample gave a year and a residence. We test independence to ask whether the two answers are associated.","We drew separate samples from three populations and asked each person the same question. We test homogeneity to compare the response patterns."],"how":"{explain} All three methods compare observed counts with expected counts. The study design tells us what those expected counts mean. We need independent records and sufficiently large expected counts for these approximations.","reflect":["How can similar tables answer different questions?","One survey can link two answers from each person. Separate samples can compare the same response across populations. The arithmetic may match even though the sampling plans differ."],"check":["A teacher collects one random sample. Each student gives a major and a preferred study location. Both are categories.","Which test asks whether the answers are related?"],"answers":[["Independence","The same survey collected two categorical answers per student. The question is about their association."],["Goodness of fit to fixed proportions","Was a specific mix of study locations proposed in advance, or are you looking for a connection between two answers?"],["Homogeneity across separately drawn samples","Look at how the teacher recruited the students. Was a separate sample drawn from each major?"]],"focus":"What did each person answer? How were the groups chosen?","objective":"Choose a count comparison by finding out who was sampled and what was recorded.","context":"A proposed mix calls for *goodness of fit*. Two answers from each person in one sample call for a test of *independence*. The same question in separately sampled groups calls for a test of *homogeneity*. The last two use the same arithmetic."},"11.6":{"key":"s","options":[5.0,6.0,8.0],"previous":"2.7","question":"Does a machine’s variation match the target?","intro":"A machine’s target standard deviation is 5 units. Its square, the *variance*, should be 25. We check 25 measurements for unusual spread in either direction.","picture":["Two measures of spread","Each side spans one standard deviation. The top line is the target. The p-value accounts for unusually small and unusually large spreads under that target."],"metrics":["Sample variance","{m0}","Two-sided p-value","{chance}"],"prompt":"Select 8 units. How much wider is the sample spread?","labels":["5 units","6 units","8 units"],"observations":["The spreads match. There is little evidence against the target. The p-value is close to 100% but the two ends of this uneven curve have slightly different areas at its mean.","The standard deviation is 1 unit above target. The sample variance is 36 instead of 25. This difference is still plausible under the model at a 5% cutoff.","The sample standard deviation is 60% larger than the target. Such strong evidence against the target would be unusual if the true spread were 5 and the model held."],"how":"Square {value} to get a sample variance of {m0} square units. Divide by the target variance of 25 and multiply by 24 to get a chi-square score of {s1}. For this two-sided test, double the smaller tail probability. This method needs independent, normally distributed measurements.","reflect":["Why would I check for unusual measurements first?","One extreme value can inflate the sample variance. The test also depends strongly on a normal population, so I would check the shape of the data before trusting the result."],"check":["A process has a target standard deviation of 4 grams. A sample has a standard deviation of 6 grams.","Which variances enter this comparison?"],"answers":[["16 and 36 square grams","Square each standard deviation. The variance of the sample is more than twice the target variance."],["4 and 6 grams","Those are standard deviations. Which operation turns a standard deviation into a variance?"],["8 and 12 square grams","Squaring means multiplying each number by itself. What is 4 × 4?"]],"focus":"How does the lower line compare with the target?","objective":"Compare one sample’s spread with a target and recognize unusually small or large variation.","context":"The target is a standard deviation, a distance in measurement units. *Variance* is the square of that distance. Since we estimated one average from 25 measurements, the spread calculation has 24 degrees of freedom."},"11.7":{"key":"add","options":[0.0,8.0,16.0],"previous":"11.2","question":"Would you question this die?","intro":"A fair die gives each face the same chance. Imagine 180 independent rolls. Move some results from face 2 to face 1 to create different possible records.","picture":["Rolls of each face","The marks show 30 expected per face. The p-value estimates how often a fair die would give this much mismatch or more across all six faces."],"metrics":["Chi-square score","{m0}","p-value","{chance}"],"prompt":"Select Move 16. Would such a large gap be unusual?","labels":["No moves","Move 8","Move 16"],"observations":["Every face appears exactly 30 times. The counts fit perfectly. A fair die can also produce uneven counts by chance.","Face 1 appears 38 times and face 2 appears 22 times. A mismatch at least this large across six faces is fairly common with a fair die.","Face 1 appears 46 times and face 2 appears 14 times. The mismatch gives strong evidence against the fair-die model at a 5% cutoff."],"how":"Divide 180 by 6 to get 30 expected per face. For each face, square the difference from 30 and divide by 30. Add the six results. The last count is fixed by the other five and the total, leaving 5 degrees of freedom.","reflect":["Does a small p-value tell us what went wrong?","No. It flags an unlikely pattern under the fair, independent roll model. I’d check the die, how it was rolled and how the results were recorded."],"check":["A fair four-sided die is rolled independently 120 times. The counts are 35, 27, 28 and 30.","Which face adds the most to the mismatch score?"],"answers":[["The face that appeared 35 times","The target is 30 each. A gap of 5 is largest. All four gaps are divided by the same expected count after squaring."],["The face that appeared 27 times","This is the largest shortage. Is any surplus farther from 30 than this shortage?"],["All faces add the same amount","The expected counts match, but the observed counts differ. Which gap from 30 is largest?"]],"focus":"When would the gap be unusual for a fair die?","objective":"Use repeated rolls to judge whether a die’s record looks unusual if it is fair.","context":"Even a fair die rarely lands on every face exactly 30 times. The p-value asks how often 180 fair rolls would give *at least this much overall mismatch*. It includes uneven counts in other directions too."},"11.8":{"key":"cell","options":[0.0,1.0],"previous":"11.3","question":"Which count contributes more to the mismatch?","intro":"The first-year class has 41 on-campus and 4 off-campus students. Both counts are about 15 away from what we’d expect under independence. Does that make them equally surprising?","picture":["First-year housing counts","Compare the actual count with the expected one. Look at the size of the gap relative to what was expected."],"metrics":["Observed minus expected","{gap}","Contribution","{m0}"],"prompt":"Select Off campus. Why does the contribution grow?","labels":["On campus","Off campus"],"observations":["On campus we see about 15 extra students compared with an expectation of 26.23. The gap adds about 8.32 to the table’s score.","Off campus we see about 15 fewer than expected. The same squared gap is divided by a smaller expected count, 18.77. It contributes more to the total."],"how":"Square the difference between {s0} observed and about {s1} expected. Divide by the unrounded expected count to get {m0}. This is one part of the whole table’s {m1}. The sign of the original gap tells us which way the count differs.","reflect":["What information disappears when we square a gap?","Its direction. A contribution tells me how much the cell adds to the overall mismatch. I still have to compare actual and expected counts to say whether there were extra or missing cases."],"check":["Two cells both fall short of their expected counts by 5. One expected 10 and the other expected 50.","Which contributes more to the chi-square score?"],"answers":[["The cell expecting 10","The contributions are 25 ÷ 10 and 25 ÷ 50. The first is larger."],["The cell expecting 50","The same squared gap goes on top in both calculations. Which denominator leaves a bigger result?"],["They contribute equally","The raw gaps match. What else enters the calculation besides the size of the gap?"]],"focus":"Which count contributes more to the mismatch? Why?","objective":"Explain why a similar gap can matter more for a smaller expected count.","context":"Being 5 short when you expect 10 is half the expected count. Being 5 short when you expect 100 is only a twentieth. Dividing each squared gap by its expected count gives the same numerical gap more weight in the smaller cell."},"12.1":{"key":"b","options":[1.0,2.0,-1.0],"previous":"2.2","question":"How do we read a straight line?","intro":"A model starts at 3 when the input is zero. That is its *intercept*. The *slope* tells us how much the output rises or falls for each step to the right.","picture":["Four steps along a line","Start at the dot on the left. Each step moves one space right. The last dot shows the result after four steps."],"metrics":["Change per step","{step}","After 4 steps","{m2}"],"prompt":"Select Up 2. How high do four steps take you?","labels":["Up 1","Up 2","Down 1"],"observations":["Starting at 3, move up 1 for every step to the right. Four steps add 4, taking us to 7.","The start stays at 3. Four steps of 2 add 8, so we end at 11. The line rises more steeply.","A negative slope means the line falls. Four steps of −1 take us from 3 down to −1. The starting point still hasn’t moved."],"how":"Multiply the slope by the input, then add the intercept. Here the output is 3 + ({m1} × 4) = {m2}. In the equation y = a + bx, x is the input, y the output, a the intercept and b the slope.","reflect":["How would you describe the line to someone who can’t see it?","I’d give the starting height and what happens with each step. For example, starting at 3 and going up 2 each time gives 3, 5, 7, 9, 11."],"check":["A bike rental costs $5 to start plus $2 for each hour.","Which number is the slope of cost against time?"],"answers":[["$2 per hour","Every extra hour adds $2. That rate of change is the slope."],["$5","That is the fee at zero hours. What happens to the price with one additional hour?"],["$7","That is the total for one hour. Compare it with the $5 starting cost."]],"focus":"How high do four steps take you?","objective":"Separate a line’s starting value from its change per step.","context":"Think of a starting fee plus a charge for each hour. The *intercept* is what you would pay for zero hours under this rule. The *slope* gives the extra cost of one more hour."},"12.2":{"key":"trend","options":[0.0,1.0],"previous":"12.1","question":"What does one dot say about sleep and grades?","intro":"A *scatterplot* puts two measurements from the same person together. Here each dot is one student. Hours of sleep run across the bottom. Grade point average (GPA) runs up the side.","picture":["Sleep and GPA for 160 students","Follow the guides from the circled student down to hours and across to GPA. Then look at the whole cloud."],"metrics":["Sleep for this student","{s1}","This student’s GPA","{s2}"],"prompt":"Select Add line. Does every student follow the pattern?","labels":["Dots only","Add line"],"observations":["This student reports 8.1 hours of sleep and has a GPA of 3.27. Students with similar sleep can have very different grades.","The line rises gently. Students reporting more sleep tend to have higher GPAs here. Many dots lie away from the line. The trend cannot predict everyone’s grade exactly."],"how":"The survey has 163 students, with 160 complete sleep and GPA pairs. Pearson’s correlation, r, summarizes a straight-line pattern from −1 to +1. Here r ≈ {s3}. The positive sign agrees with the upward trend. The wide scatter matters too.","reflect":["Does the upward line mean more sleep will raise a student’s GPA?","No. This survey shows an association. Other things, such as work schedules, could affect both sleep and grades."],"check":["A scatterplot puts practice hours across the bottom and music scores up the side. Two dots sit directly above one another.","What do these students share?"],"answers":[["The same practice hours","Both dots have the same horizontal position. Their different heights show different scores."],["The same music score","Scores are read from height. Do the dots sit at the same height?"],["The same hours and score","If both measurements matched, where would one dot fall relative to the other?"]],"focus":"What pattern can you see? Does every student follow it?","objective":"Read both measurements for one person and describe a pattern across people.","context":"Imagine sliding a ruler through the dots. If it slopes up, higher values on one axis tend to go with higher values on the other. The closer the dots lie to a rising straight line, the closer the correlation is to +1."},"12.3":{"key":"offset","options":[0.0,0.2,-0.2],"previous":"12.2","question":"How does a line earn its place among the dots?","intro":"A *residual* is a student’s actual GPA minus the line’s prediction. We want a line that keeps the errors small across all 160 students. Try tilting it.","picture":["One student’s prediction error","The circle marks GPA 3.27. The small square is the prediction for 8.1 hours. The vertical gap between them is this student’s error."],"metrics":["This student’s error","{err}","All squared errors added","{m2}"],"prompt":"Select Steeper. Watch the gap and the total error.","labels":["Best fit","Steeper","Tilt down"],"observations":["The student’s actual GPA is about 0.105 above the prediction. This line gives the smallest sum of squared errors across everyone. It can still miss individual students.","Now the line predicts a little too high for this student. The sign of the error flips. The sum across all students grows to 37.01.","Now this student’s dot is farther above the line. The total squared error rises by the same amount as with the other tilt. Either tilt makes the overall fit worse."],"how":"Subtract the predicted {s1} from the actual 3.27 to get about {s2}. Multiply each student’s error by itself so positive and negative errors cannot cancel, then add all 160 results. The line with the smallest total is called the least-squares line.","reflect":["Why not choose a line that goes right through this student’s dot?","I want the best fit across everyone. Removing one person’s error could make many other errors bigger."],"check":["A student scores 78. A line predicted 82.","What is the residual?"],"answers":[["−4","Subtract the predicted 82 from the observed 78. The dot is 4 points below the line."],["+4","Check the order of subtraction. Was the actual score above or below the prediction?"],["16","That is the squared error. Before squaring, which signed gap would tell us the direction?"]],"focus":"How does this student’s error compare with the total for the group?","objective":"Calculate a signed prediction error and explain how the line is chosen.","context":"Correlation describes how closely the dots follow a straight line. Regression gives us an equation to predict a value. An error of −2 and one of +2 add to zero, even though both predictions missed. After squaring they add to 8. Large misses count especially heavily."},"12.4":{"key":"side","options":[0.0,1.0,2.0],"previous":"9.1","question":"Could this upward pattern be a chance result?","intro":"For sleep and GPA, the sample correlation is +0.330. To test it, imagine a population with zero linear correlation. Which patterns would count as evidence against that starting claim?","picture":["Directions of a correlation","The dot marks our correlation. The band shows the planned direction. If the true correlation were zero, how often would this test give a result at least this extreme? The p-value answers that question."],"metrics":["Sample correlation","+{m0}","Approximate p-value","{rare}"],"prompt":"Select Negative. Does the observed pattern point that way?","labels":["Either way","Positive","Negative"],"observations":["We planned to count strong results in both directions. A correlation at least this far from zero would be rare in our model. That is evidence of a linear association.","We planned to look for positive association only. The result points that way. We now count just the upper end of the test distribution.","The observed correlation is positive. It gives no support for a negative association. We must choose the direction of the test before seeing the data."],"how":"Pearson’s test uses 160 pairs. It compares the observed r with zero relative to the variation expected by chance, giving t ≈ {m1} with 158 degrees of freedom. The reference assumes independent pairs from a bivariate normal model (a bell shape in two dimensions). Check for curves and unusual points first.","reflect":["Does a tiny p-value mean the relationship is strong?","A small p-value can occur with a modest correlation and enough observations. I’d look at the size of r and the scatterplot to judge the strength. The study cannot establish cause."],"check":["A survey of 5,000 students finds a correlation of +0.08 with a very small p-value.","What can you say about the relationship?"],"answers":[["The evidence can be strong even though the linear relationship is weak","The large sample can distinguish a small association from zero. A value near zero still describes a weak straight-line pattern."],["The two variables must be nearly perfectly related","Near-perfect linear correlations have magnitude close to 1. How far is +0.08 from that?"],["One variable must cause the other","Could a third factor influence both measurements? A survey alone does not sort out cause and effect."]],"focus":"Does the observed pattern point in the planned direction?","objective":"Distinguish the direction and strength of a correlation from evidence against zero.","context":"Here the *effect size* is the correlation itself. Its sign gives the direction and its distance from zero tells us how strong the straight-line pattern is. A small p-value can accompany a weak pattern, especially in a large sample."},"12.5":{"key":"x","options":[7.0,9.0,12.0],"previous":"12.3","question":"How much should we trust a predicted GPA?","intro":"A fitted line estimates GPA from reported hours of sleep. The observed hours range from 4.5 to 9.7. Using the line beyond those observations is called *extrapolation*.","picture":["A prediction for a new student","The diamond marks the prediction. A vertical line shows a 95% prediction interval for one student under the model. Dashes extend beyond the data."],"metrics":["Predicted GPA","{m1}","Inside observed hours?","{inside}"],"prompt":"Select 12 hours. Are any students that far to the right?","labels":["7 hours","9 hours","12 hours"],"observations":["At 7 hours we predict about 3.01. The interval is wide because students with similar sleep still have very different GPAs.","At 9 hours the line predicts 3.29. The interval extends above 4.0, a warning that the straight-line model does not know the limits of this GPA scale.","At 12 hours the formula still returns a number. We have no students there to check the pattern. The interval also goes beyond the GPA scale. Treat this projection cautiously."],"how":"Use the intercept of about 1.993 plus 0.1447 times {value} hours. With unrounded values the prediction is {m1}. The model interval runs from {lo} to {hi}. It assumes a linear average trend with independent, normally distributed errors of constant spread.","reflect":["Why can a formula give a number that I shouldn’t use?","The equation continues even where no one was measured. The trend could change there, and the model can give values outside the real scale."],"check":["A tutor fits a line using students who practiced between 2 and 8 hours.","Which prediction requires extrapolation?"],"answers":[["A prediction at 10 hours","Ten is past the largest input used to fit the line. Continuing the pattern there needs an extra assumption."],["A prediction at 6 hours","Six lies between the smallest and largest inputs. Where does the observed range end?"],["A prediction at 2 hours","Two is on the edge of the data. Which value is actually beyond the edge?"]],"focus":"Are any observations as far to the right as the prediction?","objective":"Tell when a prediction goes beyond the available measurements.","context":"A *prediction interval* gives a range for one new student. In repeated studies under the model, about 95% of intervals made this way would cover the new student’s GPA. A formula cannot tell us whether the model still works beyond the data."},"12.6":{"key":"x","options":[19.0,10.0,5.0],"previous":"12.3","question":"Can one point change the whole story?","intro":"Ten points follow an upward pattern. Add one low point. A point far to the left or right of the others has *leverage*. It can pull a fitted line toward itself.","picture":["The line before and after adding one point","The dashed line is the original fit. The solid line includes the extra point. The circle moves sideways while its height stays at 4."],"metrics":["Original slope","{m0}","Slope with the point","{m1}"],"prompt":"Select Middle. Does the line still tilt as much?","labels":["Far right","Right edge","Middle"],"observations":["The extra point lies far beyond the others and well below the old trend. It pulls the line down sharply. That gives it strong influence on the slope.","The point is still low, but now it sits at the edge of the original data. It changes the slope less.","Near the middle, the point remains below the old line. The slope barely changes. A visible vertical gap alone doesn’t tell us how much the line will rotate."],"how":"Fit one line to the 10 original points and another to all 11, each time minimizing the total squared error. At a horizontal position of {value}, the slope changes by about {s3}. Compare that change with the original slope of {m0}.","reflect":["Should I automatically delete a point that changes the slope a lot?","No. I’d check the measurement and data entry, learn why the point is unusual and explain how the conclusion depends on it. A valid unusual observation can matter."],"check":["A researcher spots a point far from the others. It changes the fitted slope substantially.","What is a good first step?"],"answers":[["Check the record and compare fits with and without the point","This helps distinguish an error from a real observation and shows how sensitive the result is."],["Delete it because it changes the line","An influential observation could be genuine. What evidence would justify removing it?"],["Keep it without checking anything","What if a decimal point was entered incorrectly? How can you check without changing the original data?"]],"focus":"Which position pulls hardest on the line?","objective":"Compare fitted lines to see how one unusual point changes the slope.","context":"Think of rotating a ruler around the middle of the cloud. A small turn moves the far end much more than the middle. A point far to one side can change the slope a lot if it also lies well away from the original line."},"12.7":{"key":"x","options":[6.0,12.0,19.0],"previous":"12.5","question":"How long might a student’s trip to school take?","intro":"We have nine trips between 1 and 12 kilometers. Use the line to predict travel time. A *prediction interval* gives a range for one new trip under the model.","picture":["Distance and travel time","The diamond marks the predicted time. Compare the length of the vertical interval near the center and beyond the last trip."],"metrics":["Predicted minutes","{m1}","Interval width","{s3} min"],"prompt":"Select 19 km. Find the last actual trip and the new prediction.","labels":["6 km","12 km","19 km"],"observations":["Six kilometers is near the middle of the distances. The model predicts about 19 minutes. Even here, individual journeys can take more or less time.","Twelve kilometers is the longest observed distance. The model predicts about 31 minutes. The interval has widened a little.","There are no observations this far out. A longer trip might use a different route or transport. A wide interval still cannot protect against a change in the pattern."],"how":"The line starts at about 6.34 minutes and adds about 2.09 minutes per kilometer. At {value} km the model’s 95% prediction interval is {lo} to {hi} minutes. It allows for individual differences and uncertainty in the line, assuming stable linear behavior and independent normal errors of similar spread.","reflect":["Which prediction would you trust more, 6 km or 19 km?","The 6 km prediction has nearby observations on both sides. At 19 km I’m assuming the relationship continues well beyond the data."],"check":["A delivery model was built from trips of 1 to 15 km. It predicts times for a trip of 7 km and one of 30 km.","Which estimate has better support from the data?"],"answers":[["The 7 km estimate","It lies among the observed trips. The 30 km estimate extends far beyond them."],["The 30 km estimate","A longer distance might lead to a different route. How far did the measured trips go?"],["Both have equal support because they use the same line","The same equation can return two answers. Which input has real observations nearby?"]],"focus":"Is the trip within the distances we observed?","objective":"Connect a prediction’s distance from the data center with its uncertainty.","context":"Several plausible lines could nearly meet at the middle of the data. Farther out, their predictions spread apart. That uncertainty adds to the ordinary differences between trips of the same length."},"12.8":{"key":"x","options":[400.0,500.0,600.0],"previous":"12.1","question":"What might 100 extra textbook pages cost?","intro":"We have page counts and prices for nine different books. The *slope* connects an increase in pages with a change in predicted price. The books range from 120 to 590 pages.","picture":["Page count and price","The diamond gives the line’s estimate. The vertical interval allows for differences in price among individual books."],"metrics":["Pages","{value}","Predicted price","${m1}"],"prompt":"Select 500 pages. How much does the predicted price increase?","labels":["400 pages","500 pages","600 pages"],"observations":["For 400 pages the prediction is $64.58. Our actual 400-page book costs $51. A fitted line can miss a particular book.","Adding 100 pages raises the estimate by about $13.32. The model adds the same amount for any 100-page step.","An extra 200 pages adds about $26.63 to the estimate. At 600 pages we’re 10 pages beyond our data. Edition and format may also matter."],"how":"The slope is about $0.13315 per page. Multiply it by 100 to get about $13.32 per 100 pages. At {value} pages the model gives a 95% prediction interval of ${lo} to ${hi} for a new book. That range relies on the model’s assumptions.","reflect":["Why do two books of the same length get the same prediction?","This model only knows page count. It cannot account for a book’s condition, edition or subject unless we add that information."],"check":["A printer’s price model has a slope of $0.08 per page and a fixed starting cost.","How much does the predicted price change for 50 additional pages?"],"answers":[["It increases by $4","Multiply 50 pages by $0.08 per page. The starting cost is the same in both predictions, so it cancels in the change."],["It increases by $0.08","That is the change for one page. How many extra pages are there?"],["It increases by the starting cost plus $4","You pay the starting cost in both predictions. Does it change when you add pages?"]],"focus":"How does the predicted price change with the page count?","objective":"Use the slope and a change in pages to estimate a price difference.","context":"The starting amount is the same at both lengths. Subtracting the two prices cancels it. The estimated change is just the slope times the extra pages. Use the unrounded values before rounding to cents."},"12.9":{"key":"x","options":[1.6,2.1,2.6],"previous":"12.5","question":"What does a downward line mean for cars?","intro":"For nine vehicles, we know mass in tonnes and fuel economy in miles per gallon. A *negative slope* means the predicted miles per gallon decrease as mass increases.","picture":["Vehicle mass and fuel economy","Move the diamond in half-tonne steps. Watch its height. Each small dot represents a different vehicle."],"metrics":["Vehicle mass","{value} tonnes","Miles per gallon","{m1}"],"prompt":"Select 2.1 tonnes. How far does the prediction fall?","labels":["1.6 tonnes","2.1 tonnes","2.6 tonnes"],"observations":["At 1.6 tonnes the model predicts about 35 miles per gallon. Individual vehicles sit above and below the line.","Adding half a tonne lowers the estimate by about 7.27 miles per gallon. This describes a pattern across vehicles.","The same half-tonne step predicts the same drop again. This time we’re past the heaviest vehicle in the data, 2.4 tonnes. The prediction needs extra caution."],"how":"The slope is about −14.54 miles per gallon per tonne. Multiply by 0.5 to get −7.27 for half a tonne. At {value} tonnes the predicted value is {m1}. The line compares vehicles that may also differ in engine design and other features.","reflect":["Can this study tell us what would happen if we lightened the same car?","No. We compared different vehicles. A heavier vehicle may also have a different engine. We didn’t change the mass of one vehicle while keeping everything else fixed."],"check":["A line fitted across different buildings predicts 3 fewer units of energy use per degree of warmer weather.","What change does it predict for 2 extra degrees?"],"answers":[["6 fewer units","The slope is −3 per degree. Multiplying by 2 gives a change of −6 units."],["6 more units","The size of the change is right. Does the line rise or fall as temperature increases?"],["Exactly 6 fewer units for every building","A line summarizes a pattern across buildings. Could individual buildings sit above or below that line?"]],"focus":"How far does the prediction fall with each half tonne?","objective":"Interpret a negative slope in units and avoid a causal claim.","context":"A negative sign means the prediction falls as the input grows. For a half-tonne step, take half the drop predicted for a whole tonne. This compares vehicles in the sample and leaves other differences between them in place."},"13.1":{"key":"view","options":[0.0,1.0],"previous":"10.1","question":"Do the three study groups have the same average?","intro":"Students reported one of three study methods. *One-way analysis of variance* (ANOVA) asks whether all three population averages could be equal. It weighs gaps between groups against variation inside them.","picture":["{title}","{caption}"],"metrics":["F ratio","{m0}","p-value","{chance}"],"prompt":"Select Test result. How large is the difference compared with the variation inside groups?","labels":["Scores","Test result"],"observations":["The sample averages are about 62.5, 66.1 and 73.1. The dots overlap because students using the same method also differ. We need to consider both kinds of variation.","The between-group measure is 12.87 times the within-group measure. Under the equal-means model a ratio this large would be very rare. There’s evidence that at least one population mean differs."],"how":"The between-group measure is {s1} and the within-group measure is {s2}. Divide the first by the second to get F ≈ {m0}. The usual test assumes independent scores, roughly normal variation within groups and equal population variances.","reflect":["Does this test prove that spaced study caused better scores?","No. Students chose their methods. Other differences could matter. The overall test also cannot tell us exactly which pairs of means differ. We’d need follow-up comparisons for that."],"check":["An overall ANOVA of four clubs finds strong evidence against equal population means.","What can this test alone tell us?"],"answers":[["There is evidence that at least one mean differs","The test challenges the claim that all four are equal. It doesn’t identify which pairs differ."],["Every pair of clubs must have different means","One unusual group could be enough to challenge equality. Could some other groups still match?"],["The club with the highest average caused its members’ results","Were people randomly assigned to clubs? An overall difference alone does not establish a cause."]],"focus":"How large are the gaps compared with the variation inside groups?","objective":"Explain what an overall comparison of three group means can establish.","context":"The *F ratio* compares two measures of variation. For the top number, square each group mean’s distance from the overall mean, multiply by its group size, add and divide by 3 − 1. For the bottom number, add squared distances from each student’s own group mean and divide by 163 − 3."},"13.2":{"key":"noise","options":[2.0,4.0,1.0],"previous":"13.1","question":"When is a gap between groups easier to spot?","intro":"These three invented groups have averages of 47, 50 and 53. We can change how closely the individual scores cluster around those averages. The *F ratio* compares variation between groups with variation within groups.","picture":["Same averages, different spreads","The upright marks are the three averages. Watch the dots move toward or away from them."],"metrics":["Within-group measure","{m1}","F ratio","{m2}"],"prompt":"Select Wider. Do the averages move with the dots?","labels":["Original","Wider","Tighter"],"observations":["The between-group measure is 63. The within-group measure is 7. Dividing 63 by 7 gives F = 9.","The dots move twice as far from their averages. The groups overlap more. Variation inside them is four times as large, so F falls to 2.25.","The same averages are easier to distinguish when the scores cluster tightly. A smaller number underneath the ratio raises F to 36."],"how":"For each group, square how far each score is from its group average. Add those squares and divide by 21 − 3 = 18 to get {m1}. The between-group measure stays at 63. Divide 63 by {m1} to get {m2}. These are constructed examples.","reflect":["Why can two studies with the same group averages give different F ratios?","The scores inside each group can be close together or far apart. Wider spread makes it harder to distinguish the same gaps between averages, with group sizes fixed."],"check":["Two studies have the same group sizes and averages. In one, the scores are more tightly clustered around their group averages.","Which has the larger F ratio?"],"answers":[["The study with tighter clusters","The top of the ratio stays fixed. Tighter groups shrink the bottom, which makes the ratio larger."],["The study with wider clusters","Wider clusters increase the number you divide by. What happens to 12 divided by 2 if the divisor grows to 6?"],["The ratios are equal","The averages and sample sizes match. Which part of F uses the distances inside the groups?"]],"focus":"Do the averages move with the dots?","objective":"Predict how changing the spread inside groups affects F when the group means stay fixed.","context":"If the same gaps between group averages sit in a much wider scatter of scores, those gaps are harder to distinguish. Here a ratio of 9 means the between-group measure is nine times the within-group measure."},"13.3":{"key":"n","options":[6.0,12.0,18.0],"previous":"13.2","question":"Can an F ratio of 3 mean different things?","intro":"Imagine four groups with equal numbers of students. An F test uses two counts, called *degrees of freedom*. One comes from comparing the groups. The other comes from estimating the variation inside them.","picture":["A fixed result and a changing cutoff","The dot stays at F = 3. The vertical line marks the cutoff for the highest 5% of ratios under the equal-means model."],"metrics":["Within-group degrees of freedom","{m1}","Chance of F ≥ 3","{s3}"],"prompt":"Select 12 each. Which side of the cutoff is the dot on now?","labels":["6 each","12 each","18 each"],"observations":["With 24 students the cutoff is 3.10. A ratio of 3 falls just below it, so the evidence falls short of the planned 5% rule.","With 48 students the cutoff drops to 2.82. A ratio of 3 now lands above it. More students help estimate the variation inside groups.","With 72 students the cutoff is 2.74. The same F ratio is a little more unusual under the equal-means model."],"how":"Four groups give 4 − 1 = 3 degrees of freedom between groups. Within groups, subtract one for each estimated group mean. That leaves {total} − 4 = {m1}. Together these counts determine which F curve to use. Its 5% cutoff here is {m2}.","reflect":["Why does only one count change?","We kept four groups, so we still compare four averages. Adding students gives more information about how scores vary within those groups."],"check":["A study has 5 groups and 50 people in total. It doubles the number of people in each group without changing the number of groups.","What happens to the degrees of freedom?"],"answers":[["Between stays at 4 and within rises from 45 to 95","There are still 5 − 1 comparisons available between groups. Within groups use 50 − 5, then 100 − 5."],["Both counts double","The total number of people doubled. Did the number of group means also double?"],["Both stay fixed","The number of groups stayed at 5. Did the number of individual scores also stay fixed?"]],"focus":"Is the dot to the left or right of the cutoff?","objective":"Determine which degrees of freedom change when group sizes grow.","context":"With four equally sized groups and a fixed overall average, knowing three group averages determines the fourth. Within each group, fixing its average determines the last score once all the others are known. This is why we subtract one per group."},"13.4":{"key":"swap","options":[0.0,1.0],"previous":"11.6","question":"Do two processes have the same amount of variation?","intro":"Sample A has a standard deviation of 7 and sample B has 5. Squaring gives *variances* of 49 and 25. An F test can compare the variances by dividing one by the other.","picture":["The same variances in a different order","Divide the top value by the bottom one. A ratio of 1 means equal spreads. The p-value counts unusually large and small ratios under the equal-variance model."],"metrics":["F ratio","{m0}","Two-sided p-value","{chance}"],"prompt":"Select B first. What happens to the ratio and the p-value?","labels":["A first","B first"],"observations":["The sample variance of A is nearly twice that of B. A two-sided p-value near 19% leaves too little evidence to claim different population variances at a 5% cutoff.","B’s variance is about half of A’s. We changed the order of division and the reference curve. The evidence for a difference stays the same."],"how":"The samples have 12 and 20 observations. Divide {top} by {bottom} to get F ≈ {m0}. Use {a} and {b} degrees of freedom in that order. The test doubles the smaller tail area and assumes independent samples from normal populations. Outliers can have a large effect.","reflect":["Why does reversing the order keep the same two-sided p-value?","The question still asks about a difference in either direction. We invert the ratio and switch the two degrees of freedom together. Both orders describe the same evidence."],"check":["Two independent samples have variances 18 and 9. A two-sided variance test puts 18 on top and gets F = 2.","What happens if 9 goes on top instead?"],"answers":[["F becomes 0.5 and the two-sided p-value stays the same","Nine divided by 18 is 0.5. Switching the degrees of freedom along with the ratio preserves the two-sided evidence."],["F stays at 2","The two variances stay fixed. What happens to the division when you swap their order?"],["F becomes −2","Variances are squares or averages of squares. Could dividing two positive numbers give a negative result?"]],"focus":"What happens to the ratio and the p-value?","objective":"Reverse a ratio of variances and interpret the two-sided evidence.","context":"With two spreads we care about either one being larger. A ratio of 2 and a ratio of one half describe the same contrast viewed from opposite sides. Always keep each sample size with its own variance."},"13.5":{"key":"gap","options":[3.0,0.0,6.0],"previous":"13.2","question":"What happens if we move whole groups apart?","intro":"Three invented groups have seven observations each. We can move the group averages while holding the pattern of scores around each average fixed. Try to predict the direction of F.","picture":["Same spread, different averages","Each row is a group. Watch the vertical marks, then check whether the spacing of the dots inside each row changes."],"metrics":["Between-group measure","{m0}","F ratio","{m2}"],"prompt":"Select No gap. What happens to F when the averages meet?","labels":["3 points","No gap","6 points"],"observations":["The averages are 47, 50 and 53. Variation inside each group gives a within-group measure of 7. The between-group measure of 63 makes F = 9.","All three averages are 50, so the variation between them is zero. There is still variation within each group. F drops to zero.","The averages are now 44, 50 and 56. Doubling the original gaps quadruples their squared distances. F becomes 36 even though the within-group spread is unchanged."],"how":"Compare each group average with the overall average of 50. Square each difference, multiply by 7 students and add. Divide by 2 to get {m0}. The within-group measure stays at 7, so F = {m0} ÷ 7 = {m2}.","reflect":["When the group averages differ, how could we increase F without moving those averages?","We could tighten the clusters around different group averages. The between-group part would stay fixed while the within-group part would shrink."],"check":["In two constructed studies the group sizes and within-group spread match. In the second, every group average is twice as far from the overall average as before. The first F ratio is 4.","What is the new F ratio?"],"answers":[["16","Doubling the distances makes the squared distances four times as large. The denominator stays fixed, so 4 becomes 16."],["8","That would double F. What happens to the square of a distance when you double the distance?"],["4","The within-group spread stayed the same. What about the distances between the group averages and the overall average?"]],"focus":"How does F change with the distance between group averages?","objective":"Predict how F changes when group means move and spread stays fixed.","context":"The top of the ratio uses *squared* distances of group averages from the overall average. Doubling those distances multiplies that part by four. When all the averages meet, it drops to zero."},"twoway":{"key":"tilt","options":[0.0,-12.0,12.0],"previous":"13.1","question":"Does the housing gap depend on how students study?","intro":"These invented averages compare two things at once, study method and housing. When the gap between housing groups changes across methods, the pattern shows an *interaction*.","picture":["Average exam scores for each combination","For each method, subtract the on-campus score from the off-campus score. Watch how the distance between the lines changes."],"metrics":["Cramming gap","{first} points","Spaced gap","{last} points"],"prompt":"Select Shrinking gap. Which line ends up higher on the right?","labels":["Same gap","Shrinking gap","Growing gap"],"observations":["The off-campus average is 4 points higher for every method. The lines are parallel. The housing gap stays the same.","Off campus starts 10 points higher for cramming and ends 2 points lower for spaced study. A single average gap of 4 points would hide this reversal.","Now off campus starts 2 points lower and ends 10 higher. The average gap is still 4. The lines show a different pattern across methods."],"how":"The three gaps are {s0}, {s1} and {s2}. Subtract the cramming gap from the spaced gap to get {s4} points. These averages illustrate the idea of interaction. A two-way ANOVA needs group sizes and within-group variation to judge the evidence.","reflect":["Can an average gap hide an important pattern?","Yes. The same average gap can come from parallel lines or from different gaps in different groups. I would compare the gaps before summarizing them."],"check":["A tutoring program is associated with a 2-point difference for beginners and an 8-point difference for advanced students.","What pattern do these averages show?"],"answers":[["The tutoring gap depends on experience level","The gaps differ by 6 points. That is an interaction pattern. More information is needed to test it."],["No interaction because both gaps are positive","The signs agree. Do the sizes of the gaps agree too?"],["The same 5-point gap at each level","Five is the average of the two gaps. Does either group actually have a gap of 5?"]],"focus":"Which line ends up higher on the right? What about the left?","objective":"Compare differences across groups and recognize an interaction.","context":"A line connects averages for one housing group across methods. Parallel lines mean the same gap at each method. Lines can show an interaction even if they never cross. What matters is whether their gap changes."},"repeated":{"key":"center","options":[0.0,1.0],"previous":"10.4","question":"What changes within the same student?","intro":"Six students rated stress in weeks 1, 6 and 12. They start at different levels. *Centering* subtracts each student’s own average from each of their ratings so we can focus on change.","picture":["Three ratings from each student","Read across the first row. Compare week 12 with week 1 before and after centering. Negative centered values mean below that student’s own average."],"metrics":["Student 1 change","+{m1} points","Average change","+{m2} points"],"prompt":"Select Centered. Did the first student’s change disappear?","labels":["Original","Centered"],"observations":["Student 1 reported 3, 4 and 5. The change from week 1 to week 12 is 5 − 3 = 2. Other students started at different levels.","After subtracting 4, the first row reads −1, 0 and 1. The change is still 1 − (−1) = 2. Every student keeps their own pattern of changes."],"how":"Add 3, 4 and 5 and divide by 3 to get Student 1’s average of 4. The six endpoint changes average 11 ÷ 6 ≈ 1.83. A repeated measures ANOVA considers all three occasions and accounts for the fact that the same people appear each time. Centering alone is not a test.","reflect":["What could we miss if we only compared the first and last weeks?","A student’s stress might rise in the middle and return to its starting level. The endpoint change would be zero even though the ratings varied across the three weeks."],"check":["A student’s ratings are 2, 6 and 4. Their average is 4. Subtract 4 from each rating.","What happens to the change from first to last?"],"answers":[["It stays at +2","The centered ratings are −2, 2 and 0. Subtracting the same number from both ends preserves the change."],["It becomes zero","The new average is zero. Is the first centered rating the same as the last?"],["It becomes −2","Check the subtraction order. Compare the last centered rating with the first one."]],"focus":"Does subtracting each student’s average change their increase?","objective":"Remove differences in personal averages while keeping each student’s pattern of change.","context":"Imagine sliding each student’s whole row of ratings up or down by the same amount until their own average is zero. The distances within a row stay the same. The analysis keeps each person’s ratings together."}}
+ const all=lessons.concat(practiceLabs)
+ const saved=new Map()
+ const chapterQuestions=['',
+  'Who is included in our data? Try choosing students in different ways.',
+  'Summarize a set of numbers. See what can change the picture.',
+  'Work out a chance by deciding which cases count.',
+  'Count outcomes in games, draws and waiting problems.',
+  'Use area to work out the chance of a range of values.',
+  'See where a score sits in a bell-shaped group of scores.',
+  'Find out why a group average behaves differently from a single value.',
+  'Build a range of reasonable estimates and see what makes it wider.',
+  'Start with a claim. Decide what would count as surprising evidence.',
+  'Compare two groups, or follow the same people twice.',
+  'Check how observed counts compare with the counts we would expect.',
+  'Read a relationship between two measurements. Try making a prediction.',
+  'Compare the gaps between groups with the differences inside each group.'
+ ]
+ // Match common questions first, then use less specific words from the text.
+ const terms={
+  '1.1':'data|variable|variables|what is statistics|population versus sample|why use a sample',
+  '1.2':'sampling|bias|random sample|nonresponse',
+  '1.3':'percent|percentage|count|counts|relative frequency|ordinal|nominal|ratio scale',
+  '1.4':'experiment|randomized experiment|control group|blocking|ethics',
+  '1.6':'sample size|variation between samples|what do the dots mean',
+  '2.1':'line graph|reading graphs|stem plot|reading a graph','2.2':'class width|bin width|distribution of scores',
+  '2.3':'quartiles|percentile rank','2.4':'range|min and max|interquartile range|iqr|whisker',
+  '2.5':'bimodal|middle number','2.6':'shape of the data|skewed|skewed left|skewed right',
+  '2.7':'variation|variability|deviation|standard dev','2.8':'missing values',
+  '3.1':'sample space|complement|how likely','3.2':'independent events|mutually exclusive|independent versus dependent|how to tell if events are independent',
+  '3.3':'union|intersection|overlap|venn diagram','3.4':'given that|two way table',
+  '4.1':'distribution|random variable|discrete random variable|probability distribution',
+  '4.3':'at least|at most','4.8':'dice','5.1':'discrete versus continuous|density|area under a curve',
+  '6.1':'zscore|grades|empirical rule|68 95 99.7 rule|like a bell curve',
+  '7.1':'clt|standard error of the mean','7.5':'law of large numbers',
+  '8.3':'confidence level|percentage points','8.4':'how many people to survey',
+  '9.1':'one sided|two sided|one or two sided|one tailed|two tailed|alternative hypothesis',
+  '9.2':'type i error|type ii error|type 1 error|type 2 error|false alarm|power|mistakes',
+  '9.3':'z or t|which curve','9.4':'statistically significant|pvalue|p 0.05|alpha|cutoff for significance',
+  '10.1':'compare two averages|compare two means','10.3':'compare percentages|comparing percentages',
+  '10.4':'same people|before and after scores','10.5':'choose a test|independent versus paired',
+  '11.1':'degrees of freedom|chi2','11.2':'expected count|expected counts','11.3':'test for independence',
+  '12.2':'relationship between variables|what do the dots mean|correlation versus regression',
+  '12.3':'regression versus correlation|prediction line','12.4':'effect size',
+  '13.1':'multiple groups|compare three groups|analysis of variance','13.2':'f test|f ratio|f statistic'
+ }
+ const helpers={
+  '1.1':'classmates everybody group population representative estimates', '1.2':'who gets left out random sample convenient sampling stratified',
+  '1.3':'percentage percent ratio count how many frequency relative frequency', '1.4':'cause bias experiment groups study method',
+  '2.4':'boxplot', '2.5':'typical middle averaging averages average most often',
+  '2.7':'variability variation spread standard dev how far apart', '3.1':'odds complement how likely',
+  '3.4':'given that', '4.2':'winning money payoff', '5.1':'area under curve density', '6.1':'bell zscore',
+  '6.2':'grade cutoff', '7.1':'distribution of averages', '8.1':'margin error range estimate',
+  '9.4':'pvalue significant result', '10.4':'same people before after', '11.1':'chi2 chi square test',
+  '12.2':'relationship scatterplot r', '12.3':'regression line prediction', '13.1':'compare three groups analysis of variance'
+ }
+ for(const [id,d] of Object.entries(content)){
+  if(terms[id])aliases[id]=[aliases[id],terms[id]].filter(Boolean).join('|')
+  searchText.set(id,searchText.get(id)+' '+words([d.question,d.intro,d.objective,helpers[id]||''].join(' ')))
+ }
+ const question=l=>content[l.id]?.question||l.q
+ const backToReader=id=>extended===id?action('reading','Guided lesson','left','quiet'):''
+ const focusIndex=()=>{
+  const el=find('.pa-item[data-section="'+lastId+'"]')
+  if(!el){query.focus({preventScroll:true});return}
+  el.focus({preventScroll:true})
+  const box=el.getBoundingClientRect()
+  if(box.top<top.getBoundingClientRect().bottom||box.bottom>card.getBoundingClientRect().bottom)
+   el.scrollIntoView({block:'center'})
+ }
+ let extended='',linked=null
+ const trail=[]
+ function state(id){
+  if(!saved.has(id))saved.set(id,{step:0,choice:0,tried:false,answer:-1,note:'',why:false,example:false,advanced:false})
+  return saved.get(id)
+ }
+ function save(){return {entries:[...saved],extended,trail}}
+ function restore(o){
+  if(!Array.isArray(o?.entries))return
+  for(const row of o.entries){
+   if(!Array.isArray(row))continue
+   const [id,v]=row,d=content[id]
+   if(!d?.options||!v||typeof id!=='string')continue
+   const s=state(id)
+   s.step=safeInt(v.step,0,3);
+   if(v.work&&Number.isInteger(v.work.value))s.work={value:v.work.value,acted:v.work.acted===true,shown:v.work.shown===true,help:v.work.help===true}
+   s.choice=safeInt(v.choice,0,d.options.length-1)
+   s.answer=safeInt(v.answer,-1,2,-1);s.note=cleanText(v.note)
+   for(const k of ['tried','why','example','advanced'])s[k]=v[k]===true
+  }
+  if(saved.has(o.extended))extended=o.extended
+  // Retain only a contiguous, previously visited chain of review links.
+  if(Array.isArray(o.trail))for(const id of o.trail){
+   if(!saved.has(id)||trail.includes(id)||trail.length&&content[trail.at(-1)].previous!==id)break
+   trail.push(id)
+  }
+ }
+ function setting(l,i=state(l.id).choice){
+  const d=content[l.id]
+  return {...l.defaults,...(l.id==='5.4'?{a:10,w:5}:{}),[d.key]:d.options[i]}
+ }
+ function values(l){return find('.tx-lesson')?.dataset.topic===l.id?setting(l):null}
+ const stageFor=l=>l.id==='2.7'?2:l.guide==='errors'?3:l.guide==='pearson'?12:1
+ // Leave the current lesson and the student's project where they are when a
+ // guide needs the example data. Only known lesson/setting IDs cross tabs.
+ function offer(item,url){
+  const root=find('.tx-lesson')
+  if(!root||!current||visit?.topic!==current.id||!visit.reading||visit.id!==item.id)return false
+  const id=current.id
+  url.searchParams.set('section',id)
+  url.searchParams.set('setting',String(state(id).choice))
+  const title='Open the '+item.chart+' example?'
+  const box=root.querySelector('.tx-offer')
+  box.innerHTML='<h3>'+esc(title)+'</h3><p>This chart uses the Student wellbeing example. It opens in a new tab. Your lesson and project stay here.</p>'+
+   '<div><a class="pa-primary" rel="noopener" target="_blank" href="'+esc(url.href)+'">Open example in new tab'+chevron+'</a>'+
+   btn('stay','Stay here','pa-quiet')+'</div>'
+  box.hidden=false
+  card.scrollTop=0
+  box.querySelector('a').focus({preventScroll:true})
+  visit=null
+  return true
+ }
+ function openAt(id,index,guide){
+  const l=lookup(id)
+  if(!l||!content[id]||guide&&guide!==(l.id==='2.7'?'screen':l.guide))return
+  fromGuide=null
+  prevSearch=query.value=''
+  if(guide){
+   const s=state(id)
+   s.choice=safeInt(index,0,content[id].labels.length-1)
+   s.tried=s.choice!==0
+   s.step=0
+  }
+  study(id)
+  if(guide)openExample(l,stageFor(l))
+ }
+ function detailed(l){
+  const s=state(l.id)
+  // Carry the visible preset across on the first visit. Subsequent visits
+  // preserve the open-ended lab, including any work in its extra practice.
+  if(!s.advanced){
+   if(!linked)active.set(l.id,setting(l))
+   s.advanced=true
+  }
+  extended=l.id
+  study(l.id,'details')
+ }
+ function returnToLesson(l){
+  extended='';study(l.id,'reading')
+  const b=find('.tx-more')
+  if(b)b.focus({preventScroll:true})
+ }
+ function enter(l,entry,trigger){
+  if(!content[l.id])return false
+  if(entry==='details'||(extended===l.id&&entry==='resume'))return false
+  extended=''
+  if(entry==='linked'){
+   if(visit?.topic===l.id&&!visit.reading&&visit.chart===PS_SHELL.chart()){
+    linked=null
+    state(l.id).advanced=true
+    return false
+   }
+   linked={id:l.id,btn:trigger}
+  }else if((linked?.id!==l.id&&!trail.length)||!linked?.btn?.isConnected)linked=null
+  if(!entry||entry==='linked'||trail.length&&content[trail.at(-1)].previous!==l.id)trail.length=0
+  render(l)
+  return true
+ }
+ const emphasis=s=>esc(s).replace(/\*([^*]+)\*/g,'<strong>$1</strong>')
+ const btn=(action,text,cls='',attrs='')=>'<button type="button" class="'+cls+'" data-tx="'+action+'" '+attrs+'>'+text+'</button>'
+ const moreIcon='<svg width="19" height="19" viewBox="0 0 19 19" fill="currentColor" aria-hidden="true"><circle cx="3" cy="9.5" r="1.6"/><circle cx="9.5" cy="9.5" r="1.6"/><circle cx="16" cy="9.5" r="1.6"/></svg>'
+ const chevron=glyph('ar')
+ const htmlValue=x=>String(x).replace(/^-/, '−')
+ // Keep observations, labels and accessible summaries tied to the same run.
+function signed(num,places=2){
+ return (num>0?'+':'')+htmlValue(num.toFixed(places))
+}
+function miniTable(title,head,rows,highlight=()=>'' ){
+ const cell=(v,tag,attr='',mark='')=>{
+  const value=v==='—'?'<span aria-hidden="true">—</span><span class="tx-sr">missing</span>':esc(String(v))
+  const status=mark==='hit'?'<span class="tx-sr"> highlighted</span>':''
+  return '<'+tag+attr+'>'+value+status+'</'+tag+'>'
+ }
+ const datum=(v,j,k)=>{
+  if(!k)return cell(v,'th',' scope="row"')
+  const mark=highlight(j,k)
+  return cell(v,'td',' class="'+mark+'"',mark)
+ }
+ return '<table class="tx-table" aria-label="'+esc(title)+'"><thead><tr>'+
+  head.map(v=>cell(v,'th',' scope="col"')).join('')+'</tr></thead><tbody>'+
+  rows.map((row,j)=>'<tr>'+row.map((v,k)=>datum(v,j,k)).join('')+'</tr>').join('')+
+  '</tbody></table>'
+}
+function addDetails(id,v,r,o,i){
+ if(id==='1.1')o.total=Math.round(r.raw.b*r.raw.n)
+ if(id==='1.2')o.off=r.raw.n-r.raw.on
+ if(id==='2.1'){
+  o.lowName=i?'Lowest band used':'Lowest score'
+  o.lowest=i?'40–49':o.m1
+ }
+ if(id==='2.2')o.edge=40+Number(o.m1)
+ if(id==='2.5')o.hours=Math.round(12*r.raw.m)
+ if(id==='2.8')o.delta=v.x-14
+ if(id==='3.3')o.matches=Math.round(r.raw.p*163)
+ if(id==='4.1')o.six=(r.raw.probs[5]*100).toFixed(2)+'%'
+ if(id==='4.2')o.gain=o.m0.replace('$−','−$')
+ if(id==='4.5')o.remaining=v.marked-1
+ if(id==='4.6')o.duration=['0.5 hours','1 hour','2 hours'][i]
+ if(id==='4.7'){
+  o.none=(r.raw.probs[0]*100).toFixed(2)+'%'
+  o.unmatched=v.suit?39:48;o.left=o.unmatched-1
+ }
+ if(id==='4.8')o.ways=Math.round(216*r.raw.prob)
+ if(id==='6.4')o.range=i?o.m0+'–'+o.m1+' cm':'6 cm only'
+ if(id==='7.1'||id==='7.2'){
+  o.group=r.fig.sample.n
+  o.root=Math.sqrt(o.group)
+ }
+ if(id==='7.3')o.target='$'+(v.total?36*v.cut:v.cut).toLocaleString('en-US')
+ if(id==='8.1')o.n=r.raw.n
+ if(id==='8.3')o.points=o.s1.replace('%','')
+ if(id==='8.4')o.money='$'+(v.e*1000).toLocaleString('en-US')
+ if(r.raw.p!=null)o.chance=r.raw.p<.001?'Under 0.1%':+(r.raw.p*100).toFixed(1)+'%'
+ if(id==='9.3')o.method=v.kind?'t':'z'
+ if(id==='10.1'||id==='10.4'){
+  o.gap=signed(r.raw.estimate)
+  o.n=r.raw.n
+ }
+ if(id==='10.2'){
+  o.n=parseInt(o.choice)
+  o.error=r.raw.se.toFixed(2)
+ }
+ if(id==='10.3'){
+  o.gap=signed(v.a-v.b,0)
+  o.yes=v.a+v.b
+  o.sepp=(100*r.raw.se).toFixed(2)
+ }
+ if(id==='10.5'){
+  o.kind=['Separate groups','Same people','Yes or no'][i]
+  o.compare=[
+   'Use all 161 reports. Subtract the off-campus average from the on-campus average. The gap is about −0.18 hours.',
+   'Subtract each student’s week 6 score from their week 1 score. Average the 162 differences to get about −0.38 points.',
+   'Divide the yes count in each group by its group size. Subtract 47% from 62% to get 15 percentage points.'
+  ][i]
+ }
+ if(id==='11.3'){
+  o.cell=[o.s0,o.s1,o.s2][i]
+  o.unit=['Students','Expected counts','Score parts'][i]
+ }
+ if(id==='11.4')o.total=r.raw.cs[0]
+ if(id==='11.5'){
+  o.study=['One choice','One survey','Three samples'][i]
+  o.explain=[
+   'Multiply each proposed share by 100. For example, 40% of 100 gives 40 expected A choices. We counted 50.',
+   'Multiply 45 first-year students by the proportion living on campus, 95 out of 163. We expect 26.23 and observed 41.',
+   'Pool all 135 yes votes from 240 people. At that shared rate we would expect 45 yes votes in each sample of 80.'
+  ][i]
+ }
+ if(id==='11.6')o.chance=r.raw.pr<.001?'Under 0.1%':+(r.raw.pr*100).toFixed(1)+'%'
+ if(id==='11.8')o.gap=signed(cross[0][v.cell]-r.raw.ex[0][v.cell])
+ if(id==='12.1')o.step=signed(v.b,0)
+ if(id==='12.3')o.err=signed(r.raw.res,3)
+ if(id==='12.4')o.rare=(r.raw.p*100).toFixed(3)+'%'
+ if(id.startsWith('12.')&&r.raw.h!=null){
+  o.lo=(r.raw.y-r.raw.h).toFixed(2)
+  o.hi=(r.raw.y+r.raw.h).toFixed(2)
+  const xs=r.fig.sample.points.map(p=>p[0])
+  o.inside=v.x>=Math.min(...xs)&&v.x<=Math.max(...xs)?'Yes':'No'
+ }
+ if(id==='13.1'){
+  o.title=i?'Comparing the two sources of variation':'Exam scores by study method'
+  o.caption=i?'Divide the top measure by the lower one to get F. The p-value tells us how often F would be this large or larger if the population averages were equal.':'Each dot is one student. Upright marks show the group averages. Compare the gaps between the marks with the spread of the dots.'
+ }
+ if(id==='13.3')o.total=v.k*v.n
+ if(id==='13.4'){
+  o.top=v.swap?25:49;o.bottom=v.swap?49:25
+  o.a=r.raw.a;o.b=r.raw.b
+ }
+ if(id==='twoway'){
+  o.first=signed(r.raw.diff[0],0)
+  o.last=signed(r.raw.diff[2],0)
+ }
+ if(id==='2.7')o.ss=r.raw.ss.toFixed(2)
+}
+const navy='#143757',blue='#2465ae',teal='#007567',orange='#ad460e'
+ const line=(x,y,x2,y2,c='#c5d6e8',w=1.5,dash='')=>'<line x1="'+x+'" y1="'+y+'" x2="'+x2+'" y2="'+y2+'" stroke="'+c+'" stroke-width="'+w+'" stroke-dasharray="'+(dash||'none')+'"/>'
+ const rect=(x,y,w,h,c,rx=4)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+rx+'" fill="'+c+'"/>'
+ const text=(x,y,t,color=navy,size=17,weight=580,anchor='middle')=>'<text x="'+x+'" y="'+y+'" fill="'+color+'" font-size="'+size+'" font-weight="'+weight+'" text-anchor="'+anchor+'">'+esc(String(t))+'</text>'
+ const circle=(x,y,r,c=blue)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+c+'"/>'
+ const chart=(h,title,body)=>'<svg viewBox="0 0 560 '+h+'" role="img" aria-label="'+esc(title)+'" xmlns="http://www.w3.org/2000/svg">'+body+'</svg>'
+ // Place each point at its actual x value. Stack only the points that
+ // would touch. Use a fixed radius and a common scale across comparisons.
+ function pile(series,X,bottom,radius,paint){
+  const ends=[],size=2*radius+1
+  return series.map((x,k)=>[X(x),k,x]).sort((a,b)=>a[0]-b[0]).map(([cx,k,x])=>{
+   let j=0
+   while(ends[j]>cx)j++
+   ends[j]=cx+size
+   const cy=bottom-radius-3-j*size
+   return paint?paint(cx,cy,k,x):circle(cx,cy,radius)
+  }).join('')
+ }
+ function scale(X,ticks,y){
+  return line(X(ticks[0]),y,X(ticks.at(-1)),y,'#8ca9c6')+ticks.map(t=>
+   line(X(t),y,X(t),y+7,'#8ca9c6')+text(X(t),y+29,htmlValue(t),navy,17,520)).join('')
+ }
+function dieRow(tint,caption){
+  const pips=[[1,1],[0,0],[2,2],[2,0],[0,2],[0,1],[2,1]]
+  let body=''
+  ;[[0],[1,2],[0,1,2],[1,2,3,4],[0,1,2,3,4],[1,2,3,4,5,6]].forEach((indices,j)=>{
+   const x=50+92*j,c=tint(j)
+   body+=rect(x-32,47,64,64,c,9)
+   indices.forEach(k=>{const [dx,dy]=pips[k];body+=circle(x+(dx-1)*17,79+(dy-1)*17,5,'white')})
+   const label=caption(j)
+   if(label)body+=text(x,147,label,c,20,660)
+  })
+  return body
+}
+function drawing(id,v,r,o,i){
+ if(id==='1.1'||id==='1.2'){
+  // The sample is drawn once by the course engine. Use its selected indices.
+  const picks=new Map(r.fig.selection)
+  let body=''
+  for(let j=0;j<163;j++){
+   const x=12+(j%19)*29,y=5+Math.floor(j/19)*25
+   if(picks.has(j))body+=id==='1.1'||studentRows[j].residence==='On campus'?rect(x,y,17,17,blue,2):circle(x+8.5,y+8.5,9,teal)
+   else body+='<rect x="'+x+'" y="'+y+'" width="17" height="17" rx="4" fill="#f4f8fc" stroke="#bed1e5" stroke-width="1.3"/>'
+  }
+  if(id==='1.2')body+=rect(122,242,16,16,blue,2)+text(147,256,'On campus',navy,18,580,'start')+circle(313,250,9,teal)+text(331,256,'Off campus',navy,18,580,'start')
+  return chart(id==='1.2'?270:230,'163 students in the class. 16 students selected. '+(id==='1.1'?'Their average is '+o.m1+' points.':o.s1+' live on campus and '+o.off+' off campus.'),body)
+ }
+ if(id==='2.5'){
+  const a=lookup('2.7').run({high:v.high,kind:0}).raw.x
+  const cells=a.map((x,j)=>'<span class="'+(j===5||j===6?'middle':j===11?'last':'')+'">'+x+'</span>').join('')
+  const X=t=>15+13.1*t,m=X(r.raw.m),p=X(v.high)
+  let body=text(15,24,'Hours',navy,16,550,'start')
+  body+=line(15,115,539,115,'#90abc6')
+  for(let t=0;t<=40;t+=5)body+=line(X(t),115,X(t),123,'#90abc6')+text(X(t),144,t,navy,16,480)
+  body+=line(m,34,m,115,blue,2.3,'5 4')+text(m,24,'Mean '+o.m0,blue,17,660,'start')
+  a.forEach((x,j)=>{body+=circle(X(x),102-(a[j-1]===x?15:0),j===11?8:6.5,j===11?orange:x===6?teal:blue)})
+  body+=line(p,60,p,90,orange,1.7)+text(p,53,v.high,orange,18,650)
+  return '<div class="tx-list" role="group" aria-label="Study times in order">'+cells+'</div>'+chart(155,'Hours in order. The two middle values are 6 hours. The last value is '+v.high+'. The mean is '+o.m0+'.',body)
+ }
+ if(id==='2.7'){
+  const X=t=>18+13.1*t,m=X(r.raw.m),sd=X(r.raw.m+r.raw.sd)
+  let body=rect(m,83,sd-m,102,'#e1f5f0',0)+line(m,40,m,185,blue,2.3,'5 4')
+  body+=text(m,28,'Mean '+o.m0,blue,18,650)+line(m,83,sd,83,teal,3)+line(m,76,m,90,teal,2)+line(sd,76,sd,90,teal,2)+text(sd+12,89,o.m2+' of spread',teal,18,620,'start')
+  body+=line(18,185,542,185,'#90abc6')
+  for(let t=0;t<=40;t+=5)body+=line(X(t),185,X(t),193,'#90abc6')+text(X(t),213,t,navy,16,480)
+  r.raw.x.forEach((x,j)=>{body+=circle(X(x),172-(r.raw.x[j-1]===x?15:0),j===11?8:6,j===11?orange:blue)})
+  body+=text(X(v.high),148,v.high,orange,17,620)
+  return chart(230,'Hours in order. '+r.raw.x.join(', ')+'. Mean '+o.m0+', standard deviation '+o.m2+'.',body)
+ }
+ if(['3.1','3.4','3.6'].includes(id)){
+  const rows=cross.concat([[0,1].map(j=>cross.reduce((n,x)=>n+x[j],0))])
+  const rowNames=['First','Second','Third','Fourth','Total']
+  const head=['Year','On campus','Off campus','Total'].map(t=>'<th scope="col">'+t+'</th>').join('')
+  const body=rows.map(([a,b],j)=>{
+   const cells=[a,b,a+b].map((x,k)=>{
+    const yes=id==='3.1'?j<4&&k<2&&[j===0,k===0,j===0&&k===0][v.what]:j===0&&k===0
+    const base=id!=='3.1'&&[j===4&&k===2,j===0&&k===2,j===4&&k===0][v.which]
+    const also=id!=='3.1'&&j<4&&k<2&&[true,j===0,k===0][v.which]
+    return '<td class="'+(yes?'hit':base?'base':also?'part':'')+'">'+x+(yes||base?'<span class="tx-sr">'+(yes?' matching':' eligible')+'</span>':'')+'</td>'
+   }).join('')
+   return '<tr><th scope="row">'+esc(rowNames[j])+'</th>'+cells+'</tr>'
+  }).join('')
+  return '<table class="tx-table" aria-label="Student counts by year and residence"><thead><tr>'+head+'</tr></thead><tbody>'+body+'</tbody></table>'
+ }
+ if(id==='3.2'){
+  let body=''
+  const labels=i?['One roll']:['Heads','Tails']
+  for(let j=0;j<6;j++){
+   const x=121+j*74
+   body+=text(x+30,33,j+1,navy,18)
+   labels.forEach((name,k)=>{
+    const y=46+k*70,yes=!i&&!k&&j%2===1
+    if(!j)body+=text(12,y+35,name,navy,18,600,'start')
+    body+=rect(x,y,60,55,yes?teal:'#ebf2fb')+
+     text(x+30,y+34,yes?'Both':i?(j%2?'Even':'Odd'):'–',yes?'#fff':navy,17,yes?660:500)
+   })
+  }
+  body+=text(280,213,i?'No roll can be odd and even':'3 of 12 pairs give heads and an even roll',teal,19,650)
+  return chart(237,i?'No roll is both odd and even.':'Heads with 2, 4 or 6. Three of twelve pairs.',body)
+ }
+ if(id==='3.3'){
+  const tint=i?'#eff3f8':'#d4e8ff',over=i?'#007062':'#165d9f'
+  let body=rect(10,3,540,224,'#f6f9fd',10)+circle(211,111,100,tint)+circle(349,111,100,tint)
+  body+='<path d="M280 38.62 A100 100 0 0 1 280 183.38 A100 100 0 0 1 280 38.62" fill="'+over+'"/>'
+  body+=text(184,92,'First-year')+text(376,92,'On campus')+text(184,126,'4',i?navy:blue,26,680)+text(376,126,'54',i?navy:blue,26,680)
+  body+=text(280,118,'41','white',23,700)+text(529,206,'64 neither',navy,16,520,'end')
+  return chart(230,'4 first-year only, 41 in both groups, 54 on campus only, 64 in neither. '+o.matches+' selected.',body)
+ }
+ if(id.startsWith('4.')&&id!=='4.2'){
+  // Fixed y-axis and domain across the choices within each experiment.
+  const [axis,top,first]={
+   '4.1':['Face on the die',.5,1],'4.3':['Number of successes',.3,0],
+   '4.4':['Attempt',.8,1],'4.5':['Marked tickets',.6,0],
+   '4.6':['Visitors',.4,0],'4.7':['Matches',.8,0],'4.8':['Total spots',.15,3]
+  }[id]
+  const count={'4.4':12,'4.6':15}[id]||r.raw.probs.length,width=480/count,mark=v.k
+  const selected=x=>v.op===0?x===mark:v.op===1?x<=mark:x>=mark
+  const bits=r.raw.probs.slice(0,count),alt=[]
+  let body=''
+  for(let j=0;j<=2;j++){
+   const y=192-76*j
+   body+=line(65,y,547,y,j?'#d8e4f0':'#89a9c6')+text(60,y+5,(top*50*j)+'%',navy,15,520,'end')
+  }
+  bits.forEach((p,j)=>{
+   const x=66+(j+.5)*width,h=152*p/top,yes=id==='4.1'?j===5:selected(j+first),t=p>0&&p<.001?'<0.1%':p===0?'0%':(p*100).toFixed(1)+'%'
+   body+=rect(x-width*.39,192-h,width*.78,h,yes?orange:blue,1.3)+text(x,215,j+first,yes?orange:navy,15,yes?720:520)
+   if(yes)body+=line(x-8,222,x+8,222,orange,3)
+   if(count<=8)body+=text(x,184-h,t,yes?orange:navy,15,620)
+   alt.push((j+first)+', '+t)
+  })
+  return chart(258,axis+'. '+alt.join('. '),body+text(300,248,axis,navy,17,610))
+ }
+ if(id==='5.3'){
+  const {survive,cond}=r.raw
+  const row=(y,t,f,c,percent)=>text(20,y,t,navy,18,620,'start')+text(540,y,percent,c,18,700,'end')+
+   rect(20,y+16,520,34,'#e3edf7',2)+rect(20,y+16,520*f,34,c,2)
+  const body=row(24,'Still waiting after '+v.a+' minutes',survive,blue,o.m0)+
+   line(20,77,20,124,navy,1.3,'4 4')+line(20+520*survive,77,540,124,navy,1.3,'4 4')+
+   text(22,150,'Among those still waiting',blue,18,640,'start')+
+   row(189,'Get a call in the next '+v.w+' min',cond,teal,o.m2)
+  return chart(251,o.m0+' of waits reach '+v.a+' minutes. Of these, '+o.m2+' end within the next '+v.w+' minutes.',body)
+ }
+ if(id.startsWith('5.')){
+  const random=id==='5.4'&&i===1,limit=v.end||10,top=187,hi=id==='5.1'?10:id==='5.2'?15:25,lo=0
+  const x=t=>32+(504/hi)*t,y=t=>top-t*(id==='5.1'?1320:790)
+  const density=t=>random?Math.exp(-t/5)/5:1/limit
+  const path=(a,b)=>Array.from({length:121},(_,j)=>{
+   const n=a+j*(b-a)/120
+   return (j?'L':'M')+x(n)+' '+y(density(n))
+  }).join(' ')
+  const shade=(a,b,c)=>b<=a?'':'<path d="'+path(a,b)+' V'+top+' H'+x(a)+' Z" fill="'+c+'"/>'
+  const end=random?hi:limit,from=v.a,to=v.a+v.w,tick=hi===10?2:hi===15?3:5
+  let body=shade(0,end,'#dfecfb')+shade(from,Math.min(end,to),'#4b8dcf')+
+   '<path d="M'+x(0)+' '+top+path(0,end).replace('M',' L')+(random?'':' V'+top)+'" fill="none" stroke="'+blue+'" stroke-width="2.6"/>'
+  body+=line(x(0),top,x(hi),top,'#829dbb')
+  for(let t=0;t<=hi;t+=tick)body+=line(x(t),top,x(t),top+7,'#829dbb')+text(x(t),top+26,t,navy,16)
+  for(const n of new Set([from,to]))body+=line(x(n),32,x(n),top,orange,2,'5 4')+text(x(n),23,n,orange,18,650)
+  body+=text(280,242,'Minutes of waiting',navy,17,620)
+  return chart(252,(random?'Random arrivals. ':'Equal intervals have equal probability. ')+from+' to '+to+' minutes, '+o.s2+'.',body)
+ }
+ if(id.startsWith('6.')||id==='7.3'){
+  const measurement=id==='6.4',orders=id==='7.3',laps=id==='6.3'
+  const {m,s,x}=measurement?{m:6,s:.5,x:6}:id==='6.2'?{...r.raw,m:v.m,s:v.s}:r.raw
+  const unit=measurement?'Centimeters':orders?'Dollars':laps?'Seconds':'Exam score'
+  const [a,b,dx]=measurement?[4.5,7.5,.5]:orders?v.total?[1584,2016,72]:[44,56,2]:laps?[54,90,6]:[30,105,10]
+  const X=t=>30+(t-a)/(b-a)*500,Y=t=>190-135*Math.exp(-.5*((t-m)/s)**2)*(laps?3/s:1)
+  const path=(a,b)=>Array.from({length:161},(_,j)=>{
+   const n=a+(b-a)*j/160
+   return (j?'L':'M')+X(n)+' '+Y(n)
+  }).join(' ')
+  const [from,to]=measurement?[r.raw.a,r.raw.b]:orders?[x,b]:[a,x]
+  const desc=measurement?o.range:unit+' '+x.toFixed(2)
+  let body='<path d="'+path(a,b)+' V190 H30 Z" fill="#e6f0fb"/>'+
+   '<path d="'+path(from,to)+' V190 H'+X(from)+' Z" fill="#68a2dc"/>'+
+   '<path d="'+path(a,b)+'" fill="none" stroke="'+blue+'" stroke-width="3"/>'
+  body+=line(30,190,530,190,'#8aa4c0')+line(X(m),Y(m),X(m),190,navy,1.5,'4 3')
+  for(let t=a;t<=b;t+=dx)body+=line(X(t),190,X(t),197,'#8aa4c0')+text(X(t),218,+t.toFixed(2),navy,16)
+  const mark=measurement?o.range:(orders?o.target:laps?x+' seconds':Number(x.toFixed(2))+' points')
+  const width=Math.max(98,mark.length*9.4+24),mid=Math.max(width/2,Math.min(560-width/2,X(x)))
+  for(const t of measurement?new Set([from,to]):[x])body+=line(X(t),38,X(t),190,orange,2.4)
+  body+=rect(mid-width/2,5,width,32,'#ffefdf',6)+text(mid,27,mark,orange,17,650)
+  body+=text(280,246,unit,navy,17,590)
+  return chart(257,desc+'. '+(id==='6.2'?o.m0:o.m2)+' '+(measurement?'in the range':orders?'above the cutoff':'below the cutoff')+'.',body)
+ }
+ if(['8.1','8.2','8.3'].includes(id)){
+  const percent=id==='8.3',sel=id==='8.1'?0:percent?2:1
+  const mid=percent?r.raw.mid:r.raw.x,h=r.raw.h
+  const left=[60,5,.4][sel],step=[5,1,.1][sel]
+  const label=(n,axis=false)=>percent?+(n*100).toFixed(1)+'%':axis?String(n):n.toFixed(2)
+  const x=n=>50+115*(n-left)/step
+  const a=mid-h,b=mid+h
+  let body=line(50,138,510,138,'#8babc6',2)
+  for(let j=0;j<5;j++){
+   const v=left+j*step
+   body+=line(x(v),133,x(v),145,'#88a7c6',2)+text(x(v),169,label(v,true))
+  }
+  body+=rect(x(a),73,x(b)-x(a),30,'#dceafd',5)+line(x(a),88,x(b),88,blue,4)
+  for(const value of [a,b])body+=line(x(value),60,x(value),116,blue,3.5)+text(x(value),52,label(value),blue,20,650)
+  body+=line(x(mid),37,x(mid),87,teal,2,'4 3')+circle(x(mid),88,9,teal)+text(x(mid),23,label(mid,true),teal,20,680)
+  const u=['points','hours',''][sel]
+  return chart(183,'Estimate '+label(mid,true)+' '+u+'. Interval from '+label(a)+' to '+label(b)+' '+u+'.',body)
+ }
+ if(id==='8.4'||id==='8.5'){
+  const plans=content[id].options.map((p,j)=>{
+   const l=lookup(id)
+   return [content[id].labels[j],j===i?r.raw.n:l.run(setting(l,j)).raw.n]
+  })
+  const largest=Math.max(...plans.map(t=>t[1]))
+  const body=plans.map(([label,n],j)=>{
+   const width=n/largest*322,y=j*59+28
+   return (j===i?rect(4,y-24,552,50,'#e8f1fe',8):'')+text(115,y+7,label,navy,18,j===i?680:530,'end')+
+    rect(133,y-12,width,24,j===i?blue:'#99afc8')+text(148+width,y+7,n,navy,20,650,'start')
+  }).join('')
+  return chart(180,'Sample sizes. '+plans.map(([label,n])=>label+' needs '+n).join('. ')+'. Selected '+o.choice+'.',body)
+ }
+ if(id==='8.6'){
+  const x=n=>252+24*(n-165),{count,h,x:centers}=r.raw
+  let body=text(x(165),24,'165 cm',teal,18,670)+line(x(165),30,x(165),278,teal,2.5,'4 2')
+  centers.forEach((m,j)=>{
+   const y=j*8.1+36,miss=Math.abs(m-165)>h,c=miss?orange:blue
+   body+=line(x(m-h),y,x(m+h),y,c,miss?3.6:1.7)+circle(x(m),y,miss?3.7:2.6,c)
+   if(miss)body+=line(479,y-5,489,y+5,orange,3)+line(489,y-5,479,y+5,orange,3)+text(497,y+5,'Miss',orange,15,670,'start')
+  })
+  return chart(284,o.choice+'. '+count+' of 30 intervals contain 165 cm. '+(30-count)+' miss.',body)
+ }
+ if(id==='9.1'||id==='9.3'){
+  const {df,z}=r.raw,a=Math.abs(z)
+  const x=value=>280+value*60,y=value=>175-350*(df==null?norm(value):tden(value,df))
+  const area=(a,b,fill)=>'<path d="'+Array.from({length:181},(_,j)=>{
+   const v=a+(b-a)*j/180
+   return (j?'L':'M')+x(v)+' '+y(v)
+  }).join(' ')+' V175 H'+x(a)+' Z" fill="'+fill+'"/>'
+  let body=area(-4,4,'#e2ecf7')
+  for(const [l,h] of v.side===1?[[z,4]]:v.side===2?[[-4,z]]:[[-4,-a],[a,4]])body+=area(l,h,blue)
+  const path=Array.from({length:201},(_,j)=>{const v=j/25-4;return (j?'L':'M')+x(v)+' '+y(v)}).join(' ')
+  body+='<path d="'+path+'" fill="none" stroke="'+navy+'" stroke-width="2.2"/>'+line(40,175,520,175,navy,2)
+  if(!v.side)body+=line(x(-z),57,x(-z),175,navy,2,'4 4')
+  const obs=x(z)
+  body+=line(obs,42,obs,175,teal,2.7)+circle(obs,y(z),5,teal)+text(obs,27,'Our result',teal,18,640)
+  body+=text(40,205,'Lower',navy,17,520,'start')+text(280,205,'No difference',navy,17,600)+text(520,205,'Higher',navy,17,520,'end')
+  if(id==='9.3')body+=text(40,27,o.method+' curve',navy,18,630,'start')+text(40,53,'Both ends  '+o.chance,blue,18,660,'start')
+  return chart(217,'The observed result is above the claim. '+(v.side===1?'Upper end':v.side===2?'Area to the left of the result':'Both ends')+' shaded. Area '+o.chance+'.',body)
+ }
+ if(id==='9.2'){
+  const bars=[['No real gain','False alarm',o.m0],['Real 3-point gain','Power',o.m2]]
+  let body=''
+  bars.forEach(([t,c,num],j)=>{
+   const y=j*99+24
+   body+=text(28,y,t,navy,19,600,'start')+text(532,y,c+'   '+num,j?teal:orange,18,620,'end')+
+    rect(28,y+13,504,30,'#e6eef6',2)+rect(28,y+13,5.04*parseFloat(num),30,j?teal:orange,2)
+   for(let n=10;n<100;n+=10)body+=line(28+n*5.04,y+13,28+n*5.04,y+43,'white',1.2)
+   body+=text(28,y+64,'0%',navy,16,490,'start')+text(532,y+64,'100%',navy,16,490,'end')
+  })
+  return chart(195,'Chance of reporting improvement with no gain '+o.m0+'. With a real gain '+o.m2+'.',body)
+ }
+ if(id==='9.4'){
+  const x=p=>40+4000*p,p=r.raw.p,cut=parseFloat(o.choice)/100
+  let body=rect(40,76,480,34,'#e6eef6',4)+rect(40,76,x(cut)-40,34,'#9fd3ca')+line(x(cut),42,x(cut),112,teal,2.5)+text(x(cut),29,'Cutoff '+o.choice,teal,18,690)
+  body+=circle(x(p),93,12,'white')+circle(x(p),93,9,blue)+line(x(p),102,x(p),143,blue,2.3)+text(x(p),166,'p = '+o.chance,blue,20,650)
+  body+=text(40,134,'0%',navy,17,530,'start')+text(520,134,'12%',navy,17,530,'end')
+  return chart(185,'p-value '+o.chance+' is '+(p<cut?'inside':'outside')+' the band from 0% to '+o.choice+'.',body)
+ }
+ if(id==='9.5'){
+  const {ref,estimate}=r.raw,x=h=>55+(h-6.5)*375
+  let body=line(55,101,505,101,navy,2)
+  for(let j=0;j<=6;j++){
+   const h=6.5+j*.2
+   body+=line(x(h),95,x(h),109,navy,1.7)+text(x(h),130,h.toFixed(1),navy,17,510)
+  }
+  body+=line(x(estimate),50,x(estimate),100,blue,2.4)+text(x(estimate),35,'Average   7.047 h',blue,19,640)+line(x(ref),80,x(ref),116,teal,3.5)
+  body+=line(x(ref),76,x(estimate),76,teal,2.6,'5 3')+circle(x(estimate),101,8,blue)+text(x(ref),166,'Target '+ref+' h',teal,18,640)
+  return chart(186,'The target of '+ref+' hours is '+(ref<estimate?'below':'above')+' the sample average of 7.047 hours.',body)
+ }
+ if(id==='9.6'){
+  let body=''
+  for(let k=0;k<100;k++)body+=rect(125+22*(k%10),4+21*Math.floor(k/10)+(k>=50?14:0),17,16,k>=v.k?'#dfe8f1':k>=50?teal:blue,3)
+  body+=line(96,115,376,115,navy,2,'5 3')+text(392,121,'50 votes',navy,19,640,'start')
+  if(v.k>50)body+=text(369,157,'+'+(v.k-50)+' yes',teal,19,670,'start')
+  return chart(229,v.k+' yes out of 100, '+(v.k-50)+' more yes votes than half.',body)
+ }
+ if(id==='10.1'){
+  const {x,y}=r.raw,labels=v.reverse?['Off campus','On campus']:['On campus','Off campus']
+  const at=h=>175+(h-6.8)*800
+  let body=line(at(x),49,at(x),182,blue,1.8,'4 3')+line(at(y),124,at(y),182,teal,1.8,'4 3')
+  ;[x,y].forEach((m,j)=>{
+   const h=49+j*75
+   body+=text(13,h+6,labels[j],navy,20,600,'start')+
+    line(175,h,495,h,'#a2b9d0',2)+circle(at(m),h,9,j?teal:blue)+text(at(m),h-20,m.toFixed(2)+' h',j?teal:blue,18,680)
+  })
+  body+=line(at(x),177,at(y),177,navy,2.5)+text((at(x)+at(y))/2,205,'Gap   '+o.gap+' h',navy,18,670)
+  return chart(218,labels[0]+' '+x.toFixed(2)+' hours minus '+labels[1]+' '+y.toFixed(2)+' hours, about '+o.gap+' hours.',body)
+ }
+ if(id==='10.2'){
+  const x=n=>160+30*n
+  const a=x(4-r.raw.se),b=x(4+r.raw.se)
+  let body=line(40,142,520,142,navy,1.7)
+  for(let j=-4;j<=12;j+=2)body+=text(x(j),164,htmlValue(j),navy,17,500)+line(x(j),136,x(j),148,navy,1.5)
+  body+=line(x(0),30,x(0),138,navy,1.6,'4 4')+line(a,89,b,89,blue,5)+line(a,70,a,108,blue,3)+line(b,70,b,108,blue,3)+
+   circle(x(4),89,9,teal)+text(x(4),40,'4 points',teal,20,670)+text(280,203,'Difference in points',navy,17,560)
+  return chart(217,'4 points with one standard error of '+o.error+' points on either side.',body)
+ }
+ if(id==='10.3'){
+  const x=rate=>40+4.8*rate
+  let body=''
+  ;[v.a,v.b].forEach((rate,j)=>{
+   const y=37+j*90
+   body+=text(40,y-12,'Group '+(j?'B':'A')+'    '+rate+'%',navy,20,600,'start')+
+    rect(40,y,480,28,'#e2eaf5',2)+rect(40,y,rate*4.8,28,j?teal:blue,2)
+  })
+  body+=line(x(v.a),27,x(v.a),164,navy,2,'4 2')
+  for(let j=0;j<=100;j+=25)body+=text(x(j),193,j+'%',navy,17,530)
+  return chart(208,'Yes rates. Group A '+v.a+'%, group B '+v.b+'%. A minus B equals '+o.gap+' percentage points.',body)
+ }
+ if(id==='10.4'){
+  const [a,b]=[[1,6],[1,12],[6,12]][i]
+  return miniTable('Examples of stress scores paired by student',['Student','Week '+a,'Week '+b,'Gap'],
+    studentRows.slice(0,3).map((row,j)=>{
+     const t=row['stress_wk'+a],u=row['stress_wk'+b]
+     return [j+1,t.toFixed(1),u.toFixed(1),signed(t-u,1)]
+    }),(_,k)=>k===3?'hit':'')
+ }
+ if(id==='10.5'){
+  if(i===2)return miniTable('Responses from separate groups',['Group','Yes','No','Total'],[['A',62,38,100],['B',47,53,100]],(_,k)=>k===1?'hit':'')
+  const list=[0,1,2,3].map(j=>{
+   const row=studentRows[j]
+   return i?[j+1,row.stress_wk1.toFixed(1),row.stress_wk6.toFixed(1)]:[j+1,row.residence,row.sleep_hours.toFixed(1)]
+  })
+  return miniTable('Example student records',i?['Student','Week 1','Week 6']:['Student','Residence','Hours'],list,(row,k)=>i?row===0?'hit':'':k===2?'part':'')
+ }
+ if(id==='11.1'){
+  const x=a=>40+12*a,y=a=>185-1050*chiDen(a,v.df)
+  const arc=(from,to)=>Array.from({length:301},(_,j)=>{
+   const t=from+(to-from)*j/300
+   return (j?'L':'M')+x(t)+' '+y(t)
+  }).join(' ')
+  let body='<path d="'+arc(0,40)+' V185 H40 Z" fill="#dfebf8"/><path d="'+arc(10,40)+' V185 H160 Z" fill="#70a0d6"/>'+
+    '<path d="'+arc(0,40)+'" fill="none" stroke="'+blue+'" stroke-width="2.5"/>'+line(40,185,520,185,navy,1.8)
+  body+=line(160,34,160,185,navy,2.2,'5 3')+text(160,22,'Score of 10',navy,18,660)
+  for(let n=0;n<=40;n+=5)body+=text(x(n),209,n,navy,17,520)
+  return chart(220,v.df+' degrees of freedom. Mean '+v.df+'. Chance of 10 or above '+o.m2+'.',body)
+ }
+ if(id==='11.2'||id==='11.7'||id==='11.4'){
+  const group=id==='11.4',dice=id==='11.7'
+  const count=group?[40,v.diff,40]:r.raw.count
+  const exp=group?count.map(()=>r.raw.cs[0]/3):r.raw.exp
+  const label=j=>dice?String(j+1):'ABC'[j]
+  const y=num=>225-2.9*num,w=480/count.length
+  let body=line(40,225,520,225,navy,1.8)
+  if(group)body+=line(40,y(exp[0]),520,y(exp[0]),orange,2.6,'5 3')
+  count.forEach((n,j)=>{
+   const x=40+w*(j+.5),e=y(exp[j])
+   body+=rect(x-.29*w,y(n),w*.58,225-y(n),group&&j!==1?'#97b7d9':blue,2)
+   body+=text(x,Math.min(y(n),e)-12,n,navy,20,680)+text(x,251,group?'Campus '+label(j):dice?'Face '+label(j):label(j),navy,17,550)
+   body+=line(x-.37*w,e,x+.37*w,e,'white',6)+line(x-.37*w,e,x+.37*w,e,orange,3,group?'5 3':'')
+  })
+  return chart(261,count.map((n,j)=>label(j)+', observed '+n+', expected '+(+exp[j].toFixed(2))).join('. '),body)
+ }
+ if(id==='11.3'||id==='11.5'&&i===1){
+  const view=id==='11.3'?i:0
+  const data=[cross,r.raw.ex,r.raw.terms][view]
+  return miniTable(['Observed counts','Expected counts','Contributions to chi-square'][view]+' by year and residence',
+    ['Year','On campus','Off campus'],data.map((row,j)=>[years[j],...row.map(n=>view?n.toFixed(2):n)]),
+    (j,k)=>id==='11.3'&&j===0&&k===1?'hit':'')
+ }
+ if(id==='11.5'){
+  return !i?miniTable('One sample of 100 choices',['Choice','Count','Target'],r.raw.count.map((n,j)=>['ABC'[j],n,r.raw.exp[j]]),(_,k)=>k===2?'part':''):
+    miniTable('Three separate samples',['Sample','Yes','No','Total'],[['A',40,40,80],['B',55,25,80],['C',40,40,80]],(_,k)=>k===3?'part':'')
+ }
+ if(id==='11.6'){
+  let body=line(280,37,280,109,'#9db1c5',1.7,'5 4')+line(280,139,280,170,'#9db1c5',1.7,'5 4')
+  ;[5,v.s].forEach((n,j)=>{
+   const h=55+j*100,c=j?blue:teal,d=27*n
+   body+=line(280-d,h,280+d,h,c,4)+circle(280,h,7,c)+text(280,h-24,(j?'Sample   ':'Target   ')+n+' units',c,19,650)
+   for(const x of [280-d,280+d])body+=line(x,h-13,x,h+13,c,3)
+  })
+  return chart(194,'Target standard deviation 5 units, sample standard deviation '+v.s+' units.',body)
+ }
+ if(id==='11.8'){
+  return miniTable('First-year students by residence',['First-year','Count','Expected','Part'],
+   cross[0].map((n,j)=>[j?'Off campus':'On campus',n,r.raw.ex[0][j].toFixed(2),r.raw.terms[0][j].toFixed(2)]),
+   (j,k)=>j===i?k===3?'hit':'part':'')
+ }
+ if(id==='12.1'){
+  const x=v=>70+104*v,y=v=>190-v*13
+  let body=line(70,19,70,222,navy,1.8)+line(70,y(0),523,y(0),'#8cabc5',1.8)
+  for(let n=0;n<=12;n+=3)body+=text(50,y(n)+6,n,navy,17,540,'end')+line(63,y(n),70,y(n),navy)
+  for(let k=0;k<=4;k++){
+   const val=v.a+k*v.b
+   if(k)body+=line(x(k-1),y(val-v.b),x(k),y(val-v.b),'#9cb5d0',1.8,'4 3')+line(x(k),y(val-v.b),x(k),y(val),'#9cb5d0',1.8,'4 3')
+   body+=text(x(k),241,k,navy,17,580)
+  }
+  body+=line(x(0),y(3),x(4),y(r.raw.y),blue,3.4)+text(280,267,'Steps to the right',navy,17,560)
+  for(let k=0;k<=4;k++)body+=circle(x(k),y(3+k*v.b),k===0||k===4?7:5,k===0?teal:k===4?orange:blue)
+  body+=text(x(4)+15,y(r.raw.y)+6,o.m2,orange,20,670,'start')
+  return chart(278,'The line starts at 3. The outputs after each step are '+[1,2,3,4].map(k=>v.a+k*v.b).join(', ')+'.',body)
+ }
+ if(id==='12.4'){
+  const x=r=>280+225*r
+  let body=rect(55,87,450,30,'#e5edf5',5)
+  const [l,h]=v.side===1?[0,1]:v.side===2?[-1,0]:[-1,1]
+  body+=rect(x(l),87,x(h)-x(l),30,'#9ed8cf',5)+line(280,75,280,124,navy,2.8)
+  const u=x(r.raw.r)
+  body+=line(u,51,u,100,blue,2)+circle(u,102,12,'white')+circle(u,102,9,blue)+text(u,39,'Sample   +'+o.m0,blue,20,680)
+  body+=text(55,145,'−1',navy,18,570)+text(280,145,'0',navy,18,570)+text(505,145,'+1',navy,18,570)
+  body+=text(155,177,'Negative',navy,19,600)+text(405,177,'Positive',navy,19,600)
+  return chart(192,'The sample correlation is positive at +'+o.m0+'. Planned direction is '+o.choice+'.',body)
+ }
+ if(id.startsWith('12.')&&r.fig.sample){
+  const {points,slope,intercept,chosen,original}=r.fig.sample
+  const gpa=['12.2','12.3','12.5'].includes(id)
+  const [lx,ux,ly,uy,xTicks,yTicks,xt,yt]=gpa?
+   [4,id==='12.5'?12.35:10,1.5,id==='12.5'?4.9:4.25,id==='12.5'?[4,6,8,10,12]:[4,5,6,7,8,9,10],[2,3,4],'Sleep (hours)','GPA']:{
+   '12.6':[0,20,0,14,[0,5,10,15,20],[0,4,8,12],'Input','Output'],
+   '12.7':[0,20,0,55,[0,5,10,15,20],[0,15,30,45],'Distance (km)','Time (min)'],
+   '12.8':[0,650,0,125,[0,100,200,300,400,500,600],[0,40,80,120],'Pages','Price ($)'],
+   '12.9':[.8,2.8,10,50,[1,1.5,2,2.5],[10,20,30,40,50],'Mass (tonnes)','Miles per gallon']
+  }[id]
+  const x=t=>61+(t-lx)*462/(ux-lx),y=t=>244-(t-ly)*209/(uy-ly)
+  const xs=points.map(p=>p[0]),a=Math.min(...xs),b=Math.max(...xs),pred=u=>intercept+slope*u
+  let body=line(61,35,61,244,navy,1.8)+line(61,244,523,244,navy,1.8)+text(60,24,yt,navy,17,600,'start')+text(290,298,xt,navy,17,580)
+  for(const t of xTicks)body+=text(x(t),267,t,navy,16,510)+line(x(t),244,x(t),250,navy)
+  for(const t of yTicks)body+=text(47,y(t)+5,t,navy,16,510,'end')+line(54,y(t),61,y(t),navy)
+  if(id==='12.5'){
+   body+=rect(62,y(uy),460,y(4)-y(uy),'#f2f6fa',0)+line(61,y(4),523,y(4),'#48698c',1.6,'5 4')+
+    text(73,y(4)-12,'GPA limit 4.0',navy,17,610,'start')
+  }
+  if(id==='12.2'){
+   const [u,w]=points[chosen]
+   body+=line(61,y(w),x(u),y(w),orange,1.9,'5 4')+line(x(u),y(w),x(u),244,orange,1.9,'5 4')
+  }
+  if(id==='12.6')body+=line(x(1),y(original.intercept+original.slope),x(10),y(original.intercept+10*original.slope),navy,2.7,'6 4')
+  for(const [u,w] of points)body+=circle(x(u),y(w),gpa?4.3:6,gpa?'#2764a59c':blue)
+  const show=id!=='12.2'||v.trend
+  if(show){
+   body+=line(x(a),y(pred(a)),x(b),y(pred(b)),'white',5)+line(x(a),y(pred(a)),x(b),y(pred(b)),teal,3.2)
+   if(v.x>b)body+=line(x(b),y(pred(b)),x(v.x),y(pred(v.x)),teal,3,'6 4')
+  }
+  let caption=yt+' vs '+xt+'. '+points.length+' observations. '
+  if(chosen>=0){
+   const [u,w]=points[chosen]
+   if(id==='12.3'){
+    body+=line(x(u),y(w),x(u),y(pred(u)),orange,3.5)+rect(x(u)-4,y(pred(u))-4,8,8,orange,0)
+    body+=text(121,24,'Actual '+w,navy,16,590,'start')+
+     text(267,24,'Line '+o.s1,teal,16,630,'start')+text(554,24,'Error '+o.err,orange,16,660,'end')
+    caption+='Predicted GPA '+o.s1+'. Residual '+o.err+'. '
+   }
+   body+=circle(x(u),y(w),id==='12.3'?4:6,'white')+circle(x(u),y(w),id==='12.3'?2.9:4.2,orange)+
+    '<circle cx="'+x(u)+'" cy="'+y(w)+'" r="10.5" stroke="'+orange+'" fill="none" stroke-width="2.1"/>'
+   caption+='Circled point at '+u+', '+w+'. '
+   if(id==='12.2'&&show)caption+='The fitted line rises.'
+   if(id==='12.6')caption+='Slope changes from '+o.m0+' to '+o.m1+'.'
+  }else{
+   const u=x(v.x),m=y(r.raw.y),low=y(r.raw.y-r.raw.h),high=y(r.raw.y+r.raw.h)
+   body+=line(u,low,u,high,orange,3)+line(u-8,low,u+8,low,orange,3)+line(u-8,high,u+8,high,orange,3)+
+    '<path d="M'+u+' '+(m-8)+'l8 8 -8 8 -8 -8Z" fill="'+orange+'" stroke="white" stroke-width="1.4"/>'
+   caption+='Inputs from '+a+' to '+b+'. At '+v.x+' the prediction is '+o.m1+'. 95% prediction interval '+o.lo+' to '+o.hi+'.'
+  }
+  return chart(308,caption,body)
+ }
+ if(id==='13.1'&&i===1||id==='13.4'){
+  const study=id==='13.1'
+  const measures=study?[['Between groups',o.s1],['Within groups',o.s2]]:[
+   ['Sample '+(v.swap?'B':'A'),o.top],['Sample '+(v.swap?'A':'B'),o.bottom]]
+  const scale=485/Math.max(...measures.map(m=>+m[1]))
+  let body=''
+  measures.forEach(([title,n],j)=>{
+   const h=32+j*95
+   body+=text(36,h,title,navy,19,610,'start')+text(524,h,n,navy,19,670,'end')+
+    rect(36,h+17,+n*scale,27,j?teal:blue,3)
+  })
+  body+=text(280,218,measures[0][1]+' ÷ '+measures[1][1]+' ≈ '+o.m0,navy,20,630)
+  return chart(230,measures.map(m=>m.join(' ')).join('. ')+'. F ratio '+o.m0+'.',body)
+ }
+ if(r.fig.groups){
+  const {groups,names}=r.fig,{means}=r.raw
+  const real=id==='13.1',x=t=>real?40+(t-40)*7.8:280+(t-50)*18.8
+  let body=''
+  groups.forEach((row,j)=>{
+   const h=57+j*74
+   body+=text(24,h-31,(real?'':'Group ')+names[j]+'   ('+row.length+')',navy,17,580,'start')+text(534,h-31,'Mean   '+(+means[j].toFixed(2)),orange,17,670,'end')+
+    line(24,h,534,h,'#c3d6e5')
+   // Stack nearly coincident scores so a dense patch still shows several dots.
+   const levels=[]
+   for(const n of row.slice().sort((a,b)=>a-b)){
+    let k=levels.findIndex(u=>x(n)-u>7)
+    if(k<0)k=levels.length
+    levels[k]=x(n)
+    const z=(k%2?1:-1)*Math.ceil(k/2)
+    body+=circle(x(n),h+z*(real?6.8:0),real?3.5:5,blue)
+   }
+   body+=line(x(means[j]),h-21,x(means[j]),h+21,orange,3)
+  })
+  for(const a of real?[40,50,60,70,80,90,100]:[40,45,50,55,60])body+=text(x(a),257,a,navy,17,530)
+  return chart(270,groups.map((row,j)=>names[j]+', mean '+means[j].toFixed(2)+', scores from '+Math.min(...row)+' to '+Math.max(...row)).join('. '),body)
+ }
+ if(id==='13.3'){
+  // Use the same local span for all three cutoffs, rather than rescaling.
+  const x=n=>280+(n-3)*390,cut=r.raw.cut
+  let body=rect(46,85,468,33,'#e6eef7',4)+rect(x(cut),85,514-x(cut),33,'#a1d7d1',3)
+  body+=line(x(cut),49,x(cut),118,teal,2.5)+text(x(cut),34,'Cutoff '+o.m2,teal,18,650)
+  body+=line(280,103,280,150,blue,2)+circle(280,102,12,'white')+circle(280,102,9,blue)+text(280,173,'F = 3',blue,19,650)
+  body+=text(46,143,'2.4',navy,17,550,'start')+text(514,143,'3.6',navy,17,550,'end')
+  return chart(192,'F of 3 is '+(cut<3?'above':'below')+' the 5% cutoff of '+o.m2+'.',body)
+ }
+ if(id==='twoway'){
+  const {a,b,diff}=r.raw,x=j=>83+182*j,y=n=>231-(n-58)*5.7
+  let body=line(48,21,78,21,blue,3)+circle(63,21,5)+text(85,27,'On campus',navy,17,550,'start')+
+   line(281,21,315,21,teal,3,'6 4')+rect(292,16,10,10,teal,0)+text(326,27,'Off campus',navy,17,550,'start')
+  for(let tick=60;tick<90;tick+=10)body+=text(38,y(tick)+5,tick,navy,16,500,'end')+line(47,y(tick),527,y(tick))
+  ;[a,b].forEach((arr,k)=>{
+   for(let j=0;j<2;j++)body+=line(x(j),y(arr[j]),x(j+1),y(arr[j+1]),k?teal:blue,3,k?'6 4':'')
+   arr.forEach((n,j)=>{body+=k?rect(x(j)-5,y(n)-5,10,10,teal,0):circle(x(j),y(n),5.6)})
+  })
+  diff.forEach((n,j)=>{
+   body+=line(x(j)+11,y(a[j]),x(j)+11,y(b[j]),orange,2)+text(x(j),286,'Gap '+signed(n,0),orange,18,650)+
+    text(x(j),255,['Cramming','Mixed','Spaced'][j],navy,17,580)
+  })
+  return chart(296,'Off-campus minus on-campus gaps for cramming, mixed and spaced are '+diff.join(', ')+' points.',body)
+ }
+ if(id==='repeated'){
+  const rows=v.center?r.raw.centered:r.raw.cases
+  const scores=rows.map((row,j)=>[j+1,...row.map(n=>htmlValue(+n.toFixed(2)))])
+  return miniTable(v.center?'Centered ratings by student':'Original ratings by student',['Student','Week 1','Week 6','Week 12'],scores,(j,k)=>!j?'hit':k>1?'':'part')
+ }
+ if(id==='1.3'||id==='1.4'||(id==='2.1'&&v.view)){
+  const exam=id==='1.4',years=id==='1.3',pct=years&&v.what
+  const names=exam?['Usual method','New method']:years?['Year 1','Year 2','Year 3','Year 4']:['40s','50s','60s','70s','80s']
+  const sizes=exam?[r.raw.a,r.raw.b]:years?r.raw.ys:r.raw.nums.slice(0,5)
+  const max=exam?100:years?v.what===2?1:50/(pct?163:1):Math.max(...sizes)
+  const label=n=>exam?n.toFixed(2):pct?+(100*n).toFixed(1)+'%':n
+  const unit=exam?'Average before teaching':pct?v.what===2?'Percent through each year':'Percent in each year':'Number of students'
+  let body=text(12,25,unit,navy,17,580,'start')+line(12,198,548,198,'#95aec6')
+  const w=528/sizes.length
+  sizes.forEach((n,j)=>{
+   const x=16+w*(j+.5),h=n/max*130,c=exam&&j===1?teal:blue
+   body+=rect(x-w*.34,198-h,w*.68,h,c,1)+text(x,188-h,label(n),c,19,670)+text(x,224,names[j],navy,17)
+  })
+  return chart(236,unit+'. '+names.map((n,j)=>n+' '+label(sizes[j])).join(', ')+'.',body)
+ }
+ if(id==='1.5'){
+  const X=x=>40+14.2*x
+  let body=circle(62,17,8)+text(77,23,'First ruler',navy,18,580,'start')+rect(217,10,14,14,orange,1)+text(241,23,'Second ruler',navy,18,580,'start')+text(547,23,'Centimeters',navy,17,560,'end')
+  r.fig.first.forEach((n,j)=>{
+   const y=56+j*26,s=X(n),t=X(n+r.fig.differences[j])
+   body+=text(13,y+6,j+1,navy,16)+line(X(0),y,X(35),y,'#e4ecf7',1)+line(s,y,t,y,navy,2)+circle(s,y,9)
+   body+=rect(t-6,y-6,12,12,'white',1)+rect(t-4.5,y-4.5,9,9,orange,0)
+  })
+  body+=scale(X,[0,5,10,15,20,25,30,35],257)
+  return chart(298,'Readings in centimeters, first to second. '+r.fig.first.map((n,j)=>n+' to '+(n+r.fig.differences[j])).join(', ')+'.',body)
+ }
+ if(id==='1.6'||id==='2.3'||id==='2.8'){
+  const groups=id==='1.6',scores=id==='2.3',a=r.fig.series
+  const ticks=groups?[50,55,60,65,70,75,80,85]:scores?[40,50,60,70,80,90,100]:[0,2,4,6,8,10,12,14,16]
+  const X=x=>22+513*(x-ticks[0])/(ticks.at(-1)-ticks[0])
+  const marker=groups?r.raw.mu:scores?r.raw.v:v.x
+  const label=groups?'Class '+marker.toFixed(2):scores?'Score '+marker:marker+' hours'
+  const c=groups?teal:orange
+  const mark=X(marker)
+  let body=scale(X,ticks,208)+line(mark,37,mark,208,c,2,'5 4')+text(Math.max(58,Math.min(mark,502)),24,label,c,18,650)
+  const rad=groups?2.95:3.55
+  body+=pile(a,X,208,rad,(x,y,k,u)=>!groups&&!scores&&k===a.length-1?rect(x-4,y-4,8,8,orange,0):circle(x,y,rad,scores&&u>marker?'#7492b4':blue))
+  const alt=groups?'120 averages of groups of '+o.m0+' students. The class average is '+marker.toFixed(2)+'. The spread of the averages is '+o.m2+' points.':scores?r.raw.n+' out of 163 students scored '+marker+' or lower.':label+' is the edited time. The mean is '+o.m0+' hours and the standard deviation is '+o.m2+' hours.'
+  return chart(248,alt,body)
+ }
+ if(id==='2.1'){
+  const a=studentRows.slice(0,12).map(s=>s.exam_score).sort((a,b)=>a-b)
+  return miniTable('Exam scores in tens and ones',['Stem (tens)','Leaves (ones)'],[4,5,6,7,8].map(n=>[n,a.filter(x=>Math.floor(x/10)===n).map(x=>x%10).join('　')||'—']),j=>j===0?'hit':'')
+ }
+ if(id==='2.2'){
+  const w=Number(o.m1),a=r.raw.v
+  const X=x=>21+(x-40)*6.4
+  let body=scale(X,[40,50,60,70,80,90,100,110,120],196)+text(20,23,'Students in each band',navy,17,580,'start')+text(540,23,'Scores in points',navy,17,580,'end')
+  a.forEach((n,j)=>{
+   const x=X(40+j*w),h=136*n/100
+   body+=rect(x+1,196-h,w*6.4-2,h,n===Number(o.m2)?teal:blue,0)+text(x+w*3.2,187-h,n,navy,16,650)
+  })
+  return chart(238,'Number of students from 40 points onward, in bands of '+w+' points. '+a.join(', ')+'.',body)
+ }
+ if(id==='2.4'){
+  const {l,m,u,b}=r.raw,cap=Number(o.s4)
+  const X=x=>24+16.7*x
+  let body=scale(X,[0,5,10,15,20,25,30],193)+text(535,24,'Study hours',navy,17,560,'end')
+  body+=line(X(b),34,X(b),193,orange,2,'6 4')+text(X(b),23,'Upper limit '+o.s3,orange,17,650)
+  body+=line(X(2),103,X(cap),103,blue,2.6)+line(X(2),91,X(2),115,blue,2.6)+line(X(cap),91,X(cap),115,blue,2.6)
+  body+=rect(X(l),74,X(u)-X(l),58,'#d6eafc',0)+'<rect x="'+X(l)+'" y="74" width="'+(X(u)-X(l))+'" height="58" fill="none" stroke="'+blue+'" stroke-width="2.4"/>'
+  body+=line(X(m),74,X(m),132,navy,3)+text(X(cap),74,cap,blue,18,680)
+  if(v.high>b){
+   // Keep a value only just past the fence visibly separate. Leave the
+   // dot at its true coordinate, with its label on the open side.
+   const near=X(v.high)-X(b)<22
+   body+=circle(X(v.high),103,near?6:9,'white')+circle(X(v.high),103,near?4.6:7,orange)+
+    text(near?X(v.high)+3:X(v.high),79,v.high,orange,18,680,near?'start':'middle')
+  }
+  body+=pile(lookup('2.7').run({high:v.high,kind:0}).raw.x,X,193,6,(x,y,k)=>circle(x,y,6,k===11?orange:blue))
+  return chart(234,'Middle half from 4 to 8.25 hours. Median 6. Right whisker ends at '+cap+'. Last time '+v.high+' is '+(v.high>b?'outside':'within')+' the upper limit of '+b+' hours.',body)
+ }
+ if(id==='2.6'){
+  const X=t=>20+13*t,a=r.fig.series
+  let body=scale(X,[0,5,10,15,20,25,30,35,40],164)+text(15,23,'Minutes',navy,17,560,'start')
+  const pos=X(r.raw.m)
+  body+=line(pos,35,pos,164,teal,2.5,'6 4')+text(pos,24,'Mean '+o.m0,teal,19,660)
+  body+=rect(213,68,134,28,'white')+line(X(r.raw.v),99,X(r.raw.v),164,navy,1.5)+text(X(r.raw.v),90,'Median 20',navy,17,610)
+  body+=pile(a,X,164,6,(x,y,j,n)=>circle(x,y,6,n<16||n>24?orange:blue))
+  return chart(208,'Finishing times. '+a.join(', ')+'. Mean '+o.m0+', median '+o.m1+' minutes.',body)
+ }
+ if(id==='3.5'){
+  const {a}=r.raw,first=v.order?['On campus','Off campus']:['First-year','Other years']
+  const second=v.order?['First-year','Other years']:['On campus','Off campus']
+  const card=(x,y,w,label,n,hit)=>rect(x,y-28,w,56,hit?'#dfedf9':'#f0f4f9',6)+
+    text(x+w/2,y-6,label,navy,16,570)+text(x+w/2,y+21,n,hit?blue:navy,19,710)
+  const path=(x,y,t,u,hit)=>line(x,y,t,u,hit?blue:'#91abc4',hit?3:1.5,hit?'':'5 3')
+  let body=path(114,128,180,62,true)+path(114,128,180,194,false)+
+   path(330,62,397,28,true)+path(330,62,397,94,false)+path(330,194,397,162,false)+path(330,194,397,228,false)
+  body+=card(1,128,113,'Class',163,true)+card(180,62,150,first[0],a,true)+card(180,194,150,first[1],163-a,false)
+  ;[a-41,99-a,64].forEach((n,j)=>{body+=card(397,[94,162,228][j],160,second[(j+1)%2],n,false)})
+  body+=rect(397,0,160,56,teal,6)+text(477,22,second[0],'white',16,580)+text(477,49,41,'white',19,700)
+  return chart(258,'163 students. '+a+' are '+first[0].toLowerCase()+'. Of them 41 are '+second[0].toLowerCase()+'. This is '+o.m2+' of the whole class.',body)
+ }
+ if(id==='4.2'){
+  let body=text(280,22,'Each face is equally likely',navy,18,610)
+  body+=dieRow(j=>j===5?teal:blue,j=>j===5?'+$'+(v.prize-v.fee):'−$'+v.fee)
+  body+=text(280,210,'Average after the $'+v.fee+' fee is '+o.gain,navy,20,610)
+  return chart(233,'Roll 1 to 5, lose $'+v.fee+'. Roll a 6, gain $'+(v.prize-v.fee)+'. Long-run average '+o.gain+' per play.',body)
+ }
+ if(id.startsWith('7.')){
+  const times=id==='7.1',total=id==='7.2',coins=id==='7.4'
+  const {pool,vals,n}=r.fig.sample
+  const a=total?vals.map(t=>t-r.raw.mu):vals
+  const ticks=times?[0,2,4,6,8,10,12,14]:total?[-400,-200,0,200,400]:
+   coins?v.total?[0,20,40,60,80,100]:[0,5,10,15,20,25]:[0,4,8,12,16,20]
+  const left=ticks[0],right=ticks.at(-1)
+  const X=x=>36+(x-left)*488/(right-left)
+  const chartRow=(x,y,maxHeight,fill)=>{
+   const step=times?.25:total?12.5:coins?v.total?2:.5:.5
+   const m=Math.ceil((right-left)/step),ns=Array(m).fill(0)
+   for(const t of x)ns[Math.min(m-1,Math.max(0,Math.floor((t-left)/step)))]++
+   const height=maxHeight/Math.max(...ns)
+   return ns.map((k,j)=>k?rect(X(left+j*step)+.45,y-k*height,488/m-.9,k*height,fill,0):'').join('')
+  }
+  const marker=total?0:r.raw.mu
+  const title=times?'Hours per day':total?'Points above or below the expected total':coins?v.total?'Total value in cents':'Average value in cents':'Average number of chips'
+  let body=scale(X,ticks,221)+chartRow(a,221,times?82:168,blue)
+  if(times){
+   body+=text(30,24,'Individual times',navy,17,610,'start')+text(528,24,'162 students',navy,17,510,'end')+
+    chartRow(pool,101,67,teal)+line(36,101,524,101,'#9db6ce')+
+    text(30,130,'Group averages',navy,17,610,'start')+text(528,130,'800 groups',navy,17,510,'end')
+   body+=line(X(marker),31,X(marker),101,orange,2.2,'4 3')+line(X(marker),137,X(marker),221,orange,2.2,'4 3')
+  }else{
+   body+=line(X(marker),36,X(marker),221,orange,2.2,'5 4')+
+    text(Math.max(115,X(marker)),24,total?'Expected total':('Center  '+o.m0),orange,18,650)
+  }
+  body+=text(280,282,title,navy,18,610)
+  const alt=title+'. Groups of '+n+'. The average over 800 groups was '+r.raw.avg.toFixed(2)+'. Predicted spread '+o.m1+', observed spread '+o.m2+'.'
+  return chart(293,alt,body)
+ }
+ throw Error('No guided figure defined for '+id)
+}
+
+ // One independent task per section. The only stored input is a bounded
+// integer, either a slider position or a set of selected cards.
+function challenge(l){
+ const id=l.id
+ const sum=a=>a.reduce((s,n)=>s+n,0)
+ const fmt=(n,k=2)=>htmlValue(+n.toFixed(k))
+ const pct=(p,k=1)=>p>0&&100*p<10**-k?'Under '+10**-k+'%':p<1&&100*p>100-10**-k?'Over '+(100-10**-k)+'%':fmt(100*p,k)+'%'
+ const pair=(a,b,c,d)=>[[a,String(b)],[c,String(d)]]
+ const run=patch=>l.run({...l.defaults,...patch})
+ const trial=(patch,i=0)=>frame(l,content[id],i,{...l.defaults,...patch})
+ const display=(html,facts,ok,advice)=>({html,facts,ok,advice})
+ function dial(head,scene,goal,range,hint,why,run){
+  const [name,low,high,by,start,solution,unit='',number=n=>n]=range
+  const values=Array.from({length:Math.round((high-low)/by)+1},(_,i)=>+(low+i*by).toFixed(6))
+  const label=n=>typeof unit==='function'?unit(n):htmlValue(n)+unit
+  // Keep the index in study state. Native controls expose the actual quantity
+  // even when a reader uses the range value instead of aria-valuetext.
+  const ticks=values.map(n=>+number(n).toFixed(6))
+  const step=+(ticks[1]-ticks[0]).toFixed(6)
+  return {...steps(head,scene,goal,name,values,start,solution,label,hint,why,run),ticks,step}
+ }
+ function steps(head,scene,goal,name,values,start,solution,label,hint,why,run){
+  return {head,scene,goal,hint,why,name,values,limit:values.length-1,start:values.indexOf(start),solution:values.indexOf(solution),
+   label:i=>label(values[i]),read:i=>run(values[i],i)}
+ }
+ function pick(head,scene,goal,items,solution,hint,why,run,clues){
+  return {head,scene,goal,items,clues,hint,why,limit:2**items.length-1,start:0,
+   solution:solution.reduce((n,k)=>n|(1<<k),0),
+   label:i=>items.filter((_,k)=>i&(1<<k)).join(', ')||'None selected',
+   read:i=>run(items.map((_,k)=>k).filter(k=>i&(1<<k)),k=>!!(i&(1<<k)))}
+ }
+ const tally=(items,chosen,title,cols=3)=>{
+  const w=540/cols,h=items.length>6?57:76
+  let b=''
+  items.forEach((name,k)=>{
+   const x=10+k%cols*w,y=7+Math.floor(k/cols)*h,on=chosen(k)
+   b+=rect(x+4,y,w-8,h-9,on?blue:'#ecf3fa',7)+text(x+w/2,y+h/2+2,(on?'✓  ':'')+name,on?'#fff':navy,18,on?670:540)
+  })
+  return chart(6+Math.ceil(items.length/cols)*h,title+'. Selected items. '+(items.filter((_,k)=>chosen(k)).join(', ')||'None')+'.',b)
+ }
+ // The diagrams show positions, cutoffs and balance points on a common
+ // scale. A filled square marks an observation the student included.
+ const positions=(a,on,ticks,name,lo,hi=lo,mean=null,label=n=>n)=>{
+  const X=x=>35+(x-ticks[0])*490/(ticks.at(-1)-ticks[0])
+  let b=text(280,27,name,navy,19,650)
+  const split=lo===hi
+  if(!split)b+=rect(X(lo),48,X(hi)-X(lo),92,'#d9efe9',2)
+  for(const n of new Set([lo,hi]))b+=line(X(n),mean==null?42:78,X(n),140,teal,2.4,'5 4')
+  b+=line(35,140,525,140,'#7899b9',1.8)
+  for(const n of ticks)b+=line(X(n),141,X(n),149,'#7899b9')+text(X(n),170,label(n),navy,18)
+  const selected=a.filter((_,j)=>on(j))
+  if(mean!=null){
+   const x=X(mean)
+   b+=line(x,77,x,134,orange,2.5)+text(Math.min(505,Math.max(54,x)),68,'Mean '+fmt(mean,1),orange,18,655)
+  }
+  for(const [j,n] of a.entries()){
+   const x=X(n)
+   b+=on(j)?rect(x-9,98,18,18,'white',1)+rect(x-7,100,14,14,blue,1):
+    circle(x,107,7,'#7791ae')+circle(x,107,4,'white')
+  }
+  b+=rect(156,192,13,13,blue,1)+text(176,205,'Selected',navy,17,550,'start')+
+      circle(293,198,7,'#7791ae')+circle(293,198,4,'white')+text(308,205,'Available',navy,17,550,'start')
+  return chart(220,name+'. Options '+a.map(label).join(', ')+'. Selected '+(selected.map(label).join(', ')||'none')+(mean!=null?'. Mean '+fmt(mean):''),b)
+ }
+ const compare=(title,rows,max)=>{
+  let b=''
+  rows.forEach(([name,n,label],j)=>{
+   const y=8+j*74,c=j%2?teal:blue
+   b+=text(17,y+17,name,navy,18,610,'start')+text(541,y+17,label??n,c,18,660,'end')+
+    rect(17,y+29,524,25,'#edf3fa',2)+rect(17,y+29,524*n/max,25,c,2)
+  })
+  return chart(6+74*rows.length,title+'. '+rows.map(([t,n,v])=>t+' '+(v??n)).join('. '),b)
+ }
+ const dots=(a,ticks,name,limit,highlight=()=>false)=>{
+  const X=x=>30+(x-ticks[0])*500/(ticks.at(-1)-ticks[0])
+  const mark=limit!=null?line(X(limit),35,X(limit),145,orange,2,'4 4')+text(280,25,name+'  '+fmt(limit),orange,18,650):''
+  return chart(191,name+' '+(limit!=null?fmt(limit)+'. ':'')+'Values '+a.join(', '),
+    scale(X,ticks,145)+mark+pile(a,X,145,7,(x,y,k)=>highlight(k)?rect(x-6,y-6,12,12,teal,1):circle(x,y,7,blue)))
+ }
+ // The first two chapters introduce a sample, a count, a position and a distance.
+ if(id==='1.1'){
+  const scores=[50,60,65,75,80,90]
+  return pick('Build a sample of two','A class of six has an average score of 70. Here are all six scores.',
+   'Choose two scores whose average is also 70.',scores,[0,5],
+   'Two scores averaging 70 must add to 140. Try a score below 70 and one just as far above it.',
+   'Your two scores balance at 70. Other pairs give different answers for the same class. In a real survey we would choose fairly, before seeing the scores.',
+   (a,on)=>{
+    const n=a.length,total=sum(a.map(j=>scores[j])),mean=n?total/n:0
+    return display(positions(scores,on,[50,60,70,80,90],'Class average   70',70,70,n?mean:null),pair('In your sample',n+' of 6','Sample average',n?fmt(mean):'—'),n===2&&total===140,
+     !n?'Start with one score. The average uses just the scores you select.':n===1?'You picked '+total+'. Choose a second score on the other side of 70.':n>2?'This sample has more than two scores. Select a score again to leave it out.':'The average is '+(mean<70?'below':'above')+' 70. Replace one score with a '+(mean<70?'higher':'lower')+' one.')
+   })
+ }
+ if(id==='1.2'){
+  const names=['Year 1 · on','Year 1 · off','Year 2 · on','Year 2 · off','Year 3 · on','Year 3 · off']
+  return pick('Give every year a voice','Six people offer to talk. “On” and “off” tell you where they live relative to campus.',
+   'Pick one person per year. Include students from on and off campus.',names,[0,3,4],
+   'Choose a student in Year 1. Add someone from Year 2 who lives in the other place. Then include Year 3.',
+   'You included each year and both places. This fixes a gap in coverage. The six volunteers may still be different from other students.',
+   (a,on)=>{
+    const counts=[0,1,2].map(k=>+on(2*k)+ +on(2*k+1)),n=a.filter(j=>j%2).length
+    const missing=counts.indexOf(0),extra=counts.indexOf(2),places=+(n>0)+ +(n<a.length)
+    return display(miniTable('Interview choices',['Year','On campus','Off campus'],counts.map((_,j)=>[j+1,on(j*2)?'Picked':'—',on(j*2+1)?'Picked':'—']),(j,k)=>on(2*j+k-1)?'hit':''),
+     pair('Years included',counts.filter(Boolean).length+' of 3','Places included',places+' of 2'),places===2&&missing<0&&extra<0,
+     extra>=0?'You picked two people in Year '+(extra+1)+'. Keep just one of them.':missing>=0?'Try including someone from Year '+(missing+1)+'.':'All three live in the same place. Swap one person for a classmate from the other place.')
+   })
+ }
+ if(id==='1.3'){
+  return dial('Make 35% of a group','Twenty students voted on a meeting day. You can change how many chose Monday. Everyone else chose Tuesday.',
+   'Give Monday 35% of the votes.',['Monday votes',0,20,1,4,7],
+   'Each student is 1 out of 20, or 5%. Count in fives until you reach 35%.',
+   'Seven of 20 is the same share as 35 of 100. Multiply both 7 and 20 by five to see it.',
+   n=>display(tally(Array.from({length:20},(_,j)=>j<n?'M':'T'),j=>j<n,'Monday and Tuesday votes',5),
+    pair('Monday',n+' of 20','Monday’s share',5*n+'%'),n===7,
+    'M means Monday and T means Tuesday. '+(n<7?'Add a Monday vote.':'Reduce Monday’s count.')+' Watch the percentage change.'))
+ }
+ if(id==='1.4'){
+  const a=[50,60,80,90]
+  return pick('Balance the starting scores','Four volunteers start with the scores below. Choose two to try a new method. The other two use the usual method.',
+   'Make the two starting averages equal.',a,[0,3],
+   'The four scores total 280. Give each method half of those points by pairing a high and a low score.',
+   'Both groups average 70 at the start. Equal starting scores help with one difference. Random assignment can also help balance differences we did not measure.',
+   (sel,on)=>{
+    const avg=b=>b.length?fmt(sum(b)/b.length):'—'
+    const x=a.filter((_,j)=>on(j)),y=a.filter((_,j)=>!on(j))
+    return display(miniTable('Assignment to study methods',['Method','Starting scores'],[['New',x.join(', ')||'None yet'],['Usual',y.join(', ')||'None']],j=>!j?'part':''),
+     pair('New average',avg(x),'Usual average',avg(y)),x.length===2&&sum(x)===140,
+     x.length<2?'The people you select join the new group. Pick two to compare the averages.':x.length>2?'Leave two students for the usual method.':'The new group starts '+(sum(x)<140?'behind':'ahead')+'. Try a different partner for one student.')
+   })
+ }
+ if(id==='1.5'){
+  return dial('Correct the second ruler','The second ruler reads too high on average. Your correction is added to all eight of its readings. The first ruler stays fixed.',
+   'Make the two rulers agree on average.',['Correction',-4,2,.5,0,-2,n=>signed(n,1)+' cm'],
+   'If a ruler reads 2 cm too high on average, subtract 2 cm from every reading.',
+   'Taking 2 cm off each reading removes the steady error. Some readings still differ a little. This small scatter is a different problem.',
+   n=>{
+    const f=trial({shift:n+2})
+    return display(f.art(),f.metrics,n===-2,n>-2?'The second ruler still reads high on average. Try a more negative correction.':'Now the second ruler reads low. Move the correction closer to zero.')
+   })
+ }
+ if(id==='1.6'){
+  return steps('Choose a sample size','Here are 120 new random groups at each size. A spread under 2 points would be useful to a teacher.',
+   'Find the smallest group size with a spread below 2 points.','Students per group',[8,16,32],8,32,String,
+   'The spread measures how far apart the group averages are. Look for a tighter pile of dots.',
+   'With 32 per group, the spread of these averages is about 1.89 points. A new set of draws could give a slightly different result.',
+   (_,j)=>{
+    const f=trial({size:j,seed:2},j)
+    return display(f.art(),f.metrics,f.r.raw.s<2,'The line is the class average. Each dot is a group average. Increase the group size to see if they bunch up.')
+   })
+ }
+ if(id==='2.1'){
+  const numbers=[63,57,67,76,61,70]
+  return pick('Build a row of leaves','Write the tens digit once as a stem. Place the ones digits beside it in order. We will sort the leaves you choose.',
+   'Pick every score that belongs on stem 6.',numbers,[0,2,4],
+   'Read 63 as stem 6 with leaf 3. A number ending in 6 may have a different stem.',
+   'The leaves 1, 3 and 7 bring back the three exact scores 61, 63 and 67. A bar for the 60s would show the count 3.',
+   a=>{
+    const x=a.map(j=>numbers[j]),wrong=x.find(n=>Math.floor(n/10)!==6),row=x.map(n=>n%10).sort()
+    return display(miniTable('Your stem-and-leaf row',['Stem','Leaves in order'],[[6,row.join('　')||'—']],()=>'part'),
+     pair('Scores picked',a.length,'Row reads',row.length?row.map(n=>60+n).join(', '):'—'),!wrong&&a.length===3,
+     wrong?'Check '+wrong+'. Its tens digit is '+Math.floor(wrong/10)+'. Putting its last digit here would change the score.':'Look for the tens digit 6. Each selected score adds one leaf.')
+   })
+ }
+ if(id==='2.2'){
+  const x=[54,55,59,60,63,65]
+  return pick('Fill one histogram bar','A histogram uses bands 5 points wide. The band starting at 55 stops just before 60. An edge score goes into the band that starts there.',
+   'Choose all the scores in the bar starting at 55.',x,[1,2],
+   'Keep 55. The next bar begins at 60, so 60 goes in that next bar.',
+   'The bar counts 55 and 59. Each score belongs to one band, even when it lands right on an edge.',
+   (a,on)=>display(positions(x,on,[50,55,60,65,70],'Band from 55 up to, but excluding, 60',55,60),pair('In your bar',a.length,'Inside this band',a.filter(j=>x[j]>=55&&x[j]<60).length),a.length===2&&on(1)&&on(2),
+    on(0)?'54 is below the start. Remove it by selecting it again.':a.some(j=>j>=3)?'Check the right edge. Move scores of 60 and up out of this band.':'Include every score that starts at 55 or higher and is still below 60.'))
+ }
+ if(id==='2.3'){
+  return dial('Find the upper quarter','These nine scores are in order. Here we find the 75th percentile by moving three quarters of the way across their positions.',
+   'Move the marker to the 75th percentile.',['Position',1,9,1,5,7],
+   'There are eight steps between positions 1 and 9. Start at 1 and take six steps to the right.',
+   'Position 7 gives 80 points. Two of the eight steps remain. Counting the marked score gives 7 of 9 at or below it, which differs from 75%.',
+   n=>{
+    const x=[42,50,54,59,67,72,80,83,90]
+    let b=text(280,27,'Scores in order',navy,19,620)+line(40,97,520,97,'#b5cede',2)
+    x.forEach((score,j)=>{
+     const pos=40+j*60
+     b+=line(pos,83,pos,112,'#91b1cc',1.8)
+     if(j===n-1)b+=rect(pos-24,42,48,35,blue,5)+circle(pos,97,8,blue)
+     b+=text(pos,67,score,j===n-1?'white':navy,20,645)
+     if(!(j%2))b+=text(pos,141,(100*j/8)+'%',teal,18,610)
+    })
+    b+=text(280,185,'Distance from first to last position',navy,18,580)
+    return display(chart(200,'Ordered scores '+x.join(', ')+'. Position '+n+' selects '+x[n-1]+' at '+(100*(n-1)/8)+'% of the way.',b),pair('Score',x[n-1],'Steps from first',(n-1)+' of 8'),n===7,
+     n<7?'You are at position '+n+'. Move farther toward the high scores.':'You went past three quarters of the way. Move back toward the middle.')
+   })
+ }
+ if(id==='2.4'){
+  return dial('Find the first separate dot','One student can change their study time in whole hours. Watch the end of the right whisker and the dashed limit at 14.625 hours.',
+   'Find the smallest whole number of hours that puts the last dot past the limit.',['Last study time',12,22,1,12,15,' h'],
+   'Try 14 hours, then add just one hour. Does the last dot pass the dashed line?',
+   'At 15 hours the dot crosses the limit, so the right whisker falls back to 10. A boundary can make a tiny change look dramatic.',
+   high=>{
+    const f=trial({high})
+    return display(f.art(),f.metrics,high===Math.ceil(f.r.raw.b),high<15?'The top time still fits inside the limit. Add an hour.':'The dot has separated. Move back toward the line to find the first hour that works.')
+   })
+ }
+ if(id==='2.5'){
+  return dial('Change the mean and keep the middle','Eleven students’ times stay fixed. You can change the last student’s time. You want a mean of 7 hours and a median of 6 hours.',
+   'Make the mean exactly 7 hours.',['Last study time',14,32,1,16,20,' h'],
+   'Twelve students averaging 7 hours need 84 hours in total. They had 80 when the last student studied 16.',
+   'With 20 hours at the end, the total reaches 84. Sharing it equally gives 7 hours. The two middle times are still 6.',
+   high=>{
+    const f=trial({high})
+    return display(f.art(),f.metrics,f.r.raw.m===7,'The total is '+f.info.hours+' hours. '+(high<20?'Add a few hours':'Take a few hours away')+' and watch the mean.')
+   })
+ }
+ if(id==='2.6'){
+  return dial('Stretch the right tail','The original 13 runners averaged 20 minutes. You can add a delay to the slowest runner, who took 24 minutes.',
+   'Raise the mean by exactly 1 minute.',['Delay',1,15,1,3,13,' min'],
+   'If 13 runners each gained one minute, the total would rise by 13 minutes. One runner can add that whole amount.',
+   'The last time is now 37 minutes. That one delay pulls the mean to 21, while the middle runner still finishes in 20.',
+   reach=>{
+    const f=trial({reach,shape:2})
+    return display(f.art(),f.metrics,f.r.raw.m===21,'The last time is '+(24+reach)+' minutes. '+(reach<13?'Lengthen':'Shorten')+' the delay to reach a mean of 21.')
+   })
+ }
+ if(id==='2.7'){
+  return dial('Make the spread larger than the mean','These 12 study times start with a mean of 6.67 hours and a standard deviation of 3.80 hours. Change the last study time.',
+   'Make the standard deviation exceed the mean.',['Last study time',16,40,1,16,36,' h'],
+   'Keep moving the last time away from the others. Compare both numbers in hours. Try 36 hours if you need an example.',
+   'The last student is far from the mean. Squaring that large distance gives it extra weight. Here the standard deviation can be bigger than the mean.',
+   high=>{
+    const f=trial({high})
+    return display(f.art(),f.metrics,f.r.raw.sd>f.r.raw.m,'The standard deviation is still below the mean. Increase the last time and compare how quickly the two numbers grow.')
+   })
+ }
+ if(id==='2.8'){
+  return dial('Move one point toward the others','The last time in this copy is 14 hours. The middle time is 5.20 hours. Move the last entry closer to the crowd and watch the standard deviation.',
+   'Get the displayed standard deviation below 2.13 hours.',['Edited entry',0,14,.5,14,6,' h'],
+   'The other students cluster around 5 or 6 hours. Place the edited point there.',
+   'A time near the center adds little to the spread. This was an experiment on a copy. Only correct a real entry if you can verify the change.',
+   x=>{
+    const f=trial({x})
+    return display(f.art(),f.metrics,Number(f.info.m2)<2.13,'Your entry is '+(x<5?'below':'above')+' the main cluster. Move it closer to 5 or 6 hours.')
+   })
+ }
+
+// Probability starts with the possible outcomes. Choosing a subset should
+// change both the picture and the count used as the numerator or denominator.
+ if(id==='3.1'){
+  const faces=[1,2,3,4,5,6]
+  return pick('Find every way a rule can fail','Roll one fair die. The rule is “roll at least 4.” Its complement includes every roll that fails this rule.',
+   'Select all faces in the complement.',faces,[0,1,2],
+   'At least 4 includes 4, 5 and 6. Which faces are left?',
+   'The complement contains 1, 2 and 3. It accounts for 3 of 6 faces. Together the two events cover all six faces exactly once.',
+   (a,on)=>display(chart(191,'Selected faces. '+(a.map(j=>faces[j]).join(', ')||'None'),text(280,27,'The rule includes rolls of 4 or more',navy,19,640)+dieRow(j=>on(j)?blue:'#627890',j=>on(j)?'✓':'')+line(280,38,280,156,teal,2,'4 3')+text(140,180,'Below 4',navy,18,580)+text(420,180,'At least 4',teal,18,610)),pair('Faces picked',a.length+' of 6','Chance',pct(a.length/6)),a.length===3&&a.every(k=>k<3),
+    a.some(k=>k>=3)?'The rule allows 4, 5 and 6. Remove any of those from the complement.':'Find all the faces below 4. Each adds one sixth of the total chance.'))
+ }
+ if(id==='3.2'){
+  const items=['Heads · 1','Tails · 1','Heads · 2','Tails · 2','Heads · 3','Tails · 3']
+  return pick('Can both things happen?','Flip a fair coin and spin a separate spinner with three equal parts numbered 1, 2 and 3. All six pairs have the same chance.',
+   'Select each pair with heads and an odd number.',items,[0,4],
+   'First find the heads pairs. Keep only those with 1 or 3.',
+   'Two of six pairs fit both rules. Among the three heads pairs, two are odd, the same share as for the spinner alone. The results are independent.',
+   (a,on)=>display(miniTable('Coin toss paired with the spinner',['Spinner','Heads','Tails'],[1,2,3].map(n=>[n,on(2*n-2)?'Picked':'—',on(2*n-1)?'Picked':'—']),(j,k)=>on(2*j+k-1)?'hit':''),pair('Pairs picked',a.length+' of 6','Chance',pct(a.length/6)),a.length===2&&on(0)&&on(4),
+    a.some(k=>k%2)?'One choice shows tails. Both rules need to hold at once.':on(2)?'Heads fits, but 2 is even. Which numbers are odd?':'Start with the heads pairs. Can the spinner show an odd number with heads?'))
+ }
+ if(id==='3.3'){
+  const choices=['Music only','Sport only','Both','Neither'],ns=[8,5,4,3]
+  return pick('Count club members once','Twenty students answered two questions. Eight do only music, five only sport, four do both and three do neither.',
+   'Include everyone doing music or sport or both.',choices,[0,1,2],
+   'Someone doing both belongs in the count once. Add the groups 8, 5 and 4.',
+   'You counted 17 different people. Adding the music total of 12 to the sport total of 9 would count the four doing both twice.',
+   (a,on)=>{
+    const n=sum(a.map(k=>ns[k]))
+    return display(miniTable('Students by club',['Group','People','Counted'],ns.map((v,j)=>[choices[j],v,on(j)?v:'—']),(j,k)=>on(j)&&k===2?'hit':''),
+     pair('Students',n+' of 20','Share',pct(n/20)),n===17,on(3)?'Neither means the student does no music and no sport. Leave that group out.':on(0)&&on(1)?'Check the students doing both. Are they club members too?':'Include a group even if it does just one of the activities.')
+   })
+ }
+ if(id==='3.4'){
+  const a=['Year 1 · on','Year 1 · off','Later · on','Later · off'],n=[41,4,54,64]
+  return pick('Build the group you can pick from','You know the selected student lives on campus. What is the chance they are in Year 1? “Later” means Years 2 to 4.',
+   'Choose every group the student could belong to.',a,[0,2],
+   'Keep everyone on campus, whatever their year. The “off” groups no longer qualify.',
+   'There are 41 first-years among the 95 people on campus. The chance is 41 out of 95, about 43%.',
+   (s,on)=>{
+    const den=sum(s.map(j=>n[j]))
+    return display(miniTable('Students in the draw',['Year','On campus','Off campus'],[['Year 1',41,4],['Later',54,64]],(j,k)=>on(j*2+k-1)?'hit':''),
+     pair('Eligible',den,'First-years eligible',sum(s.filter(k=>k<2).map(j=>n[j]))),den===95&&on(0)&&on(2),
+     on(1)||on(3)?'We already know where the student lives. Remove the off-campus groups.':'We know their residence, but their year is a mystery. Include both possible year groups.')
+   })
+ }
+ if(id==='3.5'){
+  return dial('Complete a path through two groups','A class has 40 students. Of the 20 in a club, one quarter cycle to class. We want the chance that a randomly chosen student does both.',
+   'Set the number of club members who cycle.',['Club members who cycle',0,20,1,10,5],
+   'Split the 20 club members into four equal groups. Use the size of one group.',
+   'Five cycle and belong to the club. That is one quarter of the club and 5 out of 40 in the class. The chance of both is 12.5%.',
+   n=>display(compare('From the class to one branch',[['Whole class',40],['In the club',20],['In the club and cycle',n]],40),
+    pair('Of club members',pct(n/20),'Of the class',pct(n/40)),n===5,
+    'One quarter means 25%. '+(n>5?'Lower':'Raise')+' the club share. The share of the whole class uses 40 as its base.'))
+ }
+ if(id==='3.6'){
+  const a=['Walk · first','Ride · first','Walk · later','Ride · later'],n=[12,8,18,12]
+  return pick('Check the words in a headline','A headline says “Of the walkers, 40% are first-years.” Fifty students walk or ride. “Later” means beyond first year.',
+   'Select the groups that make up the total in the headline.',a,[0,2],
+   'Read the words after “of the.” You need all the walkers, even those beyond first year.',
+   'Twelve of the 30 walkers are first-years. That gives 40%. The reverse question would use all 20 first-years, giving 60% who walk.',
+   (s,on)=>{
+    const den=sum(s.map(k=>n[k]))
+    return display(miniTable('Travel to campus',['Year','Walk','Ride'],[['First',12,8],['Later',18,12]],(j,k)=>on(j*2+k-1)?'hit':''),
+     pair('Group size',den,'First-year walkers',on(0)?12:0),s.length===2&&on(0)&&on(2),
+     on(1)||on(3)?'The headline starts with walkers. Does anyone who rides belong in that group?':'Include walkers from every year. Watch the group size grow.')
+   })
+ }
+ if(id==='4.1'){
+  return dial('Balance the chances on a die','Each face from 1 through 5 has a 12% chance of landing up. Only the chance of a six is missing. A complete set of chances totals 100%.',
+   'Set the chance of rolling a six so the total is 100%.',['Chance of six',0,70,5,20,40,'%'],
+   'Five shares of 12% use 60% in all. Subtract that from 100%.',
+   'The six gets the remaining 40%. The six outcomes now account for every roll exactly once.',
+   n=>display(compare('Proposed chances',[['Five faces together',60,'60%'],['Face 6',n,n+'%'],['Total',60+n,60+n+'%']],130),
+    pair('All six',60+n+'%','Target','100%'),n===40,n<40?'Some chance is still unassigned. Increase the share for six.':'The shares use more than 100%. Lower the chance of six.'))
+ }
+ if(id==='4.2'){
+  return dial('Set a break-even price','This time a six pays $24. Each of the six faces is equally likely. You pay the same fee on every roll.',
+   'Choose a fee that makes the average gain zero.',['Fee per roll',1,8,1,2,4,n=>'$'+n],
+   'Imagine six plays, one of each face. The total fees should exactly cover the one $24 prize.',
+   'One prize of $24 divided among six equally likely faces averages $4. A $4 fee balances that average even though you can win or lose on a single play.',
+   fee=>{
+    const f=trial({prize:24,fee})
+    return display(f.art(),f.metrics,f.r.raw.mu===0,fee<4?'Players gain money on average. Raise the fee to offset that gain.':'Players lose money on average. Lower the fee to bring the gain closer to zero.')
+   })
+ }
+ if(id==='4.3'){
+  return dial('Find a cutoff for ten tries','Each independent try has a 40% chance of success. The marked bars count all totals at or above the cutoff.',
+   'Make the chance of reaching or passing the cutoff between 60% and 65%.',['Cutoff',1,9,1,6,4,n=>n+(n===1?' success':' successes')],
+   'Start by including 5 through 10. Then include the bar for 4 and watch how much chance it adds.',
+   'Four or more includes the bar at 4 as well as all the bars to its right. Together they give about 61.77%.',
+   k=>{
+    const f=trial({k,op:2}),p=f.r.raw.prob
+    return display(f.art(),pair('At least',k,'Chance',f.info.m0),p>=.6&&p<=.65,p<.6?'Lower the cutoff to include more ways to succeed.':'Raise the cutoff to leave out some of the smaller counts.')
+   })
+ }
+ if(id==='4.4'){
+  return dial('Plan for four tries on average','Every try has the same chance to win and does not affect the next. The first win ends the game.',
+   'Find the chance that gives an average of four tries.',['Chance per try',10,70,5,40,25,'%'],
+   'An average of four tries means one success per four attempts in the long run. What percent is one out of four?',
+   'With a 25% chance, the long-run average wait is four attempts. Some people still win on their first try. The marked bar shows a first win on try three.',
+   p=>{
+    const f=trial({p})
+    return display(f.art(),f.metrics,f.r.raw.mu===4,p>25?'Wins come too quickly on average. Lower the chance of winning.':'The wait is too long on average. Raise the chance of winning.')
+   })
+ }
+ if(id==='4.5'){
+  return dial('Plan the mix of tickets','You will draw five tickets without putting any back. The box holds 20 tickets. You can change how many are marked.',
+   'Get three marked tickets per hand on average.',['Marked in the box',4,16,1,8,12],
+   'Three out of five means 60% marked. Apply that same share to the box of 20.',
+   'With 12 of 20 marked, a hand of five averages three marked tickets. The count in any particular hand can still vary.',
+   marked=>{
+    const f=trial({marked,k:3})
+    return display(f.art(),pair('Mean in a hand',f.info.m1,'Chance of exactly 3',f.info.m0),f.r.raw.mu===3,
+     'The marked bar shows exactly three. Watch the mean for this task. '+(marked>12?'Decrease':'Increase')+' the number marked in the box.')
+   })
+ }
+ if(id==='4.6'){
+  return dial('Scale the rate to half an hour','Visitors arrive independently at a steady average rate. Change the hourly rate and see how many you expect in a half-hour shift.',
+   'Get two visitors per half hour on average.',['Visitors per hour',2,6,1,3,4],
+   'A half hour gets half of the hourly average. Double your target to find the hourly rate.',
+   'Four per hour gives two in half an hour on average. The marked bar shows the chance of exactly two. An average allows other counts too.',
+   rate=>{
+    const f=trial({rate,period:0,k:2})
+    return display(f.art(),pair('Half-hour average',f.info.m1,'Chance of exactly 2',f.info.m0),f.r.raw.mu===2,
+     'The bars show half-hour counts. '+(rate<4?'Increase':'Decrease')+' the hourly arrival rate to shift the average.')
+   })
+ }
+ if(id==='4.7'){
+  return dial('Make the card challenge harder','Deal five cards from a shuffled deck of 52 with 13 hearts. You win if you draw at least the chosen number of hearts.',
+   'Find the lowest target with a chance of winning under 10%.',['Hearts required',1,5,1,1,3],
+   'Try requiring two hearts. Add one more and compare the chance with 10%.',
+   'At least three hearts includes hands with three, four or five hearts. Those chances add to about 9.28%. Two or more is much more common.',
+   k=>{
+    const f=trial({suit:1,k,op:2})
+    return display(f.art(),pair('At least',k+' of 5','Chance',f.info.m0),k===3,k<3?'Make it harder by requiring another heart.':'That works for a rare hand, but can a lower target also get below 10%?')
+   })
+ }
+ if(id==='4.8'){
+  return dial('Match the chance of rolling ten','Three fair dice have 216 equally likely ordered rolls. Of these, 27 make a total of 10. Look for a different total with just as many rolls.',
+   'Find a total other than 10 with 27 ways to make it.',['Total spots',3,18,1,15,11],
+   'Compare the two tallest bars. The totals are neighbors near the center.',
+   'Both 10 and 11 have 27 rolls out of 216. Flipping every die to its opposite face, with opposite faces adding to seven, swaps those two totals.',
+   k=>{
+    const f=trial({k})
+    return display(f.art(),f.metrics,k===11,k===10?'That is the total to match. Find another with the same height.':'Move toward the middle and look for another bar as tall as 10.')
+   })
+ }
+
+// A height, a length and an area have different meanings. Practice
+// changing one quantity at a time, then work with samples of observations.
+ if(id==='5.1'){
+  return dial('Shade half the waiting times','A bus comes every 10 minutes. You arrive at a random time. Your shaded window starts at 2 minutes.',
+   'Give the shaded window a 50% chance.',['Window width',0,8,1,2,5,' min'],
+   'Half the width of a 10-minute rectangle is 5 minutes. The start stays at 2.',
+   'The window from 2 to 7 minutes is five minutes wide. With equal height everywhere, half the width gives half the area.',
+   w=>{
+    const f=trial({w})
+    return display(f.art(),pair('Window','2 to '+(w+2)+' min','Chance',f.info.m2),w===5,
+     w===0?'A line alone has no area. Give the window some width.':w<5?'The shaded window covers less than half. Make it wider.':'It covers more than half. Try a narrower window.')
+   })
+ }
+ if(id==='5.2'){
+  return dial('Change the schedule, keep the window','You want a wait between 2 and 5 minutes. The shaded part stays three minutes wide. All equal-length parts of a wait are equally likely.',
+   'Make those three minutes one quarter of the possible waits.',['Time between buses',6,15,1,8,12,' min'],
+   'A quarter means 25%. How many minutes would four equal windows of three minutes cover?',
+   'Four three-minute windows fit into twelve minutes. Each takes one quarter of the rectangle, so the chance is 25%.',
+   end=>{
+    const f=trial({end})
+    return display(f.art(),pair('Window','3 min','Chance',f.info.m2),end===12,
+     end<12?'The shaded share exceeds 25%. Spread the same total area over a longer wait.':'The shaded share is below 25%. Bring the buses closer together.')
+   })
+ }
+ if(id==='5.3'){
+  return dial('Allow more time for a call','Calls arrive independently at an average rate of one every five minutes. You have waited three minutes already.',
+   'Find the shortest extra whole-minute wait that gives at least a 75% chance of a call.',['Extra time',2,10,1,4,7,' min'],
+   'Focus on the lower bar for people still waiting. Compare six extra minutes with seven.',
+   'Waiting seven more minutes gives a chance just above 75%. In this model it takes the same seven extra minutes even if you have waited longer already.',
+   w=>{
+    const f=trial({w})
+    return display(f.art(),pair('Already waited','3 min','Chance in extra time',f.info.m2),w===7,
+     w<7?'Allow another minute. You want the lower bar to fill at least three quarters of its row.':'The chance is high enough. Try a shorter time to locate the first minute that works.')
+   })
+ }
+ if(id==='5.4'){
+  return dial('Find where a guarantee ends','Compare two services with a mean wait of five minutes. An exact schedule limits the wait to 10 minutes. Independent random arrivals can take longer.',
+   'Find the first two-minute window with 0% on schedule and more than 0% at random.',['Window starts at',4,12,1,6,10,' min'],
+   'Slide the start to the very end of the 0 to 10 minute schedule. A single exact time has no area.',
+   'At 10 to 12 minutes the scheduled service has no area left. With random arrivals there is still a chance. An average alone cannot tell you the longest wait.',
+   a=>{
+    const chances=[0,1].map(kind=>run({a,kind,w:2}).raw.p)
+    return display(compare('Share of all waits',[['Exact schedule',chances[0],pct(chances[0],2)],['Random arrivals',chances[1],pct(chances[1],2)]],.2),
+     pair('Window',a+' to '+(a+2)+' min','Scheduled chance',pct(chances[0],2)),a===10,
+     a<10?'Part of your window still overlaps the scheduled waits. Move the start later.':'Both conditions hold, but an earlier window works too. Try one minute earlier.')
+   })
+ }
+ if(id==='6.1'){
+  return dial('Move one standard deviation above the mean','On this bell curve the exam mean is 66.90 and the standard deviation is 11.51. A z-score of +1 would put you one such step above the mean.',
+   'Find the whole score closest to a z-score of +1.',['Exam score',50,92,1,67,78,' points'],
+   'Add one step of 11.51 to 66.90 and choose the nearest whole point.',
+   'The score 78 is closest to 78.41. It is about 0.96 standard deviations above the mean. The shaded area gives its percentile.',
+   x=>{
+    const f=trial({x})
+    return display(f.art(),f.metrics,x===78,x<78?'The z-score is below +1. Increase the exam score toward one full step above 66.90.':'You have moved farther than a full step. Try reducing the score by a point.')
+   })
+ }
+ if(id==='6.2'){
+  return dial('Reserve the highest 15%','A program plans to invite the top 15% of scores. The model has mean 67 and standard deviation 11. The slider sets the percentage below the invitation cutoff.',
+   'Leave 15% of the curve above the cutoff.',['Percent below',10,95,5,50,85,'%'],
+   'The two percentages add to 100%. Take 15 away from 100 to get the shaded share.',
+   'A cutoff of about 78.40 points puts 85% below it and 15% above it. The 85th percentile is a rank in this model.',
+   p=>{
+    const f=trial({p})
+    return display(f.art(),pair('Above cutoff',100-p+'%','Cutoff',f.info.m2+' points'),p===85,
+     p<85?'Too many scores still qualify. Increase the share below the cutoff.':'Too few scores qualify. Leave a little more of the curve unshaded.')
+   })
+ }
+ if(id==='6.3'){
+  return dial('Find a very fast lap','Modeled lap times average 72 seconds with a standard deviation of 3 seconds. Faster laps take fewer seconds.',
+   'Move the time two standard deviations faster than average.',['Lap time',63,78,.5,69,66,' s'],
+   'Two steps of 3 seconds make 6 seconds. A faster time sits to the left of 72.',
+   'A 66-second lap is 6 seconds below the mean. Its z-score is −2 and only about 2.28% of modeled laps are faster.',
+   x=>{
+    const f=trial({x,s:3})
+    return display(f.art(),pair('z-score',f.info.m1,'Laps faster',f.info.m2),x===66,
+     x>66?'Aim for a z-score of −2. Lower the time and watch the area to its left.':'This is even faster than the goal. Add a little time back.')
+   })
+ }
+ if(id==='6.4'){
+  const a=[5.91,5.96,5.99,6.02,6.06,6.1]
+  return pick('Round a real measurement','Marks are 0.1 cm apart. A reading goes to the nearest mark. The neighbors of 6.0 cm are 5.9 and 6.1 cm.',
+   'Pick every length that rounds to 6.0 cm.',a.map(n=>n.toFixed(2)+' cm'),[1,2,3],
+   'The halfway marks are 5.95 cm and 6.05 cm. None of these measurements land exactly on those boundaries.',
+   '5.96, 5.99 and 6.02 are each nearer 6.0 than either neighbor. Three different lengths give one recorded value.',
+   (s,on)=>{
+    const good=n=>Math.abs(n-6)<.05,bad=s.find(j=>!good(a[j]))
+    return display(positions(a,on,[5.9,5.95,6,6.05,6.1],'Lengths closest to 6.0 cm',5.95,6.05,null,n=>n.toFixed(2)),pair('Picked',s.length,'Round to 6.0 cm',s.filter(j=>good(a[j])).length),
+     bad==null&&s.length===3,bad!=null?'Compare '+a[bad].toFixed(2)+' with '+(a[bad]<6?'5.9':'6.1')+'. Is that mark closer?':'Include lengths just below 6 as well as lengths just above it.')
+   })
+ }
+ if(id==='7.1'){
+  return steps('Make averages more stable','Use the same screen times for every run. We average each group of draws and compare 800 such averages. The top row always shows the original students.',
+   'Find the smallest group size with a predicted spread under 0.6 hours.','Draws per group',[1,4,16,64],1,16,String,
+   'The original spread is 2.2 hours. Groups of 4 cut it in half. Try multiplying the group size by four again.',
+   'Groups of 16 give a spread of 2.2 ÷ 4 = 0.55 hours. The lower pile narrows while the top row stays put.',
+   (n,power)=>{
+    const f=trial({power},power)
+    return display(f.art(),f.metrics,n===16,n<16?'The predicted spread is still too large. Increase the group size.':'The spread is small enough. Would a smaller group also work?')
+   })
+ }
+ if(id==='7.2'){
+  return steps('Give a total twice the spread','One score has a spread near 11.47 points. We add independent scores. Each bar counts sums by how far they fall from the expected total.',
+   'Make the predicted spread about 23 points.','Scores added',[1,4,16,64],16,4,String,
+   'The spread of a total grows with the square root of the group size. Which group size has a square root of 2?',
+   'Adding four scores gives a spread of about 22.95 points. Averaging those same four scores would divide that spread by four.',
+   (n,power)=>{
+    const f=trial({power},power)
+    return display(f.art(),f.metrics,n===4,n>4?'The totals vary by more than 23 points. Try adding fewer scores.':'One score varies too little. Use the next group size.')
+   })
+ }
+ if(id==='7.3'){
+  return dial('Translate a sales goal','A shop needs $1,908 from 36 orders. The curve shows average order values. The area to the right gives the chance of beating your target.',
+   'Set the average order value that gives this total.',['Per order',48,54,.25,50,53,n=>'$'+n.toFixed(2)],
+   'Divide the goal of $1,908 by 36. Each extra dollar per order adds $36 to the total.',
+   'The $53 average and the $1,908 total describe the same target. Either way, the model gives about a 6.68% chance of beating it.',
+   cut=>{
+    const f=trial({cut,total:0})
+    return display(f.art(),pair('Total for 36','$'+(36*cut).toLocaleString('en-US'),'Chance above',f.info.m2),cut===53,
+     cut<53?'The total falls short. Raise the per-order target.':'The total is already above the goal. Lower the per-order target.')
+   })
+ }
+ if(id==='7.4'){
+  const a=[1,5,10,25]
+  return pick('Make a value that is missing from the jar','You have one coin of each value shown. A pair’s total is the sum. Its mean is half that total.',
+   'Pick two coins averaging 13 cents.',a.map(x=>x+'¢'),[0,3],
+   'You need 26 cents between two coins. Try the largest coin first.',
+   'One cent and 25 cents total 26 cents. Sharing the amount equally gives 13 cents even though there is no 13-cent coin in this set.',
+   (s,on)=>{
+    const total=sum(s.map(j=>a[j]))
+    return display(positions(a,on,[0,5,10,15,20,25],'Target average   13¢',13,13,s.length?total/s.length:null,n=>n+'¢'),pair('Total',total+'¢','Mean',s.length?fmt(total/s.length)+'¢':'—'),s.length===2&&total===26,
+     s.length<2?'Pick two coins and compare their average with 13 cents.':s.length>2?'Keep just two coins. Select an extra coin again to remove it.':total<26?'Try a higher-value coin in the pair.':'The total is too high. Swap one coin for a smaller one.')
+   })
+ }
+ if(id==='7.5'){
+  return steps('Shrink the spread without changing the tray','Draw cookies with replacement and average the chip counts. Compare 800 groups at each size. We want the predicted spread of the averages below one chip.',
+   'Get the predicted spread below one chip.','Cookies per group',[1,4,16,64],4,64,String,
+   'A group of 16 divides the single-cookie spread by 4. A group of 64 divides it by 8.',
+   'With 64 cookies the predicted spread is about 0.71 chips. The simulated spread is close. Repeating a run can change the simulated value.',
+   (n,power)=>{
+    const f=trial({power})
+    return display(f.art(),f.metrics,f.r.raw.se<1,'The original tray stays the same. Try more cookies per group and compare the two spreads.')
+   })
+ }
+
+// Resource constraints make the tradeoff in a confidence interval concrete.
+// The examples below keep decision rules fixed when asking about evidence.
+ if(id==='8.1'){
+  return steps('Plan a precise estimate','Suppose the average is 70 points and the population standard deviation is known to be 12. Keep 95% confidence. The margin of error reaches from the dot to one end.',
+   'Use the smallest group shown with a margin under 3 points.','Students',[10,25,64,100],25,64,String,
+   'Compare 25 and 64 students. Read the distance from the dot to one end of the interval.',
+   'The margin with 64 students is about 2.94 points. With 25 it is about 4.70. A larger random sample can narrow the interval without lowering confidence.',
+   (n,size)=>{
+    const f=trial({size})
+    return display(f.art(),f.metrics,n===64,n===100?'This meets the margin goal. Would the next smaller group also work?':'The ends are still more than three points from 70. Increase the sample size.')
+   })
+ }
+ if(id==='8.2'){
+  return steps('Get within half an hour','Imagine different random samples with the same average of 7 hours and the same estimated spread of 1.5 hours. We use a 95% interval for the population mean.',
+   'Find the smallest group shown with a margin below half an hour.','Students',[10,25,64,100],10,64,String,
+   'The ends must be inside 6.50 and 7.50 hours. Try 25 students and move up one size.',
+   'With 64 reports, each end is about 0.37 hours from 7. The interval uses a t curve because the data gave us the spread.',
+   (n,size)=>{
+    const f=trial({size,kind:1})
+    return display(f.art(),f.metrics,n===64,n>64?'This is precise enough. Can you get the margin below 0.50 with fewer people?':'The margin still exceeds half an hour. Increase the number of reports.')
+   })
+ }
+ if(id==='8.3'){
+  return dial('Look beyond a sample majority','Imagine surveys of 100 people picked at random. We use an approximate 95% interval for the share who would vote yes. The left end is the lower estimate.',
+   'Find the first yes count that puts the whole interval above 50%.',['Yes votes',51,68,1,55,60],
+   'Compare 59 and 60 votes. Check the left end of the interval, not just the dot at its center.',
+   'At 60 yes votes the lower end reaches about 50.4%. A sample majority alone can still give an interval that includes 50%.',
+   k=>{
+    const f=trial({k})
+    return display(f.art(),f.metrics,k===60,k<60?'The interval still includes 50%. Try another yes vote.':'The whole interval is above 50%. Could you do that with one fewer yes?')
+   })
+ }
+ if(id==='8.4'){
+  return dial('Fit a survey into a budget','You have time to check 150 home sales. Assume a standard deviation of $60,000. At 95% confidence, a smaller margin requires more sales.',
+   'Find the smallest margin shown that needs at most 150 sales.',['Target margin',6,16,1,8,10,n=>'$'+(n*1000).toLocaleString('en-US'),n=>n*1000],
+   'If you need more than 150 sales, accept a little more uncertainty. Compare $9,000 and $10,000.',
+   'A $10,000 margin needs 139 sales. A $9,000 margin needs 171, more than your budget. This plan assumes independent sales.',
+   e=>{
+    const n=run({e}).raw.n
+    return display(compare('Home sale records',[['Sales needed',n],['Available',150]],400),
+     pair('Sales needed',n,n>150?'Over budget by':'Unused capacity',Math.abs(150-n)),e===10,
+     n>150?'You need more sales than you can check. Increase the target margin.':'This fits the budget. Try a smaller margin for a more precise estimate.')
+   })
+ }
+ if(id==='8.5'){
+  return dial('Plan without a starting estimate','You can ask 300 randomly chosen people. Plan for 95% confidence using a conservative 50% yes rate. A survey with a smaller margin needs more responses.',
+   'Find the smallest margin, in whole percentage points, that 300 responses allow.',['Margin in points',3,10,1,5,6],
+   'Compare 5 and 6 percentage points. A plan fits when its required count is 300 or less.',
+   'A six-point margin needs 267 people at the planning rate. Five points needs 385. Using 50% plans for the most variable possible yes rate.',
+   e=>{
+    const n=run({e,rate:50}).raw.n
+    return display(compare('Survey size',[['People needed',n],['Available',300]],1100),
+     pair('People needed',n,'Available',300),e===6,n>300?'The plan needs more people than you can reach. Allow a larger margin.':'That plan fits. See whether a smaller margin would fit too.')
+   })
+ }
+ if(id==='8.6'){
+  const limits=[[161,166],[166,170],[163,168],[159,164],[165,169]]
+  const names=limits.map(x=>x.join('–')+' cm')
+  return pick('Check which estimates covered the truth','In a simulation we know the population mean is 165 cm. An interval covers it if 165 is between the ends or right on an end.',
+   'Select all the intervals that reach 165 cm.',names,[0,2,4],
+   'Check both ends. The left number must be 165 or less and the right number 165 or more. Touching 165 counts.',
+   'Three of five cover the true mean. Confidence describes how often the method works over many tries.',
+   (s,on)=>{
+    const X=n=>63+(n-158)*36
+    let b=scale(X,[158,160,162,164,166,168,170],217)+line(X(165),32,X(165),217,orange,2.5,'5 4')+text(X(165),22,'165 cm',orange,18,640)
+    limits.forEach(([x,y],j)=>{
+     const h=49+j*36,c=on(j)?blue:'#6b839e'
+     // Align the two endpoint columns. An interval just one unit from
+     // the reference line must leave the guide clear of the label.
+     b+=line(54,h,506,h,'#dce5ef',1.4)+line(X(x),h,X(y),h,c,on(j)?6:3)+
+      line(X(x),h-6,X(x),h+6,c,2.6)+line(X(y),h-6,X(y),h+6,c,2.6)+
+      text(48,h+6,x,navy,16,560,'end')+text(511,h+6,y,navy,16,560,'start')
+    })
+    return display(chart(258,'True mean 165 cm. Intervals from top to bottom. '+names.join(', '),b),
+     pair('Selected',s.length+' of 5','Selected share',pct(s.length/5)),s.length===3&&on(0)&&on(2)&&on(4),
+     on(1)||on(3)?'One selected interval is entirely on one side of the dashed line. Remove it.':'Include every interval that touches or crosses the vertical line.')
+   })
+ }
+ if(id==='9.1'){
+  const claims=['Mean above 65','Mean below 65','Mean above 70','Mean below 60']
+  return pick('Specify a test before seeing scores','The school’s starting claim is an average of 65. Either an increase or a decrease would matter. We want a two-sided alternative.',
+   'Choose the two directions that together cover every change from 65.',claims,[0,1],
+   'Keep the same reference value in both directions. Include even a very small difference.',
+   'Above 65 and below 65 together mean “different from 65.” Counting both directions is a decision about the question, made before looking at the results.',
+   (a,on)=>{
+    const X=t=>40+(t-55)*24
+    let b=text(280,29,'Mean in the starting claim',navy,19,640)+line(280,41,280,145,navy,2,'5 4')+scale(X,[55,60,65,70,75],145)
+    for(const [j,n] of [65,65,70,60].entries()){
+     if(!on(j))continue
+     const right=j%2===0,y=j<2?65:113,c=j<2?teal:blue,t=right?520:40
+     b+=line(X(n),y,t,y,c,4)+line(t,y,t+(right?-10:10),y-9,c,4)+line(t,y,t+(right?-10:10),y+9,c,4)+circle(X(n),y,7,c)+circle(X(n),y,4,'white')
+    }
+    return display(chart(191,'Mean of 65. Alternatives selected. '+(a.map(j=>claims[j]).join(', ')||'None.'),b),pair('Starting mean',65,'Claims selected',a.length),a.length===2&&on(0)&&on(1),
+    on(2)||on(3)?'A cutoff of 70 or 60 would leave out some changes from 65. Use the stated reference.':'Start from the school’s claim of 65. Consider each side of that value.')
+   })
+ }
+ if(id==='9.2'){
+  return steps('Catch a real gain','Before data collection, fix the false alarm rate at 5%. Imagine a real gain of 3 points. Power tells us how often the test would detect that gain.',
+   'Find the smallest sample size with at least 75% power.','Sample size',[10,25,64,100],25,64,String,
+   'Focus on the lower bar. It must reach three quarters of the way across. Try 64 people.',
+   'With 64 people, power is about 77.5%. More data can make real gains easier to spot while keeping the same false alarm rate.',
+   (n,size)=>{
+    const f=trial({size})
+    return display(f.art(),f.metrics,n===64,n>64?'That power is high enough. Would the next smaller size also work?':'The chance of detecting the gain is too small. Increase the sample size.')
+   })
+ }
+ if(id==='9.3'){
+  const scenarios=['A · From 12','B · Known','C · From 80','D · Known']
+  return pick('Choose where t belongs','Four studies compare an average with a target. Each uses independent, normally distributed observations. “From” means the study estimated spread from its own sample. “Known” means the population spread was given.',
+   'Select both studies that should use a t curve.',scenarios,[0,2],
+   'An estimate from the study is uncertain. That uncertainty matters with 12 people and also with 80.',
+   'Both A and C estimate spread from their own data. The t curve accounts for that uncertainty. B and D can use z because the population spread is known.',
+   (a,on)=>display(miniTable('Study plans',['Study','Source of spread'],[['A','12 participants'],['B','Known population value'],['C','80 participants'],['D','Known population value']],j=>on(j)?'hit':''),
+    pair('Studies selected',a.length,'Target','2 studies'),on(0)&&on(2)&&a.length===2,
+    on(1)||on(3)?'A known population spread does not have to be estimated. Remove that study.':'Find the two studies that estimated spread. The sample size alone does not decide the method.'))
+ }
+ if(id==='9.4'){
+  const vals=[.012,.08,.041,.20,.063,.005]
+  const labels=vals.map(n=>pct(n))
+  return pick('Apply a rule you chose in advance','Six separate practice tests use a 5% cutoff. A test rejects its starting claim when the p-value falls below 5%. Each result belongs to a different study.',
+   'Pick every p-value that meets the rule for rejection.',labels,[0,2,5],
+   'Write each percentage next to 5%. A value of 4.1% passes the rule, while 6.3% does not.',
+   'The values 1.2%, 4.1% and 0.5% fall below the cutoff. A p-value measures how unusual the result is under a claim. It cannot tell us the probability the claim is true.',
+   (s,on)=>display(positions(vals,on,[0,.05,.1,.15,.2],'p-values below the 5% cutoff',0,.05,null,n=>100*n+'%'),pair('Cutoff','5%','Chosen',s.length+' of 6'),
+    s.length===3&&s.every(j=>vals[j]<.05),s.some(j=>vals[j]>.05)?'A selected value is above 5%. That test lacks enough evidence under this rule.':'Check each value on its own. Include all results smaller than 5%.'))
+ }
+ if(id==='9.5'){
+  return dial('Match a claim to the observed mean','Compare claims about average sleep with the same 161 reports. This exercise changes the target. In a real test we would set it before seeing the data.',
+   'Find the target in tenths of an hour closest to the sample average.',['Proposed mean',6.6,7.5,.1,7.4,7,n=>n.toFixed(1)+' h'],
+   'The average is 7.047. Compare the distances to 7.0 and 7.1, the two nearest tenths.',
+   '7.0 is closer than 7.1 to 7.047. A small distance gives little evidence against this claim. The data still allow other plausible means.',
+   ref=>{
+    const f=trial({ref})
+    return display(f.art(),pair('Distance',fmt(Math.abs(f.r.raw.estimate-ref),3)+' h','Two-sided p-value',f.info.chance),ref===7,
+     ref>7?'The target is above the mean. Try moving left by one tenth.':'The target is below the mean. Try moving right toward 7.047.')
+   })
+ }
+ if(id==='9.6'){
+  return dial('Find the voting threshold','Plan a one-sided test of more than half voting yes. Each possible poll has 100 independent votes. Use a 5% cutoff and a normal approximation assuming an even split.',
+   'Find the smallest yes count with an approximate p-value below 5%.',['Possible yes votes',50,65,1,55,59],
+   'Try 58 and 59 votes. At what count does the approximate p-value first drop under 5%?',
+   'Here 59 gives about 3.6% and 58 gives about 5.5%. The threshold depends on the method. An exact calculation can differ from this approximation.',
+   k=>{
+    const f=trial({k})
+    return display(f.art(),f.metrics,k===59,k<59?'A result at least this high is still fairly common under an even split. Try another yes vote.':'The p-value is low enough. Try one fewer yes to find the boundary.')
+   })
+ }
+ if(id==='10.1'){
+  return dial('Reverse a comparison','In a small example, group A sleeps 6.5 hours on average. You control group B. Subtracting B from A gives a negative answer when B sleeps longer.',
+   'Make A minus B equal −0.5 hours.',['Group B mean',5.5,8,.25,6,7,' h'],
+   'B must sleep half an hour longer than A. Start at 6.5 and add 0.5.',
+   'A minus B is −0.5 hours. Reversing the order makes it +0.5 hours. The distance and the two groups stay the same.',
+   b=>display(compare('Mean hours',[['Group A',6.5,'6.5 h'],['Group B',b,b+' h']],8),
+    pair('A minus B',signed(6.5-b)+' h','B minus A',signed(b-6.5)+' h'),b===7,
+    b<7?'Increase B. Watch A minus B move toward negative numbers.':'The gap is too large. Move B closer to A.'))
+ }
+ if(id==='10.2'){
+  return steps('Reduce the uncertainty of a difference','Group 1 has 25 people. Scores vary more in Group 2. Suppose the observed averages are still 4 points apart. Each side of the line shows one standard error.',
+   'Keep the standard error under 3 points with as few people as possible in Group 2.','Group 2 size',[10,25,64,100],10,64,String,
+   'Compare 25 and 64. More people in group 2 make its average steadier, even after its size matches group 1.',
+   'With 64 people in group 2, the standard error is about 2.74 points. Group 1 still limits how precise the comparison can be.',
+   (n,other)=>{
+    const f=trial({other})
+    return display(f.art(),pair('Group 2 size',n,'Standard error',f.info.error+' points'),n===64,
+     n>64?'That is precise enough. Does a smaller group also work?':'Increase the second group and watch the line shorten.')
+   })
+ }
+ if(id==='10.3'){
+  return dial('Build a ten-point gap','Group A has 62 yes votes in 100. Group B also has 100 voters. We want A to be ten percentage points higher than B.',
+   'Make A minus B equal +10 percentage points.',['Yes votes in B',42,76,1,66,52],
+   'Each vote in a group of 100 contributes one percentage point. Take ten points away from 62%.',
+   '62% minus 52% equals 10 percentage points. This describes the observed gap. A test asks how much evidence the samples give about the populations.',
+   b=>{
+    const f=trial({b})
+    return display(f.art(),pair('Group B',b+'%','A minus B',f.info.gap+' points'),b===52,
+     b>52?'Reduce the yes count in B so A has a larger lead.':'A is more than ten points ahead. Raise the yes count in B.')
+   })
+ }
+ if(id==='10.4'){
+  const names=['Ari','Bea','Chen','Dev','Eli'],before=[6,7,null,8,5],after=[5,null,4,5,6]
+  return pick('Build complete pairs','Read each person’s stress scores from before to after. A dash means they skipped that question.',
+   'Pick everyone with both scores so we can subtract.',names,[0,3,4],
+   'Look across one row at a time. Keep a person only if both cells have numbers. A negative change is valid too.',
+   'Ari, Dev and Eli give +1, +3 and −1, averaging +1. A missing score leaves a change we can’t calculate.',
+   (a,on)=>{
+    const valid=j=>before[j]!=null&&after[j]!=null
+    const gaps=a.filter(valid).map(j=>before[j]-after[j])
+    return display(miniTable('Paired reports',['Person','Before','After','Gap'],names.map((name,j)=>[name,before[j]??'—',after[j]??'—',on(j)?valid(j)?signed(before[j]-after[j],0):'Missing':'']), (j,k)=>on(j)&&k===3?'hit':''),
+     pair('Complete pairs',gaps.length,'Average gap',gaps.length?fmt(sum(gaps)/gaps.length):'—'),a.length===3&&gaps.length===3,
+     gaps.length<a.length?'A selected person has a missing report. Remove them from this calculation.':'Look for two numbers on the same row. A negative difference counts too.')
+   },names.map((_,j)=>(before[j]??'—')+' → '+(after[j]??'—')))
+ }
+ if(id==='10.5'){
+  const names=['A · 2 exams','B · 1 exam','C · Yes or no','D · 2 races']
+  const rows=[['A','Same students','Two exams'],['B','Separate classes','One exam'],['C','Two groups','Yes or no'],['D','Same runners','Two races']]
+  return pick('Sort studies by their design','Look for two numerical measurements from each person. The exams give scores and the races give times.',
+   'Choose both studies with paired numbers.',names,[0,3],
+   'Look for the same people contributing a measurement at two times. Having two groups of equal size would not make pairs.',
+   'A and D both let you calculate each person’s change. B compares separate groups of scores. C compares yes rates.',
+   (s,on)=>display(miniTable('Four studies',['ID','People','Outcome'],rows,j=>on(j)?'hit':''),
+    pair('Chosen',s.length,'Paired studies to find',2),s.length===2&&on(0)&&on(3),
+    on(1)||on(2)?'Can you match each person’s first number to their second in every chosen study? Check the people column.':'Both exam scores and race times are numbers. Check who was measured twice.'),rows.map(r=>r[1]))
+ }
+
+ if(id==='11.1'){
+  return dial('Keep the score fixed','The dashed line stays at 10. The shaded part of the curve gives the chance of a score that high or higher. The degrees of freedom tell us how many pieces can vary independently.',
+   'Find the smallest setting where the chance of 10 or more is above 50%.',['Degrees of freedom',5,18,1,8,11],
+   'Half means 50%. Compare the chances at 10 and 11 degrees of freedom.',
+   'At 10 degrees of freedom the chance is about 44%. At 11 it reaches 53%. A score of 10 has different meanings on different curves.',
+   df=>{
+    const f=trial({df})
+    return display(f.art(),f.metrics,df===11,df>11?'More than half is shaded. Step down to find the first setting above 50%.':'Less than half is shaded. Add one degree of freedom to move the curve to the right.')
+   })
+ }
+ if(id==='11.2'){
+  return dial('Build a particular mismatch','A café expects 40 orders of A, 40 of B and 20 of C. Give some of B’s orders to A. The score adds up how far each count is from its target, after accounting for the size of that target.',
+   'Make the total chi-square score exactly 5.',['Orders shifted',0,16,1,0,10],
+   'A and B have equally large gaps. Each should contribute 2.5. Try a gap of 10 orders and check the result.',
+   'We now have 50 orders of A and 30 of B. For each, the gap of 10 gives 10 × 10 ÷ 40 = 2.5. C matches its target, so the total is 5.',
+   add=>{
+    const f=trial({add})
+    return display(f.art(),pair('Part from A',fmt(f.r.raw.stat/2),'Total score',fmt(f.r.raw.stat)),add===10,add>10?'The total is past 5. Bring both bars closer to the targets.':'Look at A and B. Moving more orders makes both gaps larger and increases the score.')
+   })
+ }
+ if(id==='11.3'){
+  const names=['45 first-year','41 in both','95 on campus','68 off campus']
+  return pick('Build an expected count','In a survey of 163 students, 45 are in their first year. Of all 163 students, 95 live on campus. We observed 41 students in both groups.',
+   'Pick two totals to predict how many first-years would live on campus if year and housing were independent.',names,[0,2],
+   'Use the whole first-year group and the whole on-campus group. Save the actual overlap for the comparison.',
+   '45 × 95 ÷ 163 gives about 26.23 students. We applied the overall on-campus share to the first-year group. The 41 students we counted are well above that prediction.',
+   (ids,on)=>{
+    const vals=[45,41,95,68],ok=ids.length===2&&on(0)&&on(2)
+    const options=[[null,1,null,0],[null,2,3,null]]
+    const highlight=(row,col)=>{
+     if(row===1&&col===3)return 'part'
+     const option=options[row][col]
+     return option!=null&&on(option)?'hit':''
+    }
+    return display(miniTable('Survey counts',['Year','On campus','Off campus','Total'],
+     [['First year',41,4,45],['All years',95,68,163]],highlight),
+     pair('Totals chosen',ids.length+' of 2','Product ÷ 163',ids.length===2?fmt(vals[ids[0]]*vals[ids[1]]/163):'Choose two'),ok,
+     on(1)?'41 is what we actually counted. Remove it to make a prediction using only the group totals.':on(3)?'The question asks who lives on campus. Remove the off-campus total.':'Multiply the two group totals, then divide by 163. Look for all first-years and all campus residents.')
+   })
+ }
+ if(id==='11.4'){
+  return dial('Make the response rates agree','Each campus surveyed 80 people. A and C each had 40 yes votes. Change the yes count at B. The dashed line shows the count we would expect at each campus using the combined rate.',
+   'Make the chi-square score zero.',['Yes votes at B',20,60,2,52,40],
+   'These groups are the same size. To get the same rate, line up all three bars.',
+   'All three groups report 40 out of 80, or 50%. The observed counts match the expected counts exactly. A zero score describes these samples. It cannot prove the population rates are identical.',
+   diff=>{
+    const f=trial({diff})
+    return display(f.art(),pair('Yes rate at B',pct(diff/80),'Chi-square score',fmt(f.r.raw.stat)),diff===40,diff>40?'B has a higher rate than the others. Take away some yes votes.':'B has a lower rate than the others. Increase its yes count.')
+   })
+ }
+ if(id==='11.5'){
+  const cases=['One class, two answers','Two towns, one poll each','One spinner, four colors','Three schools, one poll each']
+  return pick('Choose studies with the same design','A test of homogeneity compares answers across separate samples. Each poll asks the same yes or no question.',
+   'Select both studies that compare separate samples.',cases,[1,3],
+   'Count the sampling efforts. Recording two answers from each person is still one sample.',
+   'We compare samples across towns or across schools. The class and the spinner each give just one sample.',
+   (ids,on)=>display(miniTable('Sampling plans',['Study','Sampled','Records'],[['Class','One class','Two answers'],['Towns','Two groups','Yes or no'],['Spinner','One device','Color'],['Schools','Three groups','Yes or no']],(j,k)=>on(j)?'hit':''),
+    pair('Selected',ids.length,'Separate samples',Number(on(1))+Number(on(3))),ids.length===2&&on(1)&&on(3),
+    on(0)?'The same people gave both answers. Set the class aside.':on(2)?'All the spins came from one spinner. Remove that study.':'Look for places where researchers collected answers from different groups separately.'))
+ }
+ if(id==='11.6'){
+  return dial('Connect two ways to measure spread','The machine’s target standard deviation is 5 units. Variance is standard deviation multiplied by itself. The lines show one standard deviation in each direction from the center.',
+   'Give the sample a variance of 49 square units.',['Sample standard deviation',3,8,1,5,7,' units'],
+   'Which number gives 49 when you multiply it by itself? Compare 6 and 7.',
+   '7 × 7 gives 49 square units. The machine’s target variance is 5 × 5 = 25 square units. A change of 2 in standard deviation looks much larger on the variance scale.',
+   s=>{
+    const f=trial({s})
+    return display(f.art(),pair('Target variance','25','Sample variance',s*s),s===7,s<7?'The sample variance is below 49. Widen the sample spread.':'The sample variance is above 49. Narrow the sample spread.')
+   })
+ }
+ if(id==='11.7'){
+  return dial('Check possible sets of rolls','A fair die gives an expected count of 30 per face in 180 independent rolls. Compare possible records by shifting rolls from face 2 to face 1. Before rolling, we chose a 5% cutoff for questioning fairness.',
+   'Find the first shift that puts the p-value below 5%.',['Rolls shifted',5,18,1,8,13],
+   'Compare shifts of 12 and 13. The p-value counts mismatches at least this large assuming a fair die.',
+   'A shift of 13 gives counts of 43 and 17. Under fairness the chance of this much mismatch or more is about 4.6%. These are practice records. In a real study, keep the actual rolls.',
+   add=>{
+    const f=trial({add})
+    return display(f.art(),pair('Chi-square score',fmt(f.r.raw.stat),'p-value',pct(f.r.raw.p,2)),add===13,add>13?'That crosses the cutoff. Try shifting one fewer roll to locate the first crossing.':'The chance is still above 5%. Widen the gap between the first two bars.')
+   })
+ }
+ if(id==='11.8'){
+  const names=['First year, on','First year, off','Senior, on','Senior, off']
+  const rows=names.map((name,j)=>{
+   const year=j<2?0:3,k=j%2,r=run({year,cell:k}).raw
+   return [name,cross[year][k],fmt(r.ex[year][k]),r.terms[year][k]]
+  })
+  return pick('Find the largest sources of mismatch','Each group adds part of the chi-square score. A larger part means a bigger mismatch with the expected count.',
+   'Pick the two groups that add the most.',names,[1,3],
+   'Read the last column. Compare 11.63 with 8.32, then compare the two senior rows.',
+   'The two off-campus counts contribute about 22.50 of the full score of 38.92. In each year the gaps have the same size, but dividing by the smaller expected count gives a larger contribution.',
+   (ids,on)=>display(miniTable('Four parts of the chi-square score',['Group','Count','Expected','Part'],rows.map(([n,c,e,t])=>[n,c,e,fmt(t)]),(j,k)=>on(j)?'hit':''),
+    pair('Rows chosen',ids.length+' of 2','Combined score',fmt(sum(ids.map(j=>rows[j][3])))),ids.length===2&&on(1)&&on(3),
+    ids.length>2?'Keep only two. Remove the smallest contribution first.':on(0)||on(2)?'One selected part is under 10. Can you replace it with a larger one?':'Look for the two largest parts.'),rows.map(r=>'Part '+fmt(r[3])))
+ }
+
+ if(id==='12.1'){
+  return dial('Set the steepness','This line starts at 3. The slope tells us how many units to go up or down for each step to the right. The final dot is four steps away.',
+   'Make the fourth step land on 9.',['Slope',-1,2,.5,.5,1.5],
+   'How much must you add to 3 to reach 9? Share that increase equally over four steps.',
+   'The total rise is 6. Divide by 4 steps to get a slope of 1.5. Starting at 3, the next four outputs are 4.5, 6, 7.5 and 9.',
+   b=>{
+    const f=trial({b})
+    return display(f.art(),pair('Rise per step',signed(b,1),'After 4 steps',f.info.m2),b===1.5,b>1.5?'The line reaches 11 after four steps. Make each step a little smaller.':b<0?'The line is falling. Try a positive slope so it rises instead.':'The last dot is still low. A larger slope increases the rise at every step.')
+   })
+ }
+ if(id==='12.2'){
+  return dial('Read both measurements','Look at the first ten students in a larger cloud of dots. Each number on the slider selects a different student. The dashed guides connect the circled dot to sleep in hours and grade point average (GPA).',
+   'Find the student who slept more than 7 hours and had a GPA below 2.5.',['Student number',1,10,1,1,8],
+   'Look in the lower right. Try student 7 and then 8. Check both readings before deciding.',
+   'Student 8 reported 7.4 hours and had a GPA of 2.42. Both numbers belong to one person. One dot cannot tell us the trend for the whole group.',
+   row=>{
+    const f=trial({row}),{x,y}=f.r.raw
+    return display(f.art(),f.metrics,x>7&&y<2.5,x<=7?'Read down from the dot. We need a student farther to the right, past 7 hours.':'The sleep time fits. Check the vertical position too. We need a dot below 2.5.')
+   })
+ }
+ if(id==='12.3'){
+  const fitted=Number(trial({offset:0}).info.m0)
+  return dial('Fit the whole group','The circled student has a GPA of 3.27. The line starts very close to that dot. To judge the fit for everyone, square each vertical error and add the results for all 160 students.',
+   'Tilt the line to get the smallest total squared error.',['Slope',-.2,.2,.05,.1,0,n=>trial({offset:n}).info.m0,n=>fitted+n],
+   'Try a slope around 0.15. Check the total one step to the left and one to the right.',
+   'At a slope of about 0.145 the total reaches its minimum, about 30.02. With this fit the circled dot is slightly above the line. Fitting one dot exactly can make other predictions worse.',
+   offset=>{
+    const f=trial({offset})
+    return display(f.art(),f.metrics,offset===0,offset>0?'Try a slightly smaller slope and check the total on the right. Which error gets smaller?':'Try a slightly larger slope. Watch the total for all students.')
+   })
+ }
+ if(id==='12.4'){
+  const labels=['A clear rise','No trend','A clear fall','A flat line']
+  return pick('Plan the test before you look','A team wants to know whether two measurements have a straight-line relationship in either direction. For a two-sided test, surprising slopes on either side of zero can count as evidence.',
+   'Choose both patterns that would count against a claim of zero correlation.',labels,[0,2],
+   'Zero means no straight-line trend. Could knowing one value help predict the other if the line goes down?',
+   'A strong upward or downward trend could challenge zero correlation. A two-sided test counts both directions, even when the actual sample points only one way.',
+   (ids,on)=>display(miniTable('Possible directions in a sample',['Pattern','Average direction'],[['Rise','Upward'],['No trend','None'],['Fall','Downward'],['Flat','None']],j=>on(j)?'hit':''),
+    pair('Chosen patterns',ids.length,'Directions covered',on(0)&&on(2)?'Both':on(0)?'Up':on(2)?'Down':'Neither'),ids.length===2&&on(0)&&on(2),
+    on(1)||on(3)?'A flat pattern or no trend is consistent with zero correlation. Remove those choices.':'Include each direction where one measurement tends to change as the other increases.'))
+ }
+ if(id==='12.5'){
+  const xs=[4,4.5,8,9.7,10,12],labels=xs.map(x=>x+' hours')
+  return pick('Keep predictions within reach','Students reported sleeping 4.5 to 9.7 hours. Outside that range the line extends past the data.',
+   'Select all the sleep times inside the observed range, including the two ends.',labels,[1,2,3],
+   'Keep 4.5 and 9.7. Look for any other time that falls between those two.',
+   '4.5, 8 and 9.7 hours are all within reach of the observations. The line can give numbers for 4, 10 or 12 hours, but we would be extending beyond the evidence.',
+   (ids,on)=>{
+    const X=x=>38+(x-4)*60
+    let body=rect(X(4.5),20,X(9.7)-X(4.5),100,'#d8eee8',4)+text(224,45,'Observed hours',teal,18,670)
+    body+=line(38,99,518,99,navy,1.7)
+    xs.forEach((x,j)=>{
+     const y=j===0||j===3?154:128
+     body+=line(X(x),98,X(x),y-19,navy)+text(X(x),y,x,navy,18,570)
+     body+=on(j)?rect(X(x)-7,72,14,14,blue,1):circle(X(x),79,4,'#829ab3')
+    })
+    return display(chart(170,'Observed range 4.5 to 9.7 hours. Selected times in hours. '+(ids.map(j=>xs[j]).join(', ')||'None'),body),
+     pair('Inside range',ids.filter(j=>j>0&&j<4).length,'Outside range',ids.filter(j=>j===0||j>=4).length),ids.length===3&&on(1)&&on(2)&&on(3),
+     on(0)||on(4)||on(5)?'A selected square is outside the shaded band. Remove any time below 4.5 or above 9.7.':'Look for the ends of the shaded band and any dot inside it.')
+   })
+ }
+ if(id==='12.6'){
+  return dial('Pull a line with one point','The dashed line fits ten points. The solid line fits those ten plus the circled point. Keep that point at a height of 4 and move it to the right. The slope tells you how steeply the line rises.',
+   'Find the first position at which the new slope falls below 0.50.',['Position across',5,19,1,9,14],
+   'Read the new slope to three decimal places. Compare positions 13 and 14.',
+   'At 13 the slope is still about 0.501. At 14 it drops to 0.434. Far from the main cluster, a single low point can pull the right end down substantially.',
+   x=>{
+    const f=trial({x})
+    return display(f.art(),f.metrics,x===14,x<14?'The new line still rises by at least 0.50 per step. Move the extra dot farther right.':'The slope is below 0.50. Try stepping back to find where it first drops below that mark.')
+   })
+ }
+ if(id==='12.7'){
+  return dial('Plan a trip to class','Students reported trips from 1 to 12 kilometers. The diamond gives the predicted minutes for a given distance. The line through it shows how much an individual trip might vary under the model.',
+   'Find the longest distance shown with a predicted time under 30 minutes.',['Distance',2,12,1,6,11,' km'],
+   'Watch the diamond. Compare 11 and 12 kilometers. Use the middle estimate for the goal.',
+   'At 11 km the prediction is about 29.33 minutes. At 12 km it passes 30. A trip of 11 km can still take over 30 minutes, as the upper end of the interval shows.',
+   x=>{
+    const f=trial({x})
+    return display(f.art(),pair('Predicted time',f.info.m1+' min','Upper end',f.info.hi+' min'),x===11,x>11?'The prediction is over 30 minutes. Move one kilometer closer.':'The estimate is below 30 minutes. Can you go farther while staying under 30?')
+   })
+ }
+ if(id==='12.8'){
+  return dial('Check a book budget','A student has $70 for a textbook. The diamond shows the price predicted by a line fitted to nine books. Books of the same length can have different prices.',
+   'Find the largest page count shown with a predicted price at or below $70.',['Pages',300,580,20,380,440],
+   'Watch the predicted price as you add 20 pages. Compare 440 pages with 460.',
+   'The line predicts $69.91 for 440 pages and $72.57 for 460. The wide interval is a reminder to check the actual price before buying.',
+   x=>{
+    const f=trial({x})
+    return display(f.art(),pair('Predicted price','$'+f.info.m1,'95% prediction interval','$'+f.info.lo+' – $'+f.info.hi),x===440,x>440?'The prediction is over budget. Try fewer pages.':'The estimated price is within budget. Try adding another 20 pages.')
+   })
+ }
+ if(id==='12.9'){
+  return dial('Read a downward trend','The line compares different cars. As mass rises, predicted fuel economy falls. The diamond is the prediction in miles per gallon.',
+   'Find the lightest car shown with a prediction below 30 miles per gallon.',['Mass',1.4,2.4,.1,1.6,2,n=>n.toFixed(1)+' tonnes'],
+   'Compare 1.9 and 2.0 tonnes. Follow the diamond down as it moves to the right.',
+   'At 1.9 tonnes the prediction is 30.98. At 2.0 it falls to 29.53. The loss of about 1.45 miles per gallon for an extra 0.1 tonne reflects the line’s negative slope.',
+   x=>{
+    const f=trial({x})
+    return display(f.art(),f.metrics,x===2,x<2?'The prediction is still above 30. Try a heavier car.':'This prediction is below 30. Step left to check if a lighter car also meets the goal.')
+   })
+ }
+
+ if(id==='13.1'){
+  const labels=['Highest score','Between groups','Within groups','Total students']
+  return pick('Rebuild the comparison','We have exam scores for three study methods. The between-group measure summarizes how far the averages are apart. The within-group measure summarizes differences among students using the same method.',
+   'Choose the two quantities we divide to get the F ratio.',labels,[1,2],
+   'We want the variation among the group averages compared with the variation inside those groups. A single extreme score tells you little about that comparison.',
+   'Divide 1,486.37 by 115.52 to get about 12.87. There is evidence against equal population averages. This single test cannot tell us which pairs differ.',
+   (ids,on)=>{
+    const f=trial({view:1},1),ok=ids.length===2&&on(1)&&on(2)
+    return display(miniTable('Exam score summary',['Quantity','Value'],labels.map((label,j)=>[label,['100',f.info.s1,f.info.s2,'163'][j]]),j=>on(j)?'hit':''),
+     pair('Chosen',ids.length+' of 2','F ratio',ok?f.info.m0:'Choose both measures'),ok,on(0)||on(3)?'Remove the highest score and the student count if selected. Look for two measures of variation.':'Choose one measure of the gaps among the groups and one for the spread inside the groups.')
+   })
+ }
+ if(id==='13.2'){
+  return dial('Hide the gaps in the spread','The three group averages stay at 47, 50 and 53. Spread the dots out inside each group. The F ratio divides a fixed measure of the gaps, 63, by the changing measure of spread inside groups.',
+   'Make F exactly 4 without moving the averages.',['Spread setting',1,5,1,1,3],
+   'To get 4 from 63 divided by something, the number on the bottom must be 15.75. Watch the within-group measure.',
+   'With spread set to 3, the within-group measure is 15.75. Dividing 63 by 15.75 gives 4. More variation inside groups makes the same gaps less striking.',
+   noise=>{
+    const f=trial({noise})
+    return display(f.art(),f.metrics,noise===3,noise>3?'The dots are too spread out for F to reach 4. Tighten the clusters.':'F is above 4. Increase the spread inside each group to make the ratio smaller.')
+   })
+ }
+ if(id==='13.3'){
+  return dial('Locate the cutoff','We have four groups of equal size and an F ratio of 3. The vertical line marks the cutoff for the largest 5% of results we would expect if all four population averages were equal.',
+   'Find the smallest group size shown where 3 is greater than the cutoff.',['People in each group',6,16,1,6,8],
+   'Compare 7 people per group with 8. Read the cutoff number and compare it with 3.',
+   'With 8 per group we have 32 people and 32 − 4 = 28 degrees of freedom within groups. The cutoff falls to about 2.95. Our fixed F of 3 now exceeds it.',
+   n=>{
+    const f=trial({n})
+    return display(f.art(),pair('Degrees of freedom within',f.info.m1,'5% cutoff',f.info.m2),n===8,n<8?'The cutoff is still above 3. Increase the group size.':'The dot is to the right of the cutoff. Try a smaller group to find where it first crosses.')
+   })
+ }
+ if(id==='13.4'){
+  return dial('Make one variance four times the other','Sample B has a standard deviation of 5. Its variance is 5 × 5 = 25. Change the standard deviation of A and compare the two variances. F is A’s variance divided by B’s.',
+   'Set sample A so that F is exactly 4.',['Standard deviation of A',2,12,1,6,10],
+   'Four times 25 is 100. Which standard deviation gives a variance of 100 when you square it?',
+   'A standard deviation of 10 gives a variance of 100. Dividing by 25 gives 4. Doubling the standard deviation quadruples the variance.',
+   s=>{
+    const r=run({s})
+    return display(compare('Variances',[['Sample A',s*s],['Sample B',25]],144),
+     pair('Variance of A',s*s,'F ratio',r.metrics[0][1]),s===10,s>10?'The variance has passed 100. Reduce the standard deviation a little.':s<5?'A has the shorter bar. First match B, then make A larger.':'Try increasing A’s standard deviation. Watch how quickly the bar grows when you square it.')
+   })
+ }
+ if(id==='13.5'){
+  return dial('Move the averages, keep the spread','Three groups have seven scores each. The middle group has an average of 50. Change the gap from the middle average to each outside average. The within-group measure stays at 7.',
+   'Make the between-group measure equal to the within-group measure.',['Gap between neighbors',0,6,1,4,1],
+   'When the two measures are equal, dividing them gives F = 1. Compare a gap of 0 with a gap of 1.',
+   'A gap of 1 gives averages of 49, 50 and 51. The two measures are both 7, so F is 1. The sample averages still differ a little.',
+   gap=>{
+    const f=trial({gap})
+    return display(f.art(),f.metrics,gap===1,gap===0?'All three averages coincide. That gives zero variation between groups. Open a small gap.':'The between-group measure is greater than 7. Bring the outer groups closer to the middle.')
+   })
+ }
+ if(id==='twoway'){
+  return dial('Make a gap disappear for one method','Subtract on-campus scores from off-campus scores to get each gap. Change how the gap grows or shrinks across methods.',
+   'Make the two lines meet at cramming while keeping a positive gap for spaced study.',['Change in gap',-12,12,2,0,8,' points'],
+   'Look for a cramming gap of zero. Move toward positive settings and check the left end of the lines.',
+   'The housing gap goes from 0 to 4 to 8. The average gap is still 4. The pattern depends on how students studied. That is an interaction.',
+   tilt=>{
+    const f=trial({tilt})
+    return display(f.art(),f.metrics,tilt===8,tilt<8?'The cramming gap is still positive. Increase the change in gap until the two left ends touch.':'The cramming gap is now negative. Step back to the first point where it reaches zero.')
+   })
+ }
+ if(id==='repeated'){
+  const {cases}=run({}).raw,names=cases.map((_,j)=>'Student '+(j+1))
+  return pick('Follow the same people over time','Read each student’s stress scores in order from week 1 to 6 to 12. Lower scores mean less stress.',
+   'Pick students whose stress fell, then rose.',names,[2,4],
+   'Compare the middle score with both ends in each row. Look for a middle score smaller than both neighbors.',
+   'Student 3 went from 4 to 3 to 6. Student 5 went from 6 to 5 to 8. Comparing only the ends hides both dips.',
+   (ids,on)=>display(miniTable('Weekly stress ratings',['Student','Week 1','Week 6','Week 12'],cases.map((row,j)=>[j+1,...row]),j=>on(j)?'hit':''),
+    pair('Students chosen',ids.length,'With a dip',Number(on(2))+Number(on(4))),ids.length===2&&on(2)&&on(4),
+    ids.some(j=>j!==2&&j!==4)?'One of the selected students had a higher score at week 6 than at week 1. Remove that row.':'Read across each row. Look for a decrease followed by an increase.'),cases.map(row=>row.join(' → ')))
+ }
+
+ throw Error('Missing hands-on task '+id)
+}
+
+function taskState(task,s){
+ if(!s.work||safeInt(s.work.value,0,task.limit,-1)<0)
+  s.work={value:task.start,acted:false,shown:false,help:false}
+ return s.work
+}
+function taskPanel(t,w){
+ const one=(label,j)=>{
+  const clue=t.clues?'<small> '+esc(t.clues[j])+'</small>':''
+  const spoken=t.clues?.[j]?.includes('→')?'aria-description="'+esc(t.clues[j].replaceAll('—','missing').replaceAll('→','then'))+'" ':''
+  return btn('tile'+j,'<span aria-hidden="true"></span><b>'+esc(String(label))+clue+'</b>','tx-tile',spoken+'aria-pressed="false"')
+ }
+ const control=t.items?
+  '<div class="tx-tiles" role="group" aria-labelledby="tx-prompt">'+t.items.map(one).join('')+'</div>':
+  !t.ticks?'<div class="tx-switch tx-sizes" role="group" aria-labelledby="tx-prompt tx-method">'+
+   t.values.map((_,i)=>btn('size'+i,esc(t.label(i)),'','aria-pressed="false"')).join('')+'</div>':
+  '<div class="tx-dial" role="group" aria-labelledby="tx-prompt"><div><label for="tx-range">'+esc(t.name)+'</label><strong data-value></strong></div><div>'+
+   btn('less','−','tx-unit','aria-label="− Decrease '+esc(t.name)+'"')+
+   '<input id="tx-range" type="range" aria-describedby="tx-prompt" min="'+t.ticks[0]+'" max="'+t.ticks[t.limit]+'" step="'+t.step+'" value="'+t.ticks[w.value]+'">'+
+   btn('more','+','tx-unit','aria-label="+ Increase '+esc(t.name)+'"')+'</div></div>'
+ const cue=t.items?'Select again to undo.':t.ticks?'Move the slider or use − and +.':esc(t.name)+' · Choose one'
+ return '<div class="tx-board tx-task"><section class="tx-act" aria-labelledby="tx-prompt">'+
+  '<h3 id="tx-prompt">'+emphasis(t.goal)+'</h3><p class="tx-method" id="tx-method">'+cue+'</p>'+control+'</section>'+
+  '<div class="tx-diagram"></div><div class="tx-result"><div class="tx-read" role="status" aria-atomic="true"></div>'+
+  '<div class="tx-go">'+btn('page2','Check your understanding'+chevron,'pa-primary tx-primary')+'</div>'+
+  '<div class="tx-help-row">'+btn('hint','Get a hint','pa-link','aria-expanded="false" aria-controls="tx-tip"')+
+  btn('reset','Start over','pa-link','aria-label="Start over with this task"')+'</div>'+
+  '<div id="tx-tip" hidden><p>'+emphasis(t.hint)+'</p>'+btn('show','Show one solution','pa-link')+'</div></div></div>'
+}
+function showTask(t,w,q,select){
+ const r=t.read(w.value),done=w.acted&&r.ok
+ const val=t.label(w.value)
+ if(t.items)t.items.forEach((_,j)=>select('tile'+j).setAttribute('aria-pressed',String(!!(w.value&(1<<j)))))
+ else if(!t.ticks)t.values.forEach((_,j)=>select('size'+j).setAttribute('aria-pressed',String(w.value===j)))
+ else{
+  const range=q('#tx-range')
+  range.value=t.ticks[w.value]
+  range.setAttribute('aria-valuetext',val)
+  q('[data-value]').textContent=val
+  select('less').setAttribute('aria-disabled',String(w.value===0))
+  select('more').setAttribute('aria-disabled',String(w.value===t.limit))
+ }
+ q('.tx-diagram').innerHTML='<figure class="tx-figure"><div class="tx-graph">'+r.html+'</div><dl class="tx-metrics">'+
+  r.facts.map(([k,v])=>'<div><dt>'+esc(k)+'</dt><dd><strong>'+esc(v)+'</strong></dd></div>').join('')+'</dl></figure>'
+ const result=q('.tx-read')
+ result.dataset.result=done?'yes':''
+ result.innerHTML='<span class="tx-sr">'+esc(r.facts.map(row=>row.join(' ')).join('. '))+'. </span>'+
+  '<div class="tx-kicker">'+(done?w.shown?'One solution':'You reached the goal':w.acted?'What to try next':'What to watch')+'</div><p>'+
+  emphasis(done?t.why:r.advice)+'</p>'
+ select('hint').hidden=done
+ select('hint').textContent=w.help?'Hide hint':'Get a hint'
+ select('hint').setAttribute('aria-expanded',String(w.help&&!done))
+ q('#tx-tip').hidden=!w.help||done
+ q('.tx-go').hidden=!done
+}
+
+ function frame(l,d,i,params){
+  const v=params||setting(l,i),r=l.run(v),st=explainSteps(l,v,r)
+  const info={value:v[d.key],choice:d.labels[i]??String(v[d.key])}
+  r.metrics.forEach((m,k)=>info['m'+k]=m[1])
+  st.forEach((step,k)=>info['s'+k]=step.out)
+  addDetails(l.id,v,r,info,i)
+  function text(raw){
+   return raw.replace(/\{(\w+)\}/g,(_,key)=>{
+    if(info[key]==null)throw Error('Missing teaching value '+key+' in '+l.id)
+    return htmlValue(info[key])
+   })
+  }
+  const metrics=[0,2].map(k=>[text(d.metrics[k]),text(d.metrics[k+1])])
+  return {v,r,info,metrics,text,art:()=>drawing(l.id,v,r,info,i)}
+ }
+ // The paper companion follows the exact four prompts and choice order
+// in the digital lesson. No saved responses or live project data are read.
+function choicesFor(l){
+ const j=all.indexOf(l),right=(j*7+Math.floor(j/3)+1)%3
+ const order=j%2?[2,1,0]:[0,1,2]
+ while(order[right]!==0)order.unshift(order.pop())
+ return {order,right}
+}
+function printable(l){
+ const d=content[l.id],f=frame(l,d,0),t=challenge(l)
+ const topic=(l.practice?'Chart guide':l.id)+'  ·  '+l.title
+ const heading=(j,name)=>'<h2><span>'+j+'</span> '+esc(name)+'</h2>'
+ const field=(n=1)=>'<div class="tx-lines">'+'<div></div>'.repeat(n)+'</div>'
+ const inputs=t.items?t.items.map((name,j)=>esc(String(name))+(t.clues?' ('+esc(t.clues[j])+')':'')).join('<span> / </span>'):
+  esc(t.name)+' &nbsp; '+(t.ticks?esc(t.label(0))+' to '+esc(t.label(t.limit)):
+   t.values.map((_,i)=>esc(t.label(i))).join('<span> / </span>'))
+ const answers=choicesFor(l).order.map((k,i)=>'<li><b>'+('ABC'[i])+'</b> '+emphasis(d.answers[k][0])+'</li>').join('')
+ return '<article class="psheet tx-paper" data-topic="'+esc(l.id)+'">'+
+  '<header><b>Use with the Pandion Textbook</b><span>'+esc(topic)+'</span></header>'+
+  '<h1>'+emphasis(d.question)+'</h1><p>'+emphasis(d.intro)+'</p>'+
+  '<section class="tx-paper-start"><div>'+f.art()+'</div><aside><b>'+emphasis(f.text(d.picture[0]))+'</b><p>'+emphasis(f.text(d.picture[1]))+'</p>'+
+  f.metrics.map(([a,b])=>'<div>'+esc(a)+' <strong>'+esc(b)+'</strong></div>').join('')+'</aside></section>'+
+  heading(1,'Explore')+'<p>On screen, start with “'+esc(d.labels[0])+'.” '+emphasis(d.prompt)+'</p>'+field()+
+  heading(2,'Your turn  ·  Use the activity on screen')+'<p>'+emphasis(t.scene)+' <strong>'+emphasis(t.goal)+'</strong></p><div class="tx-paper-inputs">'+inputs+'</div>'+field(2)+
+  heading(3,'Check')+'<p>'+emphasis(d.check[0])+' <strong>'+emphasis(d.check[1])+'</strong> Circle one answer.</p><ul>'+answers+'</ul>'+
+  heading(4,'Explain')+'<p>'+emphasis(d.reflect[0])+'</p>'+field(2)+
+  '<footer>Record your results here. In step 2, select Get a hint if you get stuck.<span>OpenStax companion</span></footer>'+
+  '</article>'
+}
+
+ function render(l,focusTarget){
+  const {id}=l,d=content[id],s=state(id),step=s.step,prior=trail.at(-1)
+  const returnLabel=prior?(lookup(prior).practice?'Back to guide':'Back to '+prior):''
+  const next=l.practice?(id==='twoway'?lookup('repeated'):null):lessons[lessons.indexOf(l)+1]
+  const task=step===1?challenge(l):null,work=task?taskState(task,s):null
+  const start=frame(l,d,0),{right,order}=choicesFor(l)
+  const root=dom('div','study')
+  root.classList.add('tx-lesson');root.dataset.topic=id;root.dataset.stage=step
+  const q=sel=>root.querySelector(sel)
+  const select=key=>q('[data-tx="'+key+'"]')
+  const source=l.source.startsWith('Student wellbeing')||id==='2.2'?'Sample data':l.source.includes('model')?'Model':'Example data'
+  const heading=(l.practice?'':id+' &nbsp; ')+esc(l.title)
+  const isLinked=linked?.id===id&&linked.btn?.isConnected
+  const extra=(l.guide||id==='2.7')?btn('chart',glyph('ruler')+esc(isLinked?'Back to chart':chartAction(id))):''
+  const topBar='<div class="pa-tools tx-bar">'+(prior?
+    btn('priorback',glyph('left')+esc(returnLabel),'pa-quiet','title="Return to '+esc(lookup(prior).title)+'"'):
+    action('index',fromGuide?'Chart guides':'Textbook','left','quiet'))+
+    '<span class="tx-loc">'+heading+'</span><span class="pa-grow"></span>'+
+    (isLinked?btn('chart','Back to chart','pa-btn'):'')+
+    '<details class="sp-menu"><summary class="tx-more" title="More lesson options" aria-label="More lesson options">'+moreIcon+'<span>More</span></summary><div>'+
+     btn('details',glyph('lab')+'All settings and calculations')+(isLinked?'':extra)+
+     btn('copy',glyph('copy')+(['Copy this example','Copy this task','Copy this question','Copy my explanation'][step]),'',
+      step===3&&!s.note.trim()?'disabled':'')+
+     btn('print',glyph('print')+'Print this worksheet')+
+     (d.previous?btn('prior',glyph('left')+'Review '+d.previous+' · '+esc(lookup(d.previous).title)):'')+
+     (prior?action('index','Textbook','book','quiet'):next&&step<3?btn('next',glyph('right')+'Next section · '+esc(next.title)):'')+
+    '</div></details>'+action('exit','','close','quiet','aria-label="Return to project"')+'</div>'
+  const path='<nav class="tx-path" aria-label="Lesson steps">'+['Explore','Your turn','Check','Explain'].map((label,j)=>
+    btn('page'+j,'<span>'+(j+1)+'</span>'+label,'tx-step',step===j?'aria-current="step"':'')).join('')+'</nav>'
+  const title=(t,sub)=>'<div class="tx-intro"><h2 tabindex="-1" id="pa-title" aria-describedby="tx-introduction">'+emphasis(t)+'</h2><p id="tx-introduction">'+emphasis(sub)+'</p></div>'
+  const more=()=>'<div class="tx-links">'+(d.previous?btn('prior','Review '+d.previous+' · '+esc(lookup(d.previous).title)+glyph('right'),'pa-link'):'')+
+    btn('details','More settings and calculations'+glyph('right'),'pa-link')+'</div>'
+  const comparable=!['10.5','11.3','11.5'].includes(id)
+  const comparison=()=>esc(d.labels[s.choice])+
+   (s.choice&&comparable?' compared with '+esc(d.labels[0]):'')
+  const summary=f=>f.metrics.map(([label,value],j)=>{
+   const [old,first]=start.metrics[j]
+   // A change of study, test or units is not a numerical before/after pair.
+   const change=comparable&&label===old&&first!==value
+   return '<div><dt>'+esc(label)+'</dt><dd>'+(change?'<span class="tx-before"><span class="tx-sr">Started at </span>'+esc(first)+chevron+'<span class="tx-sr">Now </span></span>':'')+'<strong>'+esc(value)+'</strong></dd></div>'
+  }).join('')
+  const picture=f=>'<figure class="tx-figure"><div class="tx-legend"><h3>'+esc(f.text(d.picture[0]))+'</h3><span>'+source+'</span></div>'+
+    '<div class="tx-graph">'+f.art()+'</div><figcaption>'+emphasis(f.text(d.picture[1]))+'</figcaption><dl class="tx-metrics">'+summary(f)+'</dl></figure>'
+  function act(){
+   return title(d.question,d.intro)+
+    '<div class="tx-board"><section class="tx-act" aria-labelledby="tx-prompt"><h3 id="tx-prompt" data-cue="'+esc(d.prompt)+'"><span></span></h3>'+
+    '<div class="tx-switch" role="group" aria-labelledby="tx-prompt">'+
+    d.labels.map((label,i)=>btn('set'+i,esc(label),'','aria-pressed="'+(s.choice===i)+'"')).join('')+'</div></section>'+
+    '<div class="tx-diagram"></div><div class="tx-result"><div class="tx-read" role="status" aria-atomic="true"></div>'+
+    '<div class="tx-go">'+btn('page1','Try it yourself'+chevron,'pa-primary tx-primary')+'</div>'+
+    '<details class="tx-how"'+(s.why?' open':'')+'><summary>How it works'+glyph('down')+'</summary><p class="tx-work"></p><p>'+emphasis(d.context)+'</p>'+more()+'</details></div></div>'
+  }
+  function update(){
+   const f=s.choice?frame(l,d,s.choice):start
+   q('#tx-prompt span').innerHTML=emphasis(s.tried?d.focus:d.prompt)
+   q('.tx-diagram').innerHTML=picture(f)
+   d.labels.forEach((_,i)=>select('set'+i).setAttribute('aria-pressed',String(i===s.choice)))
+   const alt=f.metrics.map(([a,b])=>a+' '+b).join('. ')
+   q('.tx-read').innerHTML='<span class="tx-sr">'+esc(d.labels[s.choice]+'. '+alt+'. ')+'</span>'+
+    '<div class="tx-kicker">'+(s.choice?comparison():'Starting example')+'</div><p>'+emphasis(f.text(d.observations[s.choice]))+'</p>'
+   q('.tx-work').innerHTML=emphasis(f.text(d.how))
+   q('.tx-go').hidden=!s.tried
+  }
+  function check(){
+   return title('Check your understanding',d.check[0])+
+    '<section class="tx-check" aria-labelledby="tx-question"><h3 tabindex="-1" id="tx-question">'+emphasis(d.check[1])+'</h3>'+
+    '<p class="tx-method">Choose one answer. You can try again.</p><div class="tx-options" role="group" aria-labelledby="tx-question">'+order.map((k,i)=>
+      btn('answer'+i,'<span aria-hidden="true">'+('ABC'[i])+'</span>'+emphasis(d.answers[k][0]),'tx-answer','aria-pressed="false"')).join('')+
+    '</div><div class="tx-feedback" role="status" aria-atomic="true"></div>'+
+    '<div class="tx-go">'+btn('page3','Explain the idea'+chevron,'pa-primary tx-primary')+'</div></section>'
+  }
+  function feedback(){
+   const choice=s.answer,good=choice===right,block=q('.tx-feedback')
+   for(const i of order){
+    const b=select('answer'+i)
+    b.setAttribute('aria-pressed',String(i===choice))
+    b.dataset.result=choice!==i?'':good?'yes':'retry'
+   }
+   block.hidden=choice===-1
+   q('.tx-go').hidden=!good
+   if(choice===-1)return
+   block.dataset.result=good?'yes':'retry'
+   block.innerHTML='<b>'+(good?'That’s right.':'Try another answer.')+'</b> '+emphasis(d.answers[order[choice]][1])
+  }
+  function reflect(){
+   const f=frame(l,d,s.choice)
+   return title(d.reflect[0],'Say it out loud or write a sentence. You can compare your reasoning with an example.')+
+    '<div class="tx-reflect"><div class="tx-recap"><div class="tx-kicker">Your example &nbsp; · &nbsp; '+comparison()+'</div>'+
+     '<dl class="tx-metrics">'+summary(f)+'</dl><p>'+emphasis(f.text(d.observations[s.choice]))+'</p></div>'+
+    '<div><label for="tx-note">In your words <span>Optional</span></label>'+
+     '<textarea id="tx-note" aria-describedby="tx-notice" maxlength="1000" rows="3" placeholder="I noticed … because …">'+esc(s.note)+'</textarea>'+
+     '<div class="tx-note-help"><span data-draft id="tx-notice" role="status">'+esc(noteLabel())+'</span>'+btn('note','Copy','pa-link','aria-label="Copy my explanation"'+(s.note.trim()?'':' disabled'))+'</div>'+
+     '<details class="tx-model"'+(s.example?' open':'')+'><summary>One way to explain it'+glyph('down')+'</summary><p>'+emphasis(d.reflect[1])+'</p></details></div></div>'+
+    '<div class="tx-finish">'+btn('again','Try the lesson again','pa-link')+
+    (prior?btn('priorback',esc(returnLabel)+' · '+esc(lookup(prior).title)+chevron,'pa-primary tx-primary'):next?btn('next','Next &nbsp; '+(next.practice?'':next.id+' · ')+esc(next.title)+chevron,'pa-primary tx-primary'):action('index','Return to textbook','book','primary'))+'</div>'
+  }
+  function noteLabel(){return draftLabel()}
+  const prev=step?btn('page'+(step-1),glyph('left')+['','Back to example','Back to your task','Back to check'][step],'pa-quiet'):''
+  const foot='<footer class="tx-bottom"'+(!prev?' data-compact':'')+'>'+prev+
+   btn('top','Back to top','pa-quiet tx-back-top')+'</footer>'
+  root.innerHTML='<div class="tx-head">'+topBar+'<div class="tx-track">'+path+'</div></div><section class="tx-offer" hidden aria-label="Example chart"></section><div class="tx-body">'+(step===0?act():step===1?title(task.head,task.scene)+taskPanel(task,work):step===2?check():reflect())+
+   '<div class="tx-copy" role="status"></div></div>'+foot
+  panel.replaceChildren(root)
+  function listenToDetails(selector,key){
+   q(selector).ontoggle=e=>{
+    if(!root.isConnected)return
+    const opened=e.target.open
+    if(opened===s[key])return
+    s[key]=opened
+    if(opened)reveal(e.target)
+    queueSave()
+   }
+  }
+  if(step===0){update();listenToDetails('.tx-how','why')}
+  if(step===1)showTask(task,work,q,select)
+  if(step===2)feedback()
+  if(step===3)listenToDetails('.tx-model','example')
+  card.scrollTop=0
+  q(focusTarget||'#pa-title')?.focus({preventScroll:true})
+  function headerEdge(){
+   const head=q('.tx-head')
+   return getComputedStyle(head).position==='sticky'?head.getBoundingClientRect().bottom:card.getBoundingClientRect().top
+  }
+  function reveal(el){
+   if(!el||el.hidden)return
+   const edge=card.getBoundingClientRect().bottom-15,box=el.getBoundingClientRect()
+   if(box.bottom>edge){
+    const room=box.top-headerEdge()-10
+    card.scrollTop+=Math.max(0,Math.min(box.bottom-edge,room))
+   }
+  }
+  // Keep the control and its effect together. Don't chase the thumb while
+  // a finger is dragging and don't move focus away from the learner.
+  function seeResult(revisit=false){
+   const top=headerEdge()+8
+   const end=card.getBoundingClientRect().bottom
+   const first=q('.tx-switch,.tx-tiles,.tx-dial').getBoundingClientRect().top
+   const read=q('.tx-read').getBoundingClientRect(),go=q('.tx-go')
+   const bottom=go.hidden?read.bottom:go.getBoundingClientRect().bottom
+   const overflow=bottom-end,room=first-top
+   const amount=revisit&&room<0?room:overflow>0?Math.max(0,Math.min(overflow+12,room)):0
+   if(Math.abs(amount)>1)card.scrollBy({top:amount,behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'instant':'smooth'})
+  }
+  // Give someone pressing + or − repeatedly time to finish. Feedback updates
+  // on every press, but a short screen should not move the next tap target.
+  let adjustment
+  const cancelReveal=()=>clearTimeout(adjustment)
+  root.onpointerdown=cancelReveal
+  root.addEventListener('wheel',cancelReveal,{passive:true})
+  function afterTaps(){
+   const y=card.scrollTop
+   adjustment=setTimeout(()=>{
+    if(root.isConnected&&Math.abs(card.scrollTop-y)<2)seeResult()
+   },480)
+  }
+  function changeWork(value,mode,fromPointer=false){
+   cancelReveal()
+   const reset=mode==='reset'
+   if(value<0||value>task.limit){
+    if(fromPointer)afterTaps()
+    return
+   }
+   if(mode==='hint')work.help=!work.help
+   else Object.assign(work,{value,acted:!reset,shown:mode==='show',help:(!mode||mode==='tap')&&work.help})
+   if(mode==='show'||reset)(q('.tx-tiles button,#tx-range')||select('size'+value)).focus({preventScroll:true})
+   q('.tx-copy').replaceChildren()
+   showTask(task,work,q,select)
+   if(mode==='hint'&&work.help)reveal(q('#tx-tip'))
+   else if(mode==='tap'&&fromPointer)afterTaps()
+   else if(mode==='show'||reset||mode==='tap')seeResult(mode==='show'||reset)
+   queueSave()
+  }
+  async function copy(note){
+   const f=frame(l,d,s.choice)
+   const data=[id+' · '+l.title,...(note||step===3?[d.reflect[0],s.note]:step===1?[task.head,task.scene,task.goal,task.label(work.value),...task.read(work.value).facts.map(p=>p.join('  '))]:step===2?[...d.check,...order.map(k=>d.answers[k][0])]:
+    [d.question,d.labels[s.choice],...f.metrics.map(m=>m.join('  ')),f.text(d.observations[s.choice]),f.text(d.how)].map(v=>v.replaceAll('*','')))].join('\n')
+   const box=q('.tx-copy')
+   try{
+    await navigator.clipboard.writeText(data)
+    box.textContent='Copied.'
+   }catch{
+    box.innerHTML='<label for="tx-manual">Select and copy the text below.</label><textarea id="tx-manual" readonly rows="5">'+esc(data)+'</textarea>'
+    q('#tx-manual').select()
+   }
+   reveal(box)
+  }
+  // Keep the control stationary while someone drags or repeats an arrow key.
+  root.onchange=e=>{if(e.target.id==='tx-range'&&!e.target.matches(':active'))seeResult()}
+  root.onpointerup=e=>{if(e.target.id==='tx-range')requestAnimationFrame(()=>{if(root.isConnected)seeResult()})}
+  root.oninput=e=>{
+   if(e.target.id==='tx-range'){
+    e.stopPropagation()
+    const i=Math.round((e.target.valueAsNumber-task.ticks[0])/task.step)
+    if(Number.isFinite(i))changeWork(i)
+    return
+   }
+   if(e.target.id!=='tx-note')return
+   e.stopPropagation()
+   s.note=e.target.value
+   select('note').disabled=select('copy').disabled=!s.note.trim()
+   q('.tx-copy').replaceChildren()
+  }
+  root.onkeydown=e=>{
+   cancelReveal()
+   // The programmatic heading focus lies between the step navigation and
+   // the activity. Let Tab leave it in document order inside the dialog.
+   if(e.key==='Tab'&&e.target.id==='pa-title'){e.stopPropagation();return}
+   if(e.key!=='Escape'||e.isComposing)return
+   if(!q('.tx-offer').hidden){
+    e.preventDefault();e.stopPropagation();select('stay').click()
+   }else if(q('.sp-menu').open){
+    e.preventDefault();e.stopPropagation();q('.sp-menu').open=false;q('.tx-more').focus()
+   }else if(s.step>0){
+    e.preventDefault();e.stopPropagation();s.step--;render(l);queueSave()
+   }
+  }
+  root.onclick=e=>{
+   if(!e.target.closest('.sp-menu summary'))q('.sp-menu').open=false
+   const b=e.target.closest('[data-tx]')
+   if(!b)return
+   e.stopPropagation()
+   const k=b.dataset.tx,n=Number(k.slice(-1))
+   if(!q('.tx-offer').hidden)q('.tx-offer').hidden=true
+   if(k==='top'){card.scrollTop=0;q('#pa-title').focus({preventScroll:true});return}
+   if(k==='stay'){q('.tx-more').focus({preventScroll:true});return}
+   if(k.startsWith('set')){
+    if(s.choice===n){
+     if(!s.tried)q('.tx-read .tx-kicker').textContent='Already selected. Choose another option.'
+     return
+    }
+    s.choice=n;s.tried=true;update();seeResult()
+    q('.tx-copy').replaceChildren()
+    return
+   }
+   if(step===1){
+    if(k==='more'||k==='less')return changeWork(work.value+(k==='more'?1:-1),'tap',e.detail>0)
+    if(k.startsWith('size'))return changeWork(Number(k.slice(4)),'tap',e.detail>0)
+    if(k.startsWith('tile'))return changeWork(work.value^(1<<Number(k.slice(4))),'tap',e.detail>0)
+    if(k==='hint')return changeWork(work.value,'hint')
+    if(k==='reset')return changeWork(task.start,'reset')
+    if(k==='show')return changeWork(task.solution,'show')
+   }
+   if(k.startsWith('answer')){
+    s.answer=n;feedback();reveal(s.answer===right?q('.tx-go'):q('.tx-feedback'));return
+   }
+   if(k.startsWith('page')){s.step=n;return render(l)}
+   if(k==='next'){trail.length=0;return study(next.id,'reading')}
+   if(k==='again'){
+    // Never discard a student's own writing when restarting the example.
+    Object.assign(s,{choice:0,tried:false,step:0,answer:-1,why:false,example:false,work:null});return render(l)
+   }
+   if(k==='details')return detailed(l)
+   if(k==='copy'||k==='note'){if(k==='copy')q('.tx-more').focus();return copy(k==='note')}
+   if(k==='print'){q('.tx-more').focus();return print(true,false,true)}
+   if(k==='prior'&&d.previous){
+    trail.push(id)
+    state(d.previous).step=0
+    return study(d.previous,'reading')
+   }
+   if(k==='priorback'&&trail.length)return study(trail.pop(),'reading')
+   if(k==='chart'){
+    if(isLinked){
+     const b=linked.btn
+     $('#ps-welcome-close').click();requestAnimationFrame(()=>b.focus({preventScroll:true}));return
+    }
+    return openExample(l,stageFor(l))
+   }
+  }
+ }
+ return {question,enter,values,offer,openAt,printable,save,restore,focusIndex,backToReader,returnToLesson,chapters:chapterQuestions}
+})()
+
+ function study(id,entry='',trigger=null){
   if(!lookup(id))return
   resumeActivity=false
   if(fromGuide?.id!==id)fromGuide=null
@@ -12124,6 +14509,7 @@ const simple=(()=>{
   lastId=id;markLesson()
   if(!active.has(id))active.set(id,{...l.defaults})
   mode('study')
+  if(reader.enter(l,entry,trigger))return
   if(id==='2.7')spreadLesson.mount()
   else simple.mount(l)
  }
@@ -12131,13 +14517,27 @@ const simple=(()=>{
   const v=live?(l.id==='2.7'?spreadLesson.view():simple.view(l)):l.defaults,r=l.run(v)
   return l.id==='2.7'?variance.handout(l,v,r,live,spreadLesson.row()):inquiry.handout(l,v,r,live)
  }
- function print(only,original=false){
+ function print(only,original=false,guided=false,guide=null){
   document.querySelector('.pa-sheets')?.remove()
-  const pages=dom('div','sheets',(only?[current]:unit(chapter)).map(l=>sheet(l,false,only&&!original)).join(''))
+  const pages=dom('div','sheets',guide?chartReader.worksheet(guide):(only?[current]:unit(chapter)).map(l=>guided?reader.printable(l):sheet(l,false,only&&!original)).join(''))
   document.body.append(pages);document.body.classList.add('pa-print')
-  const done=()=>{pages.remove();document.body.classList.remove('pa-print');if(!section.hidden)goFocus(only?'.sp-menu summary':'[data-do=chapter]')}
-  window.addEventListener('afterprint',done,{once:true})
-  window.print()
+  const priorTitle=document.title
+  const topic=guide?guide.type:only?(current.practice?'':current.id+' · ')+current.title:'Chapter '+chapter
+  document.title=(only?'Pandion worksheet · ':'Pandion worksheets · ')+topic
+  const done=()=>{
+   window.removeEventListener('afterprint',done)
+   window.removeEventListener('pointerdown',done,true)
+   window.removeEventListener('keydown',done,true)
+   document.title=priorTitle
+   pages.remove()
+   document.body.classList.remove('pa-print')
+   if(!section.hidden)goFocus(only?'.sp-menu summary':'[data-do=chapter]')
+  }
+  window.addEventListener('afterprint',done)
+  // Some hosts silently block printing and never send afterprint.
+  window.addEventListener('pointerdown',done,true)
+  window.addEventListener('keydown',done,true)
+  try{window.print()}catch(e){done();window.alert('Printing is unavailable here. Open the library in a browser to print a worksheet.')}
  }
  function about(){
   const credit=find('.pa-credit')
@@ -12358,11 +14758,11 @@ function draw(key,opt={}){
   if(text)related(find('.iv-index'),'investigations',text)
   status.textContent=entries.length+' investigations'
  }
- function start(k){
+ function start(k,investMatch=''){
   markLesson();key=k;info=stories[k];task=studies[k];m=task.model
   if(!state.has(k))state.set(k,init(k))
   s=state.get(k);s.started=true
-  current=null;fromGuide=null;mode('study');render(true)
+  current=null;fromGuide=investMatch?{investMatch}:null;mode('study');render(true)
  }
  function sample(){
   const d=studies.cases,miss=d.findIndex(r=>info.fields.some(v=>r[v]===null))
@@ -12539,7 +14939,7 @@ function draw(key,opt={}){
   const stageTitle=info.title
   const foot=(first?'<small>You can explore any stage above.</small>':button('prev',back+' Back','pa-quiet'))+'<span class="pa-grow"></span>'+
    (p===4?'<div class="iv-end">'+endTools()+'</div>':button('next',actions[p]+arrow,'pa-primary','',!p&&!answered()?'disabled':''))
-  panel.innerHTML='<div class="iv iv-active"><div class="pa-tools">'+button('back',back+' Investigations','pa-quiet')+'<span class="pa-divider"></span><span class="pa-breadcrumb">'+info.name+'</span><span class="pa-grow"></span><span class="iv-source">Student wellbeing  ·  Fixed example</span>'+
+  panel.innerHTML='<div class="iv iv-active"><div class="pa-tools">'+button('back',back+(fromGuide?.investMatch?' Chart guides':' Investigations'),'pa-quiet')+'<span class="pa-divider"></span><span class="pa-breadcrumb">'+info.name+'</span><span class="pa-grow"></span><span class="iv-source">Student wellbeing  ·  Fixed example</span>'+
    button('reset',glyph('reset')+' Start over','pa-quiet')+button('exit',glyph('close'),'pa-quiet','','aria-label="Return to project"')+'</div>'+
    '<nav class="iv-steps" aria-label="Investigation stages">'+names.map((v,i)=>button('step','<span>'+(i<p&&s.visited.has(i)&&(i!==0||info.correct.every((v,j)=>s.answers[j]===v))?tick:i+1)+'</span>'+v,'iv-step',i,i===p?'aria-current="step"':'')).join('')+'</nav>'+
    '<div class="iv-main"><h2 id="pa-title" tabindex="-1">'+stageTitle+'</h2>'+
@@ -12588,7 +14988,7 @@ function draw(key,opt={}){
   const op=target.dataset.iv,v=target.dataset.value,i=+v
   if(op==='start'){start(v);return}
   if(op==='clear'){list();query.focus();return}
-  if(op==='back'){const prev=key;list(search);goFocus('[data-iv=start][data-value="'+prev+'"]');return}
+  if(op==='back'){if(target.closest('.pa-tools')&&chartReader.returnFromBook())return;fromGuide=null;const prev=key;list(search);goFocus('[data-iv=start][data-value="'+prev+'"]');return}
   if(op==='exit'){$('#ps-welcome-close').click();return}
   if(op==='keep'){keep();return}
   if(op==='open'&&saved()){
@@ -12641,7 +15041,7 @@ function draw(key,opt={}){
   }
  }
  const snapshot=()=>({key,search,items:[...state].map(([k,v])=>[k,{...v,last:undefined,visited:[...v.visited]}])})
- return {list,click,input,matches,begin:start,search:()=>search,snapshot,hydrate,active:()=>!!key,resume:()=>start(key)}
+ return {list,click,input,matches,begin:start,search:()=>search,snapshot,hydrate,active:()=>!!key,resume:()=>start(key,fromGuide?.investMatch)}
 })()
 
  tabsRow.onclick=e=>{
@@ -12683,12 +15083,13 @@ function draw(key,opt={}){
   if(d.ix){inquiry.action(b);return}
   if(current?.id==='2.7'&&d.vl){variance.act(b);return}
   const goBack=()=>{
+    if(chartReader.returnFromBook())return
     if(fromGuide){
      const prev=fromGuide;fromGuide=null;current=null;guides()
      which=prev.filter;query.value=prev.search;paint();card.scrollTop=prev.scroll
      section.querySelector('[data-practice="'+prev.guide+'"]')?.focus({preventScroll:true});return
     }
-    query.value=prevSearch;browse(prevSearch,false);goFocus('.pa-item[data-section="'+lastId+'"]')}
+    query.value=prevSearch;browse(prevSearch,false);reader.focusIndex()}
   switch(d.do){
    case 'compare':courseQuestions.enter(d.case,d.compare,b);break
    case 'questions':sleepQuestions.enter(d.questions);break
@@ -12696,6 +15097,7 @@ function draw(key,opt={}){
    case 'exit':$('#ps-welcome-close').click();break
    case 'clear':query.value='';browse();query.focus();break
    case 'about':about();break
+   case 'reading':reader.returnToLesson(current);break
    case 'index':goBack();break
    case 'prev':study(lessons[lessons.indexOf(current)-1]?.id);break
    case 'next':study(lessons[lessons.indexOf(current)+1]?.id);break
@@ -12706,25 +15108,1909 @@ function draw(key,opt={}){
     if(current.id==='12.2')pearsonStudy.selectRow(active.get(current.id).row)
     pearson();break
    case 'guide':goGuide(current.guide);break
-   case 'chapter':print(false);break
+   case 'chapter':print(false,false,true);break
    case 'lab':print(true);break
   }
  }
  query.oninput=()=>{if(tab==='investigations')invest.list(query.value);else if(tab==='course')browse(query.value);else{if(query.value)which=0;paint()}}
  section.onkeydown=e=>{
-  if(e.key==='Escape'&&(tab==='study'||query.value)){
+  if(!e.isComposing&&e.key==='Escape'&&(tab==='study'||query.value)){
    e.preventDefault();e.stopPropagation()
-   if(tab==='study'&&find('.cq-lab'))courseQuestions.leave()
+   if(tab==='study'&&chartReader.currentGuide())chartReader.back()
+   else if(tab==='study'&&find('.cq-lab'))courseQuestions.leave()
    else if(tab==='study'&&find('.sq-lab'))sleepQuestions.leave()
    else if(tab==='study'&&find('.sg-lab'))sameGraph.leave()
-   else if(tab==='study')find('[data-do=return-chart],[data-do=index],[data-iv=back]')?.click()
+   else if(tab==='study')find('[data-do=return-chart],[data-do=reading],[data-tx=priorback],[data-do=index],[data-iv=back]')?.click()
    else{query.value='';query.oninput();query.focus()}
   }
  }
+// Guided chart reading lives inside the library, even when there is no open project.
+// A separate, optional example opens the full Studio workspace.
+const chartReader=(()=>{
+ // The course supplies its own, fixed Student wellbeing sample. Never read or change
+// an open project. All illustrated sample results are computed from the same rows.
+function createChartGuides(rows,S,survey){
+ const {mean,sdSample,qt,pnorm}=S
+ const sum=a=>a.reduce((t,v)=>t+v,0)
+ const count=(a,f)=>a.filter(f).length
+ const values=(a,k)=>a.map(r=>r[k]).filter(Number.isFinite)
+ const fixed=(n,d=2)=>Math.abs(n).toFixed(d)
+ const fmt=(n,d=2)=>(n<0?'−':'')+fixed(n,d)
+ const percent=(ratio,d=1)=>fmt(100*ratio,d)+'%'
+ const delta=(n,d=2)=>n>0?'+'+fmt(n,d):fmt(n,d)
+ const ticks=(step,n,lo=0)=>Array.from({length:n},(_,i)=>lo+i*step)
+ const bucket=(a,lo,w,n)=>ticks(w,n,lo).map(x=>count(a,v=>v>=x&&v<x+w))
+ const simple=(kind,title,caption,head,cells,extra)=>({kind,title,caption,head,cells,...extra})
+ function bars(title,caption,labels,data,unit,scale,extra={}){
+  const display=extra.display||data.map(String)
+  return simple('bars',title,caption,[extra.label||'Group',unit,...(extra.n?['Students']:[])],
+   labels.map((name,j)=>[name,display[j],...(extra.n?[extra.n[j]]:[])]),
+   {labels,data,display,unit,scale,...extra})
+ }
+ function histogram(title,caption,data,lo,width,scale,unit,extra={}){
+  const edges=ticks(width,data.length+1,lo)
+  const labels=data.map((_,i)=>edges[i]+' to under '+edges[i+1])
+  return simple('hist',title,caption,[unit,'Students'],labels.map((k,i)=>[k,data[i]]),{labels,data,edges,scale,unit,...extra})
+ }
+ function ratings(title,caption,labels,data){
+  const n=data.map(sum),high=data.map((a,j)=>(a[3]+a[4])/n[j])
+  return simple('ratings',title,caption,['Item','1','2','3','4','5','Total','4 or 5'],
+   labels.map((l,j)=>[l,...data[j],n[j],percent(high[j])]),{labels,data,n,high})
+ }
+ function normal(title,caption,data,choices,unit,scale,model){
+  const m=model?model.center:mean(data),sd=model?model.spread:sdSample(data)
+  const cut=choices.map(x=>({x,z:(x-m)/sd,model:pnorm((x-m)/sd),...(!model?{actual:count(data,v=>v<=x)}:{})}))
+  return simple('normal',title,caption,[unit,'Model at or below',...(model?[]:['Sample count','Sample share'])],
+   cut.map(t=>[t.x,percent(t.model),...(model?[]:[t.actual,percent(t.actual/data.length)])]),{m,sd,cut,unit,scale,n:data.length})
+ }
+ function intervals(title,caption,labels,centers,widths,scale,unit,digits=2){
+  return simple('intervals',title,caption,['Label','Low','Average','High','± amount'],
+   labels.map((l,j)=>[l,...[centers[j]-widths[j],centers[j],centers[j]+widths[j],widths[j]].map(x=>fmt(x,digits))]),
+   {labels,centers,widths,scale,unit,digits})
+ }
+ function groups(title,caption,labels,keys,data,unit,scale,n){
+  const gaps=data.map(a=>a[1]-a[0]),dp=n?2:0
+  return simple('groups',title,caption,['Group',...keys,'Gap',...(n?keys.map(k=>'Students · '+k):[])],
+   labels.map((l,j)=>[l,...data[j].map(v=>fmt(v,dp)),delta(gaps[j],dp),...(n?n[j]:[])]),
+   {labels,keys,data,unit,scale,gaps,dp})
+ }
+ function lines(title,caption,labels,x,data,unit,scale,base=false){
+  return simple('lines',title,caption,['Line',...x],labels.map((k,j)=>[k,...data[j].map(v=>String(v))]),{labels,x,data,unit,scale,base})
+ }
+ function fit(pairs){
+  const x=pairs.map(p=>p.x),y=pairs.map(p=>p.y),mx=mean(x),my=mean(y)
+  const sxy=sum(pairs.map(p=>(p.x-mx)*(p.y-my)))
+  const sxx=sum(x.map(v=>(v-mx)**2)),syy=sum(y.map(v=>(v-my)**2))
+  const slope=sxy/sxx
+  return {slope,intercept:my-mx*slope,r:sxy/Math.sqrt(sxx*syy),n:pairs.length,lo:Math.min(...x),hi:Math.max(...x)}
+ }
+ function scatter(title,caption,data,focus,x,y,xScale,yScale,predict=false){
+  const line=predict?fit(data):null
+  const reads=predict?focus.map(x=>({x,y:line.intercept+line.slope*x})):focus.map(id=>data.find(p=>p.id===id))
+  return simple('scatter',title,caption,[predict?'Source':data.length<15?'Runner':'Student',x,y],[
+   ...(predict?reads.map(p=>['Line',p.x,fmt(p.y)]):[]),
+   ...data.map(p=>[p.id,p.x,p.y])],{data,reads,x,y,xScale,yScale,line})
+ }
+ function matrix(title,caption,labels,entries){
+  return simple('matrix',title,caption,['Pair','Correlation','Students'],
+   entries.map(([a,b,r,n])=>[labels[a]+' & '+labels[b],delta(r),n]),{labels,entries})
+ }
+ // The same Gaussian smoothing and automatic bandwidth as the Studio
+ // example. Compute each shaded share from the model, independently of the
+ // finite steps used to draw its curve.
+ function smooth(sample){
+  const a=sample.slice().sort((x,y)=>x-y),n=a.length
+  function quantile(q){
+   const x=q*(n-1),lo=Math.floor(x)
+   return a[lo]+(x-lo)*(a[Math.ceil(x)]-a[lo])
+  }
+  const h=.9*Math.min(sdSample(a),(quantile(.75)-quantile(.25))/1.34)*n**(-.2)
+  const density=t=>mean(a.map(v=>Math.exp(-.5*((t-v)/h)**2)))/(h*Math.sqrt(2*Math.PI))
+  const share=(left,right)=>mean(a.map(v=>pnorm((right-v)/h)-pnorm((left-v)/h)))
+  return {h,density,share,median:quantile(.5),range:[a[0],a[n-1]]}
+ }
+ const years=['First-year','Sophomore','Junior','Senior']
+ const methods=['Cramming','Mixed','Spaced']
+ const places=['On campus','Off campus']
+ const times=values(rows,'screen_hours'),scores=values(rows,'exam_score')
+ const byPlace=places.map(l=>values(rows.filter(r=>r.residence===l),'sleep_hours'))
+ const byMethod=methods.map(l=>rows.filter(r=>r.study_method===l))
+ const weeks=['stress_wk1','stress_wk6','stress_wk12']
+ const weeksComplete=rows.filter(r=>weeks.every(k=>Number.isFinite(r[k])))
+ const scatterRows=rows.filter(r=>r.residence===places[0]&&Number.isFinite(r.sleep_hours)&&Number.isFinite(r.gpa))
+  .map(r=>({id:r.student_id,x:r.sleep_hours,y:r.gpa}))
+ const fitted=fit(scatterRows)
+ const guides=[]
+ {
+ const totals=years.map(k=>count(rows,r=>r.class_year===k))
+ const plot=bars('Students by class year','A taller bar means more students. Find each group’s name below its bar.',years,totals,'Students',ticks(15,5),{label:'Class year'})
+ const labels=['Walk','Bus','Car','Bike'],values=[7,12,8,3]
+ guides.push({
+  id:'frequency',book:'1.3',type:'Bar chart',topic:'Class year',
+  studio:'In Explain, open the First-year list and choose Sophomore. How many students is that? What share of the class?',
+  title:'How many students are in each year?',
+  tags:'bar graph number categories categorical frequency table most least proportion how many students class class year counts compare bars totals percent percentage amount',
+  intro:'Each of the 163 students belongs to one year of college. The number above a bar tells you how many students are in that group.',
+  prompt:'Choose Sophomore to read the tallest bar.',again:'Compare another year or move on.',
+  options:years,plot,
+  observe:i=>[totals[i]+' of '+rows.length+' students',
+   'That’s '+percent(totals[i]/rows.length)+' of the students. '+[
+    'There are 7 fewer first-year students than sophomores.',
+    'Sophomores are the largest group, but they still make up less than half the students.',
+    'The junior and senior bars end at the same height. They each count 33 students.',
+    'Seniors make up about one fifth of the group. Juniors have the same count.'
+   ][i]],
+  how:['A count is also called a *frequency*. To turn a count into a percentage, divide by the total, then multiply by 100. For sophomores, 52 ÷ 163 × 100 is about 32%.',
+   'Each student was counted once. Together the four counts add up to 163. A different set of students could give a different picture.'],
+  task:{
+   title:'Which two bars add up to 10 students?',
+   intro:'A different class counted how 30 students got to school. Each student chose one travel method.',
+   prompt:'Choose two bars that total 10 students.',
+   plot:bars('How students arrived','Each student appears in just one bar.',labels,values,'Students',ticks(3,5),{label:'Travel'}),
+   options:labels,target:[0,3],
+   total:values,hint:'Bike has 3 students. What must you add to 3 to reach 10?',
+   miss:['','Bus alone has 12. That’s already more than 10.','Car has 8. You’d need 2 more, and no bar has 2.',''],
+   result:'7 walked and 3 biked. The combined count is 7 + 3 = 10 students, or one third of the 30.'
+  },
+  check:{scene:'In a group of 40 students, 12 chose the bus.',question:'What does the bus bar mean on a chart labeled “Students”?',
+   choices:[['12% rode the bus.','The label asks for people. To get a percentage, use 12 out of 40, which is 30%.'],
+    ['12 students rode the bus.','The bar counts people. The total of 40 is useful if you want to turn the count into a share.'],
+    ['There were 12 buses.','The chart counted the students who chose each travel method. There is no count of vehicles.']],key:1},
+  selfCheck:'Could a classmate tell which group you counted and how many students were in the whole class?',
+  reflect:['Use one class year to explain what bar height means. Include the total number of students.','The bar for … shows … out of …','The sophomore bar is tallest. It counts 52 of the 163 students, so sophomores are the largest group here.']
+ })
+}
+{
+ function slices(title,caption,labels,data,ring){
+  const n=sum(data),shares=data.map(v=>v/n)
+  return simple('donut',title,caption,[ring?'Year':'Club','Students','Share'],
+   labels.map((l,j)=>[l,data[j],percent(shares[j],ring?1:0)]),{labels,data,n,shares,ring})
+ }
+ const vals=years.map(y=>count(rows,r=>r.class_year===y))
+ const plot=slices('Share of the class','A full turn means 100%. The hole in the center leaves each slice’s share unchanged.',years,vals,true)
+ const clubs=['Art','Chess','Music','Drama']
+ guides.push({
+  id:'donut',book:'1.3',type:'Pie and donut charts',topic:'Class year',
+  studio:'In Explain, choose Junior and then Senior from the list. Do the two counts match?',
+  title:'What fraction of the class is in each slice?',
+  tags:'pie chart doughnut donut circle chart sectors angle round slices share whole percent percentages area size most fraction',
+  intro:'The whole ring represents all 163 students. Each slice is one class year. A larger turn around the circle means a larger share.',
+  prompt:'Choose Junior. Find the other slice of the same size.',again:'Compare another slice or move on.',
+  options:years,plot,
+  observe:i=>[years[i]+' · '+percent(plot.shares[i]),
+   vals[i]+' of '+plot.n+' students are in this slice. '+[
+    'A quarter turn is 25%. This slice is a little larger.',
+    'This is the largest slice, close to a third of the circle. More than half the students are in the other years combined.',
+    'The Senior slice makes the same turn. Equal shares of the same class mean equal counts.',
+    'Junior and Senior each count 33. Together they account for 66 out of 163 students.'][i]],
+  how:['In a *pie chart*, the slices meet at the center. In a *donut chart*, we cut out the middle. Compare how far each slice turns around the center.',
+   'For Junior, 33 ÷ 163 × 100 gives about 20.2%. The four rounded percentages add to 99.9%. All 163 students are counted once.'],
+  task:{
+   title:'Which club has 5 members?',
+   intro:'Each of 20 students joined one club. Five of the 20 make up a quarter of the group.',
+   prompt:'Choose the slice for 5 of 20 members, or one quarter.',
+   plot:slices('Club membership','The pie represents 20 students. Each percentage is a share of those 20.',clubs,[10,5,3,2],false),
+   options:clubs,target:[1],
+   hint:'One quarter is 25%. Look for the slice that takes a right-angle turn at the center.',
+   miss:['Art covers half the circle. Half of 20 is 10 members.','','Music takes 15% of the pie. That is 3 members. Look for a larger slice.','Drama takes just 10% of the pie, or 2 members. Look for a larger slice.'],
+   result:'Chess fills 25% of the pie. Dividing 20 students into four equal parts gives 5 students in each part.'
+  },
+  check:{scene:'Half of a class of 20 and half of a class of 60 walked to school. Each class has its own pie chart.',question:'How do the walking slices compare?',
+   choices:[['The shares match. The larger class has more walkers.','A half turn means half of each class. That is 10 walkers in one class and 30 in the other.'],
+    ['The same number walked in both classes.','The same share can stand for different counts. Take half of 20, then half of 60.'],
+    ['Walking fills more of the larger class’s circle.','The slices show shares. Each class has exactly half of its own circle for walking.']],key:0},
+  selfCheck:'Did you explain why the size of the whole class matters when you turn a share into a count?',
+  reflect:['Explain why the Junior and Senior slices match. Would the same share in another class have to mean the same count?','The slices match because … In a larger class …','Junior and Senior each have 33 of the same 163 students. Each slice takes about a fifth of this circle. A fifth of a larger class could represent more people.']
+ })
+}
+{
+ const widths=[1,2]
+ const lo=2,wide=widths.at(-1),span=wide*(1+Math.floor((Math.max(...times)-lo)/wide))
+ const plots=widths.map(w=>{
+  const data=bucket(times,lo,w,span/w)
+  const k=(4-lo)/w
+  return histogram('Daily screen time','The bars touch because the hours run continuously. Each bar includes its left edge and stops just before its right edge.',data,lo,w,
+   ticks(15,5),'Hours per day',{highlight:k})
+ })
+ const spans=['0 to under 10','10 to under 20','20 to under 30','30 to under 40']
+ guides.push({
+  id:'screen',book:'2.2',topic:'Screen time',type:'Histogram',
+  studio:'In Explain, choose 2 h instead of 1 h. Does the bar starting at 4 now count 33 + 25 students?',
+  title:'What changes when I make the bars wider?',
+  tags:'histogram bins binning hours time spread center centre descriptive statistics range value number interval data distribution wide screen tail shape frequency how many continuous',
+  intro:'Each bar counts students in a range of hours. Of 163 students, 162 gave a screen time. Follow the bar that starts at 4 hours.',
+  prompt:'Choose 2 hours. Watch the bar starting at 4.',again:'Try the other width or move on.',
+  options:['1 hour','2 hours'],initial:0,plot:plots[0],variants:plots,
+  observe:i=>{
+   const a=plots[i],n=a.data[a.highlight]
+   return [n+' students · 4 to under '+(4+widths[i])+' hours',[
+    '33 students logged at least 4 but less than 5 hours. The next bar counts another 25.',
+    'The new bar joins two counts, 33 + 25 = 58. All 162 students are still here. A wider bar hides how many fell in each hour.'
+   ][i]]
+  },
+  how:['A histogram divides a number line into ranges called *bins*. Here, exactly 5 hours goes in the bar starting at 5 when the bins are one hour wide.',
+   'One student left screen time blank. At every width, the bars count the same 162 responses. The bottom and side scales stay the same so you can see the bars change.'],
+  task:{
+   title:'Where does a 20-minute trip go?',
+   intro:'A different class recorded travel times. One student took exactly 20 minutes. On this chart, a bar includes its starting time.',
+   prompt:'Choose the bar for a 20-minute trip.',
+   plot:histogram('Time to school','Start at the left edge of each bar. Stop just before the right edge.',[3,9,6,2],0,10,ticks(3,4),'Minutes'),
+   options:spans,target:[2],
+   hint:'Read the minutes along the bottom. At a shared edge, choose the bar that starts there.',
+   miss:['The first bar stops before 10 minutes.','This bar ends just before 20. Which bar begins at 20?','','The last bar starts at 30, which is later than 20.'],
+   result:'The bar from 20 to under 30 includes 20. It counts six students in all. We cannot tell how many of them took exactly 20 minutes.'
+  },
+  check:{scene:'The first bar covers 0 to under 10 minutes and counts 3 students. The next covers 10 to under 20 and counts 9.',question:'If you join those two bars, how many students does the new bar count?',
+   choices:[['6','Six is the average of the two counts. The new bar needs to include everyone from both ranges.'],
+    ['20','Twenty marks the end of a time range. Look at the two counts.'],
+    ['12','The ranges do not overlap. Each student belongs to one of them, so the combined count is 3 + 9.']],key:2},
+  selfCheck:'Did you say which two counts combine and what happens to the total number of students?',
+  reflect:['Explain why a taller bar can appear when you widen a range, even with the same students.','When the range starts at 4 hours and widens …','The 4 to under 5 bar counts 33 students. Widening it to 4 to under 6 includes 25 more from the next bar. All the bars together still count 162 students.']
+ })
+}
+{
+ function box(title,unit,data,scale,example=false){
+  const a=data.slice().sort((a,b)=>a-b)
+  const q=p=>{
+   const r=(a.length-1)*p,j=Math.floor(r)
+   return Number((a[j]+(r-j)*(a[Math.ceil(r)]-a[j])).toFixed(5))
+  }
+  const q1=q(.25),mid=q(.5),q3=q(.75),span=1.5*(q3-q1)
+  const inside=a.filter(x=>x>=q1-span&&x<=q3+span)
+  const outside=a.filter(x=>x<q1-span||x>q3+span)
+  const parts=[inside[0],q1,mid,q3,inside.at(-1)]
+  return simple('box',title,'The line inside the box marks the middle value when you put the responses in order. Read its position on the scale below.',
+   ['Part',unit],[...['Left whisker','Left edge','Median','Right edge','Right whisker'].map((k,i)=>[k,parts[i]]),...outside.map(x=>['Separate dot',x])],
+   {parts,outside,unit,scale,example,...(!example?{ordered:a}:{})})
+ }
+ const plot=box('Daily screen time','Hours per day',times,ticks(2,9),true)
+ const second=box('Daily reading','Minutes',[5,8,10,12,14,17,20,26,30],ticks(5,7))
+ guides.push({
+  id:'box',book:'2.4',topic:'Screen time',type:'Box plot',
+  studio:'In Explain, follow the edges of the box down to the dots. How many students fall in that band?',
+  title:'How do I find the middle value?',
+  tags:'median mean middle half typical box and whisker plot boxplot outlier unusual spread quartiles lower upper quartile interquartile range IQR distribution center centre skew screen time',
+  intro:'Imagine lining up the 162 screen times from shortest to longest. The box covers the middle half. Separate dots mark unusually long times to check.',
+  prompt:'Choose Median to see the middle of the ordered times.',again:'Explore another part or move on.',
+  options:['Median','Box','Whiskers','Separate dots'],plot,
+  observe:i=>[
+   ['Median · 5.2 hours','Box · 4.15 to 7 hours','Whiskers · 2.1 and 11.1 hours','Four responses stand apart'][i],
+   ['At least half the times are 5.2 hours or less, and at least half are 5.2 or more. The middle value can sit off-center in the box.',
+    'The box covers the middle half of the ordered times, from the lower to the upper quarter mark. Tied times can sit at the edges.',
+    'The thin lines stretch to the outermost recorded times within the usual cutoff. A few longer times appear as separate dots.',
+    'Two students reported 11.8 hours, and two reported 14. The dots stack when times match. An unusual value is worth checking before deciding what to do with it.'][i]],
+  how:['For 162 responses, the *median* is halfway between the 81st and 82nd ordered values. The quarter marks, or quartiles, bound a box 7 − 4.15 = 2.85 hours wide.',
+   'Here we flag times more than 1.5 box widths past either edge. The upper cutoff is about 11.28 hours. The right whisker ends at 11.1, the largest time still within that cutoff.'],
+  task:{
+   title:'What is the median reading time?',
+   intro:'Nine readers logged their time. Which value is fifth when the nine times are put in order?',
+   prompt:'Choose the value at the line inside the box.',
+   plot:second,options:['10 minutes','14 minutes','20 minutes'],target:[1],
+   hint:'Ignore the two edges of the box for a moment. Trace the line inside it down to the time scale.',
+   miss:['10 marks the left edge. About a quarter of the way through the list, you are still short of the middle.','','20 marks the right edge. Go back to the line inside the box.'],
+   result:'The line marks 14 minutes. Four times come before it and four after it. The median splits the ordered list in half. It can sit off-center in the box.'
+  },
+  check:{scene:'A box plot of screen times shows a separate dot at 14 hours.',question:'What does that dot mean?',
+   choices:[['The student must have mistyped the time.','The value is unusual, but the plot cannot say whether it was a mistake.'],
+    ['The time is far beyond the box and is worth checking.','A box plot flags unusual values using a distance rule. We need more context before removing any value.'],
+    ['The time was left out of the chart.','The dot represents a recorded time. It was shown separately because it lies beyond the whisker.']],key:1},
+  selfCheck:'Did you distinguish the line for the middle value from the two edges around the middle half?',
+  reflect:['Point out the median and the edges of the screen-time box. Explain how they differ.','The line at … marks … The box runs from … to …','The line at 5.2 hours marks the middle response position. The box runs from 4.15 to 7 hours and covers the middle half of the ordered times.']
+ })
+}
+{
+ const items=['Belonging','Support','Workload','Facilities','Recommend']
+ const tally=survey.map(col=>[1,2,3,4,5].map(t=>count(col,v=>v===t)))
+ const plot=ratings('Student survey','Each strip is one question. The numbers name the ratings. The line under each strip marks the share of 4s and 5s.',items,tally)
+ const labs=['Lunch','Clubs','Library']
+ guides.push({
+  id:'ratings',book:'1.3',topic:'Student survey',type:'Stacked percentages',
+  studio:'In Explain, choose Q2 support. Compare Response 4 and Response 5. Do they account for over half the answers?',
+  title:'Which survey item has the largest share of high ratings?',
+  tags:'survey likert satisfaction responses ratings rating questions opinions categories proportions percent percentages agree strongly disagree stacked bar charts counts compare scales attitude',
+  intro:'Students gave ratings from 1 to 5. Count 4 and 5 as high ratings. A longer combined section on the right means a larger share.',
+  prompt:'Choose Support to combine its 4s and 5s.',again:'Compare another item or move on.',
+  options:items,plot,
+  observe:i=>[percent(plot.high[i])+' rated '+items[i]+' a 4 or 5',
+   tally[i][3]+' chose 4 and '+tally[i][4]+' chose 5. That is '+(tally[i][3]+tally[i][4])+' of '+plot.n[i]+' answers. '+[
+    'Support has an even larger share.',
+    'This is the largest share of high ratings across these five questions.',
+    'We need the wording of the question to know what a high workload rating means.',
+    'Two students skipped this item. We leave them out of this percentage.',
+    'Just over half chose 4 or 5.'
+   ][i]],
+  how:['A *stacked percentage bar* puts the rating groups end to end. Strip lengths match because each uses its own total. For Facilities, 70 ÷ 161 × 100 gives about 43.5%.',
+   'Ordered choices like these are often called Likert-type ratings. Look at the wording before treating a high rating as good news. A skipped answer is separate from a rating of 1.'],
+  task:{
+   title:'Which item has the largest share of 4s and 5s?',
+   intro:'Students rated school services from 1 to 5. Lunch and Clubs each received 20 answers. Library received 10.',
+   prompt:'Choose the strip where 4 and 5 together take up the most space.',
+   plot:ratings('School survey','The line under each strip marks the combined width of 4 and 5.',labs,[[1,3,4,4,8],[2,3,7,1,7],[0,1,1,7,1]]),
+   options:labs,target:[2],hint:'On the right of each strip, find the two high ratings. Which pair reaches farthest to the left?',
+   miss:['Lunch has 12 high ratings out of 20, or 60%. Compare that share with the shorter survey of 10 people.',
+    'Clubs has 8 high ratings out of 20, or 40%. Another item has 8 out of only 10.',''],
+   result:'Library has 8 out of 10, or 80%. Lunch has more high ratings in total, but 12 out of 20 is just 60%.'
+  },
+  check:{scene:'Both strips reach 100%. One question received 19 answers and another received 35.',question:'What can you tell from the equal overall lengths?',
+   choices:[['Each strip represents all the answers to its own question.','Each question supplies its own total. Both strips can reach 100% with different numbers of answers.'],
+    ['The same number answered each question.','The totals are 19 and 35. The lengths use percentages, so they can match even when counts differ.'],
+    ['Everyone chose the highest rating.','The full length includes every rating from 1 through 5. Only the final section counts 5s.']],key:0},
+  selfCheck:'Did you add the 4s and 5s and use the number who answered that question as your total?',
+  reflect:['Use the Support strip to explain how you read a share. Say which ratings and which total you used.','I combined … out of … answers. That means …','For Support, 61 students chose 4 and 45 chose 5. That makes 106 of the 163 answers, about 65%.']
+ })
+}
+{
+ const marks=[50,67,80]
+ const plot=normal('Exam scores','The shaded area shows the share at or below the marked score in a smooth model. The whole area represents 100%.',scores,marks,'Exam score (points)',ticks(20,5,20))
+ const labels=['16 minutes','20 minutes','24 minutes']
+ guides.push({
+  id:'normal',book:'6.1',topic:'Exam scores',type:'Bell curve',
+  studio:'In Explain, leave the score at 80 and choose Percentile. Then choose Compare to check the sample.',
+  title:'Where does a score sit on a bell curve?',
+  tags:'normal distribution z-score z score sd bell curve percentile area below up to shape rank scores exam scores how many model probability',
+  intro:'The curve is a smooth estimate of how scores might spread out. The score you choose is the cutoff. Watch the area to its left.',
+  prompt:'Choose 80 points. Watch the shaded area grow.',again:'Try another score or move on.',
+  options:marks.map(x=>x+' points'),initial:1,plot,
+  observe:i=>{
+   const t=plot.cut[i]
+   return [percent(t.model)+' at or below '+t.x+' in the model',
+    'Among these students, '+t.actual+' of '+scores.length+' scores ('+percent(t.actual/scores.length)+') were at or below '+t.x+'. '+[
+     'Only a small share falls this far below the average.',
+     '67 is near the average, so the model splits almost in half.',
+     'A score of 80 sits above the average. The smaller unshaded tail represents scores over 80.'
+    ][i]]
+  },
+  how:['A *normal model* uses the average (66.9 points) and a measure of spread called the standard deviation (11.5 points). A z-score counts how many of those steps a score is from the average. For 80, that is (80 − 66.9) ÷ 11.5 ≈ 1.14.',
+   'The area gives a percentile in the model. About 87% of modeled scores are at or below 80. The recorded scores include ties and may differ from the model.'],
+  task:{
+   title:'Can you shade about half the curve?',
+   intro:'A bus trip takes 20 minutes on average. This smooth model is symmetric, so its left and right halves match.',
+   prompt:'Choose the cutoff with about half the area to its left.',
+   plot:normal('Travel time','Read the area to the left of a cutoff. The dashed marks show your choices.',[],[16,20,24],'Minutes',ticks(4,7,8),{center:20,spread:4}),
+   options:labels,target:[1],hint:'Look for the middle of the curve, where it reaches its peak.',
+   miss:['About 16% of the area lies left of 16. Move the cutoff toward the middle.','','At 24 minutes the shaded area covers about 84%. Try moving left.'],
+   result:'20 minutes is at the center. The two sides mirror each other, so the area on each side is 50%.'
+  },
+  check:{scene:'A bell curve shows exam scores. The area to the left of 80 is about 87% of the whole.',question:'Which statement matches the shaded area?',
+   choices:[['87% scored exactly 80.','A wide region covers many possible scores. The cutoff is just its edge.'],
+    ['The model puts about 87% of scores at or below 80.','The area adds up all the scores on that side of the cutoff. About 13% lie above it.'],
+    ['The average score is 87 points.','A percentage describes part of the area. Read the average in points at the center of this symmetric curve.']],key:1},
+  selfCheck:'Did you say “at or below” and distinguish the smooth estimate from the actual count?',
+  reflect:['Use the cutoff at 80 to tell a classmate what the area means and why the count in the sample can differ.','The shaded part estimates … In the sample …','The curve puts about 87% of scores at or below 80 points. Counting the actual scores gives 144 out of 163, about 88%. A smooth curve is an approximation.']
+ })
+}
+{
+ // A fixed subgroup keeps the first curve manageable. The follow-up uses
+ // a separate model with unequal widths so peak height alone is misleading.
+ const night=new Set(["S003", "S004", "S008", "S011", "S013", "S014", "S018", "S020", "S025", "S030", "S033", "S035", "S038", "S043", "S044", "S045", "S047", "S059", "S063", "S065", "S069", "S072", "S075", "S081", "S086", "S087", "S089", "S094", "S097", "S098", "S100", "S107", "S111", "S116", "S125", "S127", "S129", "S137", "S140", "S141", "S142", "S143", "S145", "S147", "S149", "S155", "S157", "S162", "S163"])
+ const sample=values(rows.filter(r=>night.has(r.student_id)),'screen_hours')
+ const model=smooth(sample)
+ function curve(title,caption,unit,scale,ranges,fn,share,sample){
+  const step=(scale.at(-1)-scale[0])/240
+  const points=ticks(step,241,scale[0]).map(x=>[x,fn(x)])
+  const labels=ranges.map(([a,b])=>a+' to '+b)
+  const shares=ranges.map(([a,b])=>share(a,b))
+  const counts=sample?ranges.map(([a,b])=>count(sample,v=>v>=a&&v<b)):null
+  const cells=labels.map((l,i)=>[l,percent(shares[i]),...(sample?[counts[i],percent(counts[i]/sample.length)]:[])])
+  return simple('curve',title,caption,[unit,'Curve estimate',...(sample?['Students','Observed share']:[])],
+   cells,{labels,scale,unit,ranges,points,shares,counts,n:sample?.length||0})
+ }
+ const plot=curve('Screen time for night owls','Height shows where times cluster. The area under the curve between two marks estimates the share in that range.','Hours per day',
+  ticks(2,9),[[4,6],[6,8],[8,10]],model.density,model.share,sample)
+ const practice=curve('Time waiting','The shaded bands are parts of one curve. Compare the space under the curve in each band.','Minutes',
+  [0,10,19,21,30,40],[[10,19],[19,21]],x=>Math.exp(-.5*((x-20)/5)**2)/(5*Math.sqrt(2*Math.PI)),(a,b)=>pnorm((b-20)/5)-pnorm((a-20)/5))
+ guides.push({
+  id:'density',book:'5.1',topic:'Screen time',type:'Density curve',
+  studio:'In Explain, open the Early bird list and choose Night owl. Look for the cluster near 5 hours.',
+  title:'How much of the curve falls in a range?',
+  tags:'density plot smooth distribution peaks curve smoothing area intervals groups heights concentration kernel kde relative frequencies night owl chronotype',
+  intro:'These 49 students called themselves night owls. The curve smooths their screen times into a hill. The whole area under it represents 100%.',
+  prompt:'Choose 4 to 6. Look at the area between those hours.',again:'Try another range or move on.',
+  options:plot.labels,plot,
+  observe:i=>['About '+percent(plot.shares[i])+' under the curve',
+   'From '+plot.ranges[i][0]+' to under '+plot.ranges[i][1]+' hours, we counted '+plot.counts[i]+' of 49 students ('+percent(plot.counts[i]/sample.length)+'). '+[
+    'Smoothing spreads each response a little to either side, so the shaded estimate can differ from the count.',
+    'This band has the same width as 4 to 6 but less area. The curve is lower across most of it.',
+    'Fewer times cluster this far to the right. The band under the curve is shallow here.'][i]],
+  how:['A *density curve* combines a small smooth bump for each response. More responses close together build a higher hill. A wider bump makes a smoother picture.',
+   'Read a share from the area over a range. A tall, narrow section can have less area than a lower, wider one. For a count, use the original values. Each range includes its start and leaves its end for the next range.'],
+  task:{
+   title:'Which shaded band covers more area?',
+   intro:'A model shows possible waiting times. One band is wide. The other is narrow and reaches the peak.',
+   prompt:'Choose the band with the larger share of waits.',
+   plot:practice,options:practice.labels,target:[0],
+   hint:'Compare the widths. One band spans 9 minutes and the other spans only 2.',
+   miss:['','That band reaches the peak. Its narrow width leaves it with only 16% of the area.'],
+   result:'From 10 to 19 minutes the area is about 40% of the whole. The taller band from 19 to 21 covers about 16%. Width matters as well as height.'
+  },
+  check:{scene:'A class of 30 and a class of 60 each have a density curve. The curve for the smaller class has a taller peak.',question:'What could explain the taller peak?',
+   choices:[['There must be more students in the class of 30.','Each curve represents 100% of its own class. Read the group sizes separately.'],
+    ['More than 100% of students were counted.','The total area is 100%. Height by itself is a different measurement.'],
+    ['The scores in the smaller class cluster more tightly.','Each curve has the same total area. A tighter cluster can make a taller, narrower peak.']],key:2},
+  selfCheck:'Did you explain how smoothing can move some of the area across a boundary?',
+  reflect:['Use the 4 to 6 hour band to explain how the curve and a count can give different answers.','The shaded area estimates … Counting the students gives …','The curve puts about 40% of screen times between 4 and 6 hours. Counting from 4 to under 6 gives 22 out of 49, about 45%. Smoothing spreads some of those times across the edges.']
+ })
+}
+
+ {
+ const means=byPlace.map(mean),gap=means[1]-means[0],n=byPlace.map(a=>a.length)
+ const plot=bars('Sleep by residence','Read the average at each bar top. The number of students is shown below each group name.',places,means,'Average hours',ticks(2,5),{n,display:means.map(v=>fmt(v)),label:'Residence'})
+ const labels=['Library','Home']
+ guides.push({
+  id:'independent',book:'10.1',topic:'Sleep by residence',type:'Two averages',
+  studio:'In Explain, choose Means. Find the two diamonds. How far apart are they in minutes?',
+  title:'Which group sleeps more on average?',
+  tags:'two bars groups averages group means different people independent samples t test Welch hours sleep residence bar chart category comparison',
+  intro:'Each bar shows a group’s average sleep time. That’s the number of hours each person would get if the group shared its sleep equally.',
+  prompt:'Choose Off campus. Compare the bar tops.',again:'Compare either group or move on.',
+  options:places,plot,
+  observe:i=>[fmt(means[i])+' hours · '+n[i]+' students',
+   (i?'The off-campus group has fewer students but a slightly higher average.':'The on-campus group has more students but a slightly lower average.')+
+   ' The gap is about '+fmt(gap)+' hours, or '+Math.round(gap*60)+' minutes.'],
+  how:['Add the hours in one group and divide by that group’s response count. The result is the group average, also called the *mean*. Each person contributes once. Two students gave no sleep value, leaving 161 responses.',
+   'No student is in both groups. If observations are independent, Welch’s t-test can help judge whether a gap like this would be surprising if the two larger groups averaged the same amount of sleep. The bars alone cannot tell us that living off campus causes more sleep.'],
+  task:{
+   title:'Which group spent longer reading on average?',
+   intro:'Students read either at the library or at home. The groups have different sizes.',
+   prompt:'Choose the group with the higher average time.',
+   plot:bars('Reading time','Height shows time. The label below each group gives the number of readers.',labels,[28,35],'Average minutes',ticks(10,5),{n:[40,12],label:'Location'}),
+   options:labels,target:[1],hint:'Look for the unit minutes. Compare the numbers at the bar tops.',
+   miss:['40 counts people in the library. Their average time was 28 minutes. Compare it with the other bar top.',''],
+   result:'The 12 readers at home averaged 35 minutes. That is 7 minutes more than the library group’s 28, even though fewer people read at home.'
+  },
+  check:{scene:'Off-campus students averaged 7.15 hours of sleep. On-campus students averaged 6.97.',question:'What can you conclude from these two bars?',
+   choices:[['Every off-campus student slept longer than every on-campus student.','The two averages hide individual sleep times. Students from different groups can have similar times.'],
+    ['Moving off campus gives a student 11 extra minutes of sleep.','We compared different people. They might differ in many ways besides where they live.'],
+    ['The off-campus group averaged about 11 more minutes in this sample.','The difference between the averages is about 0.18 hours. Multiplying by 60 gives about 11 minutes.']],key:2},
+  selfCheck:'Did you give the gap in hours or minutes and leave room for differences between individuals?',
+  reflect:['Describe the sleep gap and name one thing the two averages leave out.','In these groups, … On its own, the graph cannot tell me …','The off-campus students averaged about 11 more minutes of sleep. Those averages cannot tell me how much any particular student slept.']
+ })
+}
+{
+ const a=byPlace[0],m=mean(a),sd=sdSample(a),se=sd/Math.sqrt(a.length),ci=qt(.975,a.length-1)*se
+ const labels=['SD','SE','95% CI']
+ const plot=intervals('Sleep on campus','The ± sign means “plus or minus.” The number after it tells you how far the line reaches on each side of the average.',labels,[m,m,m],[sd,se,ci],ticks(1,5,5),'Hours of sleep')
+ const names=['Morning','Noon','Evening']
+ guides.push({
+  id:'errors',book:'8.2',topic:'Sleep by residence',type:'Error bars',
+  studio:'In Explain, choose Std. dev. and then Std. error. Watch the line shrink. Does the average move?',
+  title:'Why are some error bars longer?',
+  tags:'whiskers uncertainty precision estimate confidence interval intervals bars error lines ends short long average mean variation standard deviation standard error SD SE CI 95%',
+  intro:'All three dots mark the same average for 94 students living on campus. SD describes differences between people. SE estimates how much the average would vary from sample to sample.',
+  prompt:'Choose SD to see how much individual sleep times vary.',again:'Compare another line or move on.',
+  options:labels,definitions:['Standard deviation','Standard error','95% confidence interval'],plot,
+  observe:i=>[
+   ['SD · Spread of individual values','SE · Uncertainty in the average','95% CI · A range for the average'][i],
+   ['One standard deviation reaches about '+fmt(sd)+' hours each way. The SE line is shorter because high and low values tend to balance out in an average.',
+    'Imagine choosing many random groups of 94 students. We estimate that their averages would vary around the overall average by about '+fmt(se)+' hours.',
+    'With a random sample of independent responses, '+fmt(m-ci)+' to '+fmt(m+ci)+' hours is a plausible range for the campus average. We calculate both ends before rounding the numbers on the chart.'][i]],
+  how:['Read the key first. A *standard deviation* (SD) measures how much individual times vary around their average. Divide it by the square root of 94 to get the *standard error* (SE) of the average. Both use hours.',
+   'For this 95% interval, go about 1.99 standard errors each way from the average. With repeated random samples and suitable assumptions, about 95% of intervals built this way would contain the population average.'],
+  task:{
+   title:'Which average trip time is most precise?',
+   intro:'Each line shows a 95% confidence interval, a range of plausible average trip times. A narrower range means a more precise estimate.',
+   prompt:'Choose the time of day with the narrowest range.',
+   plot:intervals('Trip estimates · 95% intervals','Compare the distance between the two ends of each line.',names,[18,21,16],[4,3,1],ticks(4,5,12),'Minutes',0),
+   options:names,target:[2],hint:'Compare the full widths. The position of the dot only tells you the average time.',
+   miss:['Morning spans 14 to 22 minutes. Its width is 8 minutes. Another range is narrower.','Noon spans 18 to 24, a width of 6 minutes. Look for ends closer together.',''],
+   result:'Evening runs from 15 to 17 minutes. At 2 minutes wide it is the narrowest 95% interval. The average is estimated most precisely here.'
+  },
+  check:{scene:'A caption reads “average sleep, with 95% confidence intervals.”',question:'What do the lines help you judge?',
+   choices:[['How precisely we estimated the average for the whole group we want to learn about.','At this confidence level, a narrower interval gives a more precise estimate under the model.'],
+    ['Where exactly 95% of individual sleep times fall.','This interval concerns a group average. Individual times can extend well outside it.'],
+    ['The shortest and longest sleep times recorded.','The endpoints were calculated from the estimate and its uncertainty. To see extremes, look for the individual values.']],key:0},
+  selfCheck:'Did you say which line describes people and which describes how much an average can vary?',
+  reflect:['Explain why the SD line is longer than the SE line for these 94 students.','The SD line describes … The SE line describes …','The SD of 1.14 hours describes how much individual sleep times vary. High and low times can balance out across 94 responses. The SE of 0.12 hours measures how much the average could vary across samples.']
+ })
+}
+{
+ const shown=[rows[0],rows[1],rows[3]]
+ const labs=shown.map(r=>r.student_id),tracks=shown.map(r=>[r.stress_wk1,r.stress_wk6])
+ const plot=lines('Three students · two visits','Follow the same student from left to right. A higher score means more stress.',labs,['Week 1','Week 6'],tracks,'Stress score',ticks(2,6))
+ const people=['Ari','Jo','Sam']
+ guides.push({
+  id:'paired',book:'10.4',topic:'Weekly stress',type:'Paired lines',
+  studio:'In Explain, choose Row 4 (S004). By how much did stress change from week 1 to week 6?',
+  title:'Whose stress went down?',
+  tags:'before and after same students connected lines change matched pairs paired samples dependent t test stress weeks pre post paired difference slope',
+  intro:'Each line connects two scores from one student. Higher scores mean more stress. The codes identify the students. Follow one line at a time.',
+  prompt:'Choose S004 and follow the line to week 6.',again:'Follow another student or move on.',
+  options:labs,plot,
+  observe:i=>{
+   const [start,end]=tracks[i],change=end-start
+   return [labs[i]+' · '+start+' to '+end,'Stress went '+(change>0?'up':'down')+' by '+fixed(change,1)+' points. Subtract the start from the end, '+end+' − '+start+' = '+fmt(change,1)+'. '+(change<0?'The minus sign means a decrease.':'A positive change means an increase.')]
+  },
+  how:['A *pair* is two linked measurements. Of 163 students, 162 had both scores for weeks 1 and 6. We show three of those pairs so you can trace the lines.',
+   'A paired t-test asks how surprising the changes would be if the average change in the larger group were zero. Always check the subtraction order. Using start minus end flips every sign.'],
+  task:{
+   title:'Who improved the most?',
+   intro:'Three students took a quiz twice. A higher score is better. Compare how many points each person gained.',
+   prompt:'Choose the student with the largest gain.',
+   plot:lines('Quiz scores','Compare the rise along each line with its own starting point.',people,['First quiz','Second quiz'],[[3,7],[8,9],[7,5]],'Points',ticks(2,6)),
+   options:people,target:[0],hint:'For each student, take the second score and subtract the first. Look for the largest positive answer.',
+   miss:['','Jo finished highest, but went from 8 to 9. That is a gain of just 1.','Sam went from 7 to 5, a drop of 2 points. Look for a line that rises.'],
+   result:'Ari rose from 3 to 7, a gain of 4 points. Jo gained 1 point and Sam lost 2. The highest final score and the biggest gain belong to different students.'
+  },
+  check:{scene:'A class takes a survey twice. You have two lists of scores, each with 18 names.',question:'What must you check before drawing a line for each person?',
+   choices:[['Both lists have 18 scores.','Equal sizes are possible even if different people responded. Check who gave each answer.'],
+    ['You can match each person’s first answer to their own second answer.','The connection means the two observations belong together. A stable student code can show that link.'],
+    ['The two lists have the same average.','The averages can change. What matters is whose two scores you connect.']],key:1},
+  selfCheck:'Did you follow the same person, name both weeks and say what the change meant?',
+  reflect:['Use one student’s two stress scores to explain what the direction of a line means.','For … the line goes … because …','For S004, the line slopes down from 6.3 to 4.1. This student’s stress score dropped by 2.2 points.']
+ })
+}
+{
+ const people=[rows[0],rows[1],rows[3]]
+ const avg=weeks.map(k=>Number(mean(values(weeksComplete,k)).toFixed(2)))
+ const labels=['Average',...people.map(r=>r.student_id)]
+ const plot=lines('Stress over three visits','The dark line tracks the same 158 students’ average. Choose a student to add their own line.',labels,['Week 1','Week 6','Week 12'],
+  [avg,...people.map(r=>weeks.map(k=>r[k]))],'Stress score',ticks(2,6),true)
+ const tracks=['Team average','Lee','Noa','Kit']
+ guides.push({
+  id:'repeated',book:'repeated',topic:'Weekly stress',type:'Repeated measurements',
+  studio:'In Explain, follow Row 1 (S001) from week 6 to week 12. Which way does the group mean go?',
+  title:'Does everyone follow the average?',
+  tags:'lines line chart trend over time change repeated measures ANOVA differences matched same people before and after within stress week visits times',
+  intro:'The same students reported their stress in weeks 1, 6 and 12. The group average went up each time. Higher scores mean more stress.',
+  prompt:'Choose S001. Compare the last two points on each line.',again:'Compare another line or move on.',
+  options:labels,initial:0,plot,
+  observe:i=>[
+   ['The average rises twice','S001 goes up, then down','S002 rises at both steps','S004 goes down, then up'][i],
+   ['The averages move from '+avg[0]+' to '+avg[1]+' to '+avg[2]+'. Each point summarizes 158 people.',
+    'From week 6 to week 12, this student’s score falls from 9 to 4.3 while the average rises. One line can hide very different paths.',
+    'This student goes from 2.2 to 4.3 to 7. Both steps rise, just as the group average does.',
+    'This student starts at 6.3, dips to 4.1 and ends at 5.8. The group average goes up at both steps.'][i]],
+  how:['Five students were missing at least one score. Using the same 158 complete records each time keeps the group from changing. The lines connect recorded visits. They leave out what happened between visits.',
+   'A *repeated measures ANOVA* checks for evidence that the average differs across times. It accounts for multiple scores from each person.'],
+  task:{
+   title:'Whose lap count fell in the last round?',
+   intro:'The three runners averaged 5 laps in round 2 and 6 laps in round 3. Look for a runner who went the other way.',
+   prompt:'Choose the person whose line goes down from round 2 to round 3.',
+   plot:lines('Laps per round','The solid line shows the average of all three runners. Follow the dashed lines for individual runners.',tracks,['Round 1','Round 2','Round 3'],[[4,5,6],[7,3,5],[3,8,4],[2,4,9]],'Laps',ticks(2,6)),
+   options:tracks,target:[2],hint:'Compare only the middle and right points. Look for a smaller number at the right.',
+   miss:['The team average rises from 5 to 6. Find the person moving the other way.','Lee drops on the first step, then increases from 3 to 5.','','Kit’s last step goes from 4 to 9 laps. Look for a drop.'],
+   result:'Noa drops from 8 to 4 laps while the team average rises from 5 to 6. Individual paths can move in opposite directions.'
+  },
+  check:{scene:'A class average rises each month. In March, five students with low scores leave the class.',question:'Which comparison would tell you whether the students who stayed improved?',
+   choices:[['Compare the whole class average before and after March.','A higher average could also result from a change in who is present.'],
+    ['Compare the students who left with those who stayed.','This compares two groups of people. To check improvement, follow each student who stayed.'],
+    ['Compare each remaining student’s score with their own earlier score.','Tracking the same people helps separate changes in their scores from changes in membership.']],key:2},
+  selfCheck:'Did you compare the same two weeks for one student and for the group as a whole?',
+  reflect:['Use one student and the class average to explain why a rising line can hide a drop.','From week … to week … the average … while …','From week 6 to week 12 the average rose from 5.03 to 6.29. S001 moved the other way, from 9 to 4.3.']
+ })
+}
+{
+ const means=byMethod.map(a=>mean(values(a,'exam_score')))
+ const plot=bars('Exam scores by study method','Follow each bar up to its average score. The labels below give the number of students in each group.',methods,means,'Average points',ticks(20,5),
+  {n:byMethod.map(a=>a.length),display:means.map(n=>fmt(n))})
+ const labels=['Cards','Notes','Quiz']
+ guides.push({
+  id:'oneway',book:'13.1',topic:'Study method',type:'Three averages',
+  studio:'In Explain, compare the three diamonds. Can you find a Cramming score above the Spaced average?',
+  title:'How far apart are the highest and lowest averages?',
+  tags:'one way ANOVA analysis of variance bars group compare three several many means averages exam score study methods largest difference overall pairs highest lowest',
+  intro:'Each bar shows an average exam score. Some students studied all at once (Cramming), some spread it out (Spaced) and some did both (Mixed).',
+  prompt:'Choose Spaced. How far above Cramming is it?',again:'Compare another method or move on.',
+  options:methods,plot,
+  observe:i=>[methods[i]+' · '+fmt(means[i])+' points',
+   ['Cramming has the lowest average. Spaced is '+fmt(means[2]-means[0])+' points higher.',
+    'Mixed lies between the other two. Its group has the most students, but its average is in the middle.',
+    'Spaced has the highest average, '+fmt(means[2]-means[0])+' points above Cramming. Its group has the fewest students.'][i]],
+  how:['A *one-way ANOVA* compares averages across groups defined by one feature, here study method. It weighs the differences between groups against the variation among students within each group.',
+   'An overall test can give evidence that at least one population average differs. To identify particular pairs, use follow-up comparisons. The bar heights alone cannot show that a method caused higher scores.'],
+  task:{
+   title:'Which pair has the smallest gap?',
+   intro:'Another class tried three review activities. Their averages are shown in quiz points.',
+   prompt:'Choose the two bars closest in height.',
+   plot:bars('Review activity', 'Read the two averages first. Then subtract the smaller from the larger.',labels,[12,18,14],'Average points',ticks(5,5)),
+   options:labels,target:[0,2],hint:'Compare all three gaps, including the one between bars that are far apart on the page.',
+   miss:['','Notes is 4 points above Quiz and 6 above Cards. There is a smaller gap between two other bars.',''],
+   result:'Cards and Quiz differ by 14 − 12 = 2 points. Their bars are far apart on the page, but their heights are closest.'
+  },
+  check:{scene:'Three classes averaged 72, 72 and 80 points on a quiz.',question:'What would the three bars show?',
+   choices:[['The first two classes match and the third is higher.','The third average is 8 points higher than the other two. One average can differ even when the other two match.'],
+    ['Every pair of classes has different averages.','Compare the first two averages. Both are 72. Their bars would have exactly the same height.'],
+    ['The third class scored higher because of how they studied.','These numbers tell us how the classes scored. They give no information about why the classes differed.']],key:0},
+  selfCheck:'Did you give the gap in points and identify something the averages alone cannot tell you?',
+  reflect:['Compare the highest and lowest exam averages in points. What question about the students remains open?','The largest gap was between … I would still want to know …','Spaced averaged 73.08 points and Cramming 62.51, a gap of about 10.57 points. I would still want to know how much students varied within each group.']
+ })
+}
+{
+ function profile(sample){
+  const {density,median,range}=smooth(sample),[left,right]=range
+  const points=ticks((right-left)/160,161,left).map(x=>[x,density(x)])
+  const peak=points.reduce((best,point)=>point[1]>best[1]?point:best)
+  return {points,peak:peak[0],median,n:sample.length,range}
+ }
+ const shapes=byMethod.map(rs=>profile(values(rs,'exam_score')))
+ const plot=simple('violin','Exam scores by study method','Each shape mirrors the same scores on both sides. The white dot marks the middle score.',
+  ['Method','Students','Widest near','Median'],shapes.map((g,i)=>[methods[i],g.n,Math.round(g.peak),g.median]),
+  {groups:shapes,labels:methods,scale:ticks(10,7,40),unit:'Exam points'})
+ const minutes=[10,12,17,18,19,20,20,21,22,23,24,26,27,29,30,34,40,42,45,50],cuts=[20,30,40]
+ const one=profile(minutes),width=cuts.map(smooth(minutes).density)
+ const ranks=width.slice().sort((a,b)=>b-a)
+ const options=cuts.map(t=>t+' minutes')
+ const task=simple('violin','Reading time','Compare the three horizontal cuts through the shape. Each side shows the same information.',
+  ['Time','Width at this time'],options.map((name,i)=>[name,['Widest of the three','In between','Narrowest of the three'][ranks.indexOf(width[i])]]),
+  {groups:[one],cuts,scale:ticks(10,5,10),unit:'Minutes'})
+ guides.push({
+  id:'violin',book:'2.4',topic:'Study method',type:'Violin plot',
+  studio:'In Explain, choose Spaced. Compare its histogram with the wide part of the violin on the chart.',
+  title:'What does a wide part of a violin mean?',
+  tags:'violin plot density shape width wide bulge points cluster common distribution mirror spread compare methods',
+  intro:'Read the score up the side. At a given score, look across the shape. A wider part means scores are more crowded near that value.',
+  prompt:'Choose Spaced. Look for its widest part.',again:'Compare another shape or move on.',
+  options:methods,plot,
+  observe:i=>[methods[i]+' · Widest near '+Math.round(shapes[i].peak)+' points',
+   ['Many scores cluster near 61. The narrow tip reaches 94 because a few scores extend much higher.',
+    'The middle score is 66. The widest part is a little lower, near 62. These two landmarks can differ.',
+    'Scores cluster near 76 points. The shape narrows toward 100, where scores are less common.'][i]],
+  how:['Imagine smoothing the scores into a hill, turning it sideways and adding a mirror image. That makes a *violin plot*. It shows the same students on both sides. The white dot marks the *median*, the middle of the ordered scores.',
+   'The amount of smoothing affects the bumps. Compare widths within one shape. Use the counts under the violins to compare group sizes.'],
+  task:{
+   title:'Where do the reading times cluster?',
+   intro:'Each student gave one reading time. The three lines cross the same violin at different times.',
+   prompt:'Choose the time where the violin is widest.',
+   plot:task,options,target:[0],
+   hint:'Compare how far each line travels from one side of the shape to the other. Which line is longest?',
+   miss:['','The 30-minute line lies in the middle of the scale. Look for a wider part of the shape.','The 40-minute line is high on the scale. It crosses only a narrow part of the violin.'],
+   result:'At 20 minutes the line stretches across the widest of the three sections. Reading times cluster near 20 minutes, even though some students read for much longer.'
+  },
+  check:{scene:'A violin plot shows 30 students. Its left and right sides look like reflections.',question:'Who is on the other side?',
+   choices:[['Another 30 students.','A mirror image repeats the shape. Each student supplied only one value.'],
+    ['The same 30 students.','The two sides show one group. The mirror makes wide and narrow parts easier to see.'],
+    ['Only students above the average.','Higher values sit higher on the vertical scale. The left and right sides repeat the same scores.']],key:1},
+  selfCheck:'Did you compare two widths in the same shape and explain where the scores cluster?',
+  reflect:['Compare a wide part and a narrow part of the Spaced violin. What can you say about the scores?','Near … points the shape is wider than near … That tells me …','The Spaced violin is wide around 76 and much narrower near 100. Scores around 76 appear more often. The two sides show the same group of 48 students.']
+ })
+}
+{
+ const pairs=byMethod.map(a=>places.map(l=>values(a.filter(r=>r.residence===l),'exam_score')))
+ const plot=groups('Exam scores by study method','Left is on campus and right is off campus. Subtract the left score from the right score each time.',
+  methods,places,pairs.map(pair=>pair.map(mean)),'Average points',ticks(20,5),pairs.map(pair=>pair.map(a=>a.length)))
+ const labels=['Monday','Tuesday','Friday']
+ guides.push({
+  id:'twoway',book:'twoway',topic:'Study × residence',type:'Grouped bars',
+  studio:'In Explain, choose Cramming, Mixed, then Spaced. Which pair of points has the widest gap?',
+  title:'Does the gap change across study methods?',
+  tags:'two way ANOVA interaction difference differences grouped clusters bars method residence factorial color legend gap two factors second groups',
+  intro:'Each pair shows average exam scores for one study method. First compare the two bars in a pair. Then compare the gaps.',
+  prompt:'Choose Spaced to see the gap within that pair.',again:'Compare another pair or move on.',
+  options:methods,plot,
+  observe:i=>['Off campus minus on campus · '+delta(plot.gaps[i])+' points',
+   'The averages are '+fmt(plot.data[i][0])+' on campus and '+fmt(plot.data[i][1])+' off campus. '+[
+    'Off campus is slightly lower. Subtracting the labels gives −0.13. Using all the digits before rounding gives −0.12.',
+    'The off-campus average is slightly higher in this pair.',
+    'The off-campus average is higher. This is the largest residence gap of the three.'][i]],
+  how:['Use one subtraction order for every pair. A negative gap here means off campus is lower. The differences use the unrounded averages, so the last digit can differ from subtraction by hand.',
+   'When the gap for one factor depends on the other, we call that an *interaction*. A two-way ANOVA can check how much evidence there is for an interaction. Small gaps can vary by chance.'],
+  task:{
+   title:'Which day reverses the gap?',
+   intro:'Pine and Elm track how long customers wait. On two days the wait is longer at Elm. On one day it is shorter.',
+   prompt:'Choose the day when the right bar is lower.',
+   plot:groups('Average wait','The first bar in each pair is Pine. The second is Elm.',labels,['Pine','Elm'],[[4,6],[7,5],[2,6]],'Minutes',ticks(2,5)),
+   options:labels,target:[1],hint:'Within each day, compare Elm with Pine. Look for a negative result when you subtract Pine from Elm.',
+   miss:['Monday has 6 minutes at Elm and 4 at Pine. Elm is slower.','','Friday’s gap is the largest, but Elm is still slower at 6 minutes versus 2.'],
+   result:'Tuesday has 5 minutes at Elm and 7 at Pine. The gap is −2 minutes. On the other days the gaps are +2 and +4 minutes.'
+  },
+  check:{scene:'On Monday, the waits were 3 minutes at Pine and 5 at Elm. On Friday, they were 7 minutes at Pine and 9 at Elm.',question:'What happened to the gap between cafés?',
+   choices:[['The gap grew because all the waits grew.','Both cafés added 4 minutes. Subtract the first time from the second for each day.'],
+    ['The gap disappeared on Friday.','The two Friday times are still different. Find 9 minus 7.'],
+    ['The second café took 2 minutes longer on both days.','Monday gives 5 − 3 = 2. Friday gives 9 − 7 = 2. The waits rose together and the gap stayed the same.']],key:2},
+  selfCheck:'Did you subtract in the same order for both pairs and say which group was higher each time?',
+  reflect:['Describe the residence gap for two study methods. Keep the subtraction order the same.','For …, the off-campus group averaged … points more or less. For …, the gap was …','For Spaced, off campus averaged about 1.93 points more than on campus. For Cramming, off campus averaged about 0.12 points less. Those are differences in this sample.']
+ })
+}
+
+ {
+ const codes=['S006','S010','S001'],s=fmt(fitted.r)
+ const plot=scatter('Sleep and grade point average','These 93 students live on campus. Each code names a student. Try one of the three circled dots.',scatterRows,codes,'Hours of sleep','GPA',ticks(1,7,4),ticks(1,5))
+ const ids=['A','B','C']
+ guides.push({
+  id:'pearson',book:'12.2',topic:'Sleep and GPA',type:'Scatterplot',
+  studio:'In Explain, choose Row 10 (S010) from the row list. Can you find both numbers for that dot?',
+  title:'What can one dot tell me?',
+  tags:'dots scatter scatterplot scatter plot point x and y axes students sleep gpa grade point average correlation Pearson r association direction positive strength negative relationships cause effect causation trend',
+  intro:'Each dot shows one student’s hours of sleep and grade point average (GPA). Read sleep along the bottom and grades up the side.',
+  prompt:'Choose S010 to trace one dot to both scales.',again:'Read another dot or move on.',
+  options:codes,plot,
+  observe:i=>{
+   const p=plot.reads[i]
+   return [p.id+' · '+p.x+' hours and a '+fmt(p.y)+' GPA',
+    ['S006 slept less than S010 but has a higher GPA. One pair can go against the overall pattern.',
+     'Trace down to 6.5 on the hours scale and left to 1.96 on the GPA scale. Now compare S006, a student with less sleep.',
+     'This dot is farther right and higher than S010. Across all 93 dots the pattern leans upward, with many exceptions.'][i]]
+  },
+  how:['Look at the whole cloud. Here, higher sleep times tend to go with higher GPAs, but the dots are widely scattered. *Pearson’s correlation*, called r, is about '+s+' for these '+fitted.n+' students with both values.',
+   'A positive r means an upward straight-line tendency. A negative r means a downward one. Values closer to 1 or −1 follow a straighter pattern. A relationship alone cannot show that more sleep caused higher grades.'],
+  task:{
+   title:'Which runner trained for 4 hours and ran 6 km?',
+   intro:'Three runners recorded training time and distance. Find the one dot that matches both numbers.',
+   prompt:'Choose the dot above 4 hours and level with 6 km.',
+   plot:scatter('Training log','Read hours along the bottom and kilometers up the side.',[{id:'A',x:4,y:2},{id:'B',x:4,y:6},{id:'C',x:6,y:4}],ids,'Training hours','Distance (km)',ticks(2,5),ticks(2,5)),
+   options:ids,target:[1],hint:'Find 4 on the bottom scale. Two dots sit above it. Which is higher?',
+   miss:['A has the right time. It is level with 2 km, though. Find the other dot at 4 hours.','','C has 6 hours and 4 km. Check which number belongs on each scale.'],
+   result:'B sits above 4 on the time scale and level with 6 on the distance scale. Together the two numbers describe one runner.'
+  },
+  check:{scene:'A scatterplot leans upward, but several students with less sleep have higher grades than some students with more sleep.',question:'Which description fits the whole pattern?',
+   choices:[['More sleep tends to go with higher grades, with exceptions.','A general upward pattern can have individual pairs that go the other way.'],
+    ['More sleep will raise any student’s grade.','The plot shows how two measurements vary together. Other differences between students could explain the pattern.'],
+    ['One exception cancels the entire relationship.','The pattern uses all the dots. An upward tendency does not require every pair to be in order.']],key:0},
+  selfCheck:'Did you give both values for one student and then describe a pattern across many students?',
+  reflect:['Describe one dot in words. Then say what you learn from looking at all the dots.','Student … reported … Across the whole group …','S010 reported 6.5 hours of sleep and a GPA of 1.96. Across the group, more sleep tends to go with higher grades, although individual students vary.']
+ })
+}
+{
+ const hours=[5,7,9]
+ const plot=scatter('Predicted GPA from sleep','The straight line estimates the average GPA for each sleep time. Each dot is an observation from one of 93 students living on campus.',scatterRows,hours,'Hours of sleep','GPA',ticks(1,7,4),ticks(1,5),true)
+ const person=scatterRows.find(d=>d.id==='S107')
+ const prediction=fitted.intercept+fitted.slope*person.x, residual=person.y-prediction
+ const values=[10,30,50],small=[16,18,27,28,36].map((y,i)=>({id:'ABCDE'[i],x:10*(i+1),y}))
+ guides.push({
+  id:'regression',book:'12.3',topic:'Sleep and GPA',type:'Fitted line',
+  studio:'In Explain, choose Same sleep · Row 31. Does the prediction change when the actual grade changes?',
+  title:'How do I read a prediction from a line?',
+  tags:'line regression fit least squares slope predict prediction predicted forecast scatter scatterplot best fit residual relationship gpa grades sleep cause',
+  intro:'Start with hours along the bottom. Go up to the straight line, then across to the grade point average (GPA) scale.',
+  prompt:'Choose 9 hours. Follow the marker along the line.',again:'Try another time or move on.',
+  options:hours.map(x=>x+' hours'),initial:1,plot,
+  observe:i=>['At '+hours[i]+' hours · predicted GPA '+fmt(plot.reads[i].y),
+   ['This prediction is near the low end of observed sleep times. The line is less useful beyond the times we observed.',
+    'Across the chart, some GPAs lie above the line and some below. The line gives one estimate for each sleep time.',
+    'At 7 hours the line predicts '+fmt(plot.reads[1].y)+'. At 9 hours it predicts '+fmt(plot.reads[2].y)+'. Two extra hours of sleep won’t guarantee this change for one person.'][i]],
+  how:['A *regression line* summarizes a relationship. The vertical gap from a dot to the line is a prediction error. To fit the line, we multiply each gap by itself, add up the results and find the line with the smallest total. Its slope is about '+fixed(fitted.slope)+' GPA points per extra hour.',
+   'For the '+fitted.n+' students with both values, observed sleep ranges from '+fitted.lo+' to '+fitted.hi+' hours. Stay near that range. A prediction is an estimate, and an individual dot can be well above or below it.'],
+  task:{
+   title:'When does the line predict 25 pages?',
+   intro:'A reader records pages per session. Use the straight line to estimate when a typical session reaches 25 pages.',
+   prompt:'Choose the time where the line reaches 25.',
+   plot:scatter('Reading sessions','Look at the line for the prediction. The five dots are actual sessions.',small,values,'Minutes','Pages',ticks(10,7),ticks(10,5),true),
+   options:values.map(v=>v+' minutes'),target:[1],hint:'Find 25 halfway between 20 and 30 on the left. Go across to the line, then down to the time scale.',
+   miss:['At 10 minutes the line predicts 15 pages. Move right for a higher value.','','At 50 minutes the line predicts 35 pages. Move left for a lower value.'],
+   result:'At 30 minutes the line reaches 25 pages. The actual dot is at 27 pages, 2 above the prediction.'
+  },
+  check:{scene:'At '+person.x+' hours of sleep, the line predicts a GPA of about '+fmt(prediction)+'. Student '+person.id+' reported '+person.x+' hours of sleep and a GPA of '+fmt(person.y)+'.',question:'How should you read that difference?',
+   choices:[['The line must pass through that student’s dot.','A fitted line summarizes the whole group. It usually misses many individual dots.'],
+    ['An extra hour of sleep caused a drop of '+fixed(residual)+'.','The two values are at the same sleep time. They compare a prediction with an observation.'],
+    ['This dot is about '+fixed(residual)+' GPA points below the line.','Subtract the prediction from the observed GPA. Using rounded values, '+fmt(person.y)+' − '+fmt(prediction)+' = '+fmt(residual)+'. This difference is called a residual.']],key:2},
+  selfCheck:'Did you distinguish the value on the line from what one student might report?',
+  reflect:['Give the prediction at 9 hours and explain why a student could have a different result.','At 9 hours the line predicts … Actual students …','The line predicts a GPA of about '+fmt(plot.reads[2].y)+' at 9 hours. The dots spread around the line, so an individual student’s GPA can be higher or lower.']
+ })
+}
+{
+ const labs=['Sleep','Screen','GPA','Exam'],columns=['sleep_hours','screen_hours','gpa','exam_score']
+ const entries=[]
+ columns.forEach((x,i)=>columns.forEach((y,j)=>{
+  if(i>=j)return
+  const {r,n}=fit(rows.filter(a=>Number.isFinite(a[x])&&Number.isFinite(a[y])).map(a=>({x:a[x],y:a[y]})))
+  entries.push([i,j,r,n])
+ }))
+ const names=a=>a.flatMap((x,i)=>a.slice(i+1).map(y=>x+' & '+y))
+ const plot=matrix('Four student measures','Read where a row and column meet. Sleep and Screen are hours per day. GPA means grade point average.',labs,entries)
+ const labels=['Time','Errors','Score']
+ guides.push({
+  id:'matrix',book:'12.2',topic:'Correlations',type:'Correlation matrix',
+  studio:'In Explain, choose GPA × Exam score from the list. Do the dots tend to rise or fall?',
+  title:'Which two measures move together most closely?',
+  tags:'matrix grid correlation matrix Pearson r associations relationships heat map heatmap table strongest weak positive negative direction squares cell measures variables pairs',
+  intro:'A plus means two measures tend to rise together. A minus means one tends to fall as the other rises. Farther from zero means a stronger straight-line pattern.',
+  prompt:'Choose Sleep & Screen to see where they meet.',again:'Compare another pair or move on.',
+  options:names(labs),plot,
+  observe:i=>{
+   const [a,b,r,n]=entries[i]
+   return [labs[a]+' & '+labs[b]+' · '+delta(r),
+    ['Students with more sleep tend to report less screen time. Now compare GPA & Exam, a pair with a plus sign.',
+     'More sleep tends to go with a higher GPA. This grid includes both residences.',
+     'More sleep tends to go with a higher exam score. This number is closest to zero.',
+     'More screen time tends to go with a lower GPA.',
+     'More screen time tends to go with lower exam scores.',
+     'Higher GPAs tend to go with higher exam scores. This is the strongest straight-line pattern in the grid.'][i]+' We used '+n+' students with both values.']
+  },
+  how:['Each number is a *correlation*. Its sign gives the direction. Its distance from zero measures the strength of a straight-line pattern. Values range from −1 to +1. A curved pattern can be missed.',
+   'The full grid is called a matrix. We show each pair once and leave out comparisons of a measure with itself. We use everyone who supplied both values for a pair. No square establishes cause.'],
+  task:{
+   title:'Which pair has the strongest straight-line pattern?',
+   intro:'The farther a number is from zero, the closer the dots would come to a straight line. Compare these three pairs from a practice test.',
+   prompt:'Choose the pair whose number is farthest from zero.',
+   plot:matrix('Practice test','Compare the distances from zero. Then use the sign to read the direction.',labels,[[0,1,-.22,40],[0,2,.45,40],[1,2,-.81,40]]),
+   options:names(labels),target:[2],hint:'Cover the signs for a moment. Compare 0.22, 0.45 and 0.81, then put the signs back.',
+   miss:['A distance of 0.22 from zero is the smallest here.','+0.45 is positive. A negative value can be even farther away from zero.',''],
+   result:'Errors & Score has a correlation of −0.81. Its distance from zero is 0.81, the largest. The minus sign means more errors tend to go with lower scores.'
+  },
+  check:{scene:'A shaded square shows −0.70 for two measures. Another shows +0.30 for a different pair.',question:'Which statement describes these correlations?',
+   choices:[['+0.30 is stronger because it is positive.','The plus tells you the direction. Compare the distances from zero for strength.'],
+    ['−0.70 describes a stronger pattern that slopes down.','0.70 is farther from zero than 0.30. The minus sign tells us the direction is downward.'],
+    ['−0.70 means 70% of the students scored poorly.','Correlation describes a pattern across pairs of measurements. It is not a student count or a percentage.']],key:1},
+  selfCheck:'Did you use distance from zero for strength and the sign for direction?',
+  reflect:['Name the strongest pair in the student grid. Explain how the number tells you strength and direction.','The pair … has a value of … The sign tells me …','GPA and Exam have a correlation of about +0.47. It is farthest from zero in this grid. The plus means higher grades tend to go with higher exam scores.']
+ })
+}
+
+ return guides
+}
+
+ // Pure SVGs work in Studio and on the worksheets. Every clickable mark has
+// a corresponding HTML control. The exact values are also available as a table.
+function draw(p,picks=[],paper=false){
+ const ink='#153959',muted='#3e5d7e',blue='#376fb2',dark='#174f90',green='#007866',orange='#a44a17',pale='#e7f5f2',grid='#d7e2ef'
+ const white='#fff',width=400
+ let height=238,s='',desc=''
+ const chosen=i=>picks.includes(i),mark=i=>!paper&&i!=null?' data-mark="'+i+'"':''
+ const text=(x,y,t,a='middle',size=15,w=500,c=ink,halo=false)=>{
+  // Browser PDF generators can emit a second copy of every outlined
+  // glyph. A small white plate keeps worksheet values legible and selectable.
+  let plate=''
+  if(halo&&paper==='worksheet'){
+   const advance=String(t).split('').reduce((s,k)=>s+(k==='.' ? .3 : .62),0)*size
+   const start=a==='end'?x-advance:a==='middle'?x-advance/2:x
+   plate=rect(start-1.25,y-size*.52,advance+2.5,size*1.04,white,2)
+   halo=false
+  }
+  return plate+'<text x="'+x+'" y="'+y+'" dy=".34em" text-anchor="'+a+'" font-size="'+size+'" style="font-size:var(--cg-font-'+Math.floor(size)+','+size+'px)" font-weight="'+w+'" fill="'+c+'"'+(halo?' paint-order="stroke" stroke="white" stroke-linejoin="round" stroke-width="4"':'')+'>'+esc(t)+'</text>'
+ }
+ const line=(x,y,u,v,c=ink,w=1.35,dash='')=>'<line x1="'+x+'" y1="'+y+'" x2="'+u+'" y2="'+v+'" stroke="'+c+'" stroke-width="'+w+'"'+(dash?' stroke-dasharray="'+dash+'"':'')+'/>'
+ const rect=(x,y,w,h,c,r=0,extra='')=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+r+'" fill="'+c+'"'+extra+'/>'
+ const circle=(x,y,r,c,b=white,t=1.5)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+c+'" stroke="'+b+'" stroke-width="'+t+'"/>'
+ const frame=(x,y,w,h)=>rect(x,y,w,h,'none',5,' stroke="'+green+'" stroke-width="2.5"')
+ const hit=(i,x,y,w,h)=>!paper&&i!=null?rect(x,y,w,h,'transparent',0,mark(i)):''
+ const map=(domain,a,b)=>v=>a+(v-domain[0])*(b-a)/(domain.at(-1)-domain[0])
+ const scale=(domain,y,x1,x2,unit,at=Infinity)=>{
+  s+=text(x1,12,unit,'start',15,650)
+  for(const t of domain){
+   const base=domain[0]===t
+   s+=line(x1,y(t),x2,y(t),base?'#6d88a4':grid,base?1.4:1)+(Math.abs(y(t)-at)<21?'':text(x1-8,y(t),t,'end',14,500,muted))
+  }
+ }
+ const horizontal=(domain,x,y,unit,at=Infinity)=>{
+  s+=line(x(domain[0]),y,x(domain.at(-1)),y,'#6883a1')
+  domain.forEach((v,i)=>{s+=line(x(v),y,x(v),y+4,muted)+(Math.abs(x(v)-at)<23?'':text(x(v),y+16,v,'middle',14,500,muted))})
+  s+=text((x(domain[0])+x(domain.at(-1)))/2,y+39,unit,'middle',15,650)
+ }
+ const ring=(x,y,color=green)=>circle(x,y,9,'none',white,5)+circle(x,y,9,'none',color,2.5)
+ const amount=(v,dp=2)=>Number(v).toFixed(dp).replace('-','−')
+ if(p.kind==='bars'||p.kind==='groups'||p.kind==='hist'){
+  const grouped=p.kind==='groups',hist=p.kind==='hist',wide=hist&&p.highlight!==undefined
+  const l=34,r=390,b=hist?184:p.n?176:192,step=(r-l)/p.data.length
+  const y=map(p.scale,b,46)
+  height=hist?237:p.n?238:222
+  scale(p.scale,y,l,r,hist?'Students':p.unit)
+  if(grouped){
+   p.keys.forEach((k,j)=>{
+    const x=(p.dp?166:235)+j*(p.dp?118:76)
+    s+=rect(x,6,12,12,j?orange:blue,1)+text(x+17,12,k,'start',14,600)
+   })
+  }
+  p.data.forEach((v,i)=>{
+   const center=l+step*(i+.5),active=wide?p.highlight===i:chosen(i)
+   const color=active?green:blue
+   const vals=grouped?v:[v]
+   const w=grouped?step*.38:hist?step:Math.min(90,step*.59)
+   vals.forEach((n,j)=>{
+    const x=grouped?center+(j-.5)*(w+7):center
+    const fill=grouped?(j?orange:blue):color
+    const label=grouped?amount(n,p.dp):hist?n:p.display[i]
+    const gap=hist?1:0
+    if(n>0)s+=rect(x-w/2+gap/2,y(n),w-gap,b-y(n),fill)
+    if(active&&n>0)s+=line(x-w/2+1.5,y(n)+1.5,x+w/2-1.5,y(n)+1.5,grouped?ink:'#004b41',3)
+    s+=text(x,y(n)-11,label,'middle',grouped?14:hist?14:17,active?750:600,active?green:ink,true)
+   })
+   if(!hist){
+    s+=text(center,b+17,p.labels[i],'middle',p.data.length>3?14.25:15,active?740:550,active?green:ink)
+    if(p.n)s+=text(center,b+41,p.n[i]+' students','middle',14,500,muted)
+   }
+   if(active){
+    if(hist)s+=line(center-step/2+1,b+3,center+step/2-1,b+3,green,3)
+    else s+=line(center-step*.32,height-5,center+step*.32,height-5,green,3)
+   }
+   if(!wide)s+=hit(i,center-step/2,27,step,height-28)
+  })
+  if(hist)horizontal(p.edges,map(p.edges,l,r),b,p.unit)
+  desc=(hist?'Histogram. '+p.unit+'. ':grouped?'Grouped bars. '+p.unit+'. ':'Bar chart. ')+
+   p.cells.map(c=>c[0]+'. '+c.slice(1,grouped?3:undefined).map((v,i)=>p.head[i+1]+' '+v).join(', ')).join('. ')
+ }else if(p.kind==='donut'){
+  // Direct labels are also large hit targets for thin slices. The center
+  // angle of each sector is its share of a complete turn.
+  const cx=200,cy=115,r=86,inner=p.ring?43:0,colors=[blue,'#914719','#614d96','#246672']
+  const point=(a,rad)=>[cx+rad*Math.cos(a),cy+rad*Math.sin(a)]
+  // Reserve a full two-line target for each name and percentage. Adjacent
+  // thin slices can project to nearly the same height on one side.
+  let angle=-Math.PI/2
+  const slots=p.shares.map(share=>{
+   const mid=angle+Math.PI*share
+   angle+=2*Math.PI*share
+   return {right:Math.cos(mid)>0,y:point(mid,r+9)[1]}
+  })
+  for(const side of [true,false]){
+   const col=slots.filter(v=>v.right===side).sort((a,b)=>a.y-b.y)
+   col.forEach((v,i)=>{v.y=Math.min(204-54*(col.length-i-1),Math.max(i?col[i-1].y+54:28,v.y))})
+  }
+  let a=-Math.PI/2
+  p.shares.forEach((share,i)=>{
+   const b=a+share*2*Math.PI,m=(a+b)/2,large=share>.5?1:0,active=chosen(i)
+   const sector='M'+point(a,r)+'A'+r+' '+r+' 0 '+large+' 1 '+point(b,r)+
+    (inner?'L'+point(b,inner)+'A'+inner+' '+inner+' 0 '+large+' 0 '+point(a,inner):'L'+cx+' '+cy)+'Z'
+   const {right,y}=slots[i],x=right?294:106
+   const color=active?green:colors[i],align=right?'start':'end'
+   const [u,v]=point(m,r-9)
+   s+='<g'+mark(i)+'><path d="'+sector+'" fill="'+color+'" stroke="white" stroke-width="2.4"/>'
+   if(active)s+='<path d="M'+point(a,r+4)+'A90 90 0 '+large+' 1 '+point(b,r+4)+'" stroke="'+ink+'" stroke-width="3.5" fill="none"/>'
+   s+=line(u,v,x,y,white,4)+line(u,v,x,y,ink,1.6)+circle(u,v,3.5,white,ink,1.25)
+   s+=text(x,y-13,p.labels[i],align,15,active?750:620,active?green:ink)
+   s+=text(x,y+13,p.cells[i][2],align,16,active?750:530,active?green:ink)
+   if(!paper)s+=rect(right?x-2:2,y-25,106,50,'transparent')
+   s+='</g>'
+   a=b
+  })
+  if(inner)s+=text(cx,cy-12,p.n,'middle',20,720)+text(cx,cy+14,'students','middle',14,550)
+  else s+=text(cx,221,p.n+' students in all','middle',15,650)
+  desc=(p.ring?'Donut':'Pie')+' chart. '+p.n+' students. '+p.cells.map(r=>r[0]+' '+r[2]).join('. ')
+ }else if(p.kind==='curve'){
+  const b=185,left=22,right=376,x=map(p.scale,left,right)
+  const hi=Math.max(...p.points.map(pt=>pt[1]))
+  const y=v=>b-v/hi*142
+  const path=a=>a.map(pt=>x(pt[0])+','+y(pt[1])).join(' ')
+  s+='<polygon points="'+left+','+b+' '+path(p.points)+' '+right+','+b+'" fill="#edf3fb"/>'
+  const practice=!p.n
+  p.ranges.forEach(([l,r],i)=>{
+   const band=p.points.filter(([v])=>v>=l&&v<=r)
+   const paint=chosen(i)?'#73c6b9':practice?i?'#f4b984':'#94bde7':'#c9dff5'
+   s+='<polygon points="'+x(l)+','+b+' '+path(band)+' '+x(r)+','+b+'" fill="'+paint+'"/>'
+   if(chosen(i))s+=line(x(l)+1,b-3,x(r)-1,b-3,green,4)
+  })
+  for(const tick of new Set(p.ranges.flat())){
+   const active=p.ranges.some((row,i)=>chosen(i)&&row.includes(tick))
+   s+=line(x(tick),33,x(tick),b,active?green:muted,active?2:1.3,active?'':'4 4')
+  }
+  s+='<polyline points="'+path(p.points)+'" stroke="'+dark+'" stroke-width="3" fill="none"/>'
+  s+=line(left,b,right,b,muted)
+  for(const n of p.scale){
+   const dx=practice&&n===19?-1:practice&&n===21?1:0
+   s+=line(x(n),b,x(n),b+4,muted)+text(x(n)+dx,b+16,n,dx<0?'end':dx>0?'start':'middle',15,540)
+  }
+  s+=text(200,b+40,p.unit,'middle',16,650)
+  s+=text(200,14,practice?'Two bands of waiting times':'All 49 students · 100% of the area','middle',15,620)
+  p.ranges.forEach(([l,r],i)=>s+=hit(i,x(l),28,x(r)-x(l),b-26))
+  desc='Density curve. '+p.unit+'. '+p.cells.map(c=>c[0]+', '+c[1]+' of the area').join('. ')
+ }else if(p.kind==='violin'){
+  const b=p.cuts?210:184,y=map(p.scale,b,35),left=38,right=389,step=(right-left)/p.groups.length
+  const max=Math.max(...p.groups.flatMap(g=>g.points.map(pt=>pt[1])))
+  const width=v=>v/max*(p.cuts?106:49)
+  scale(p.scale,y,left,right,p.unit)
+  p.groups.forEach((g,i)=>{
+   const x=left+(i+.5)*step,active=!p.cuts&&chosen(i)
+   const half=sign=>g.points.map(pt=>[x+sign*width(pt[1]),y(pt[0])])
+   s+='<polygon points="'+[...half(-1),...half(1).reverse()].join(' ')+'" fill="'+(active?green:blue)+'" stroke="'+(active?'#00584c':dark)+'" stroke-width="1.6" stroke-linejoin="round"/>'
+   function cut(v,selected){
+    const pt=g.points.reduce((a,e)=>Math.abs(e[0]-v)<Math.abs(a[0]-v)?e:a)
+    const u=x-width(pt[1]),r=x+width(pt[1]),vY=y(v)
+    return line(u,vY,r,vY,white,6)+line(u,vY,r,vY,selected?'#00584c':ink,3)+
+     circle(u,vY,4,selected?green:ink)+circle(r,vY,4,selected?green:ink)
+   }
+   if(p.cuts){
+    p.cuts.forEach((v,k)=>{
+     if(chosen(k))s+=rect(left,y(v)-13,right-left,26,'#c4ede6',3,' fill-opacity=".65"')
+     s+=cut(v,chosen(k))+hit(k,left,y(v)-18,right-left,36)
+    })
+   }else{
+    if(active)s+=cut(g.peak,true)
+    s+=circle(x,y(g.median),5.5,white,ink,1.6)
+    s+=text(x,b+15,p.labels[i],'middle',15,active?730:600,active?green:ink)
+    s+=text(x,b+36,g.n+' students','middle',14,500,muted)
+    if(active)s+=line(x-39,b+48,x+39,b+48,green,3)
+    s+=hit(i,x-step/2,26,step,height-28)
+   }
+  })
+  desc='Violin plot. '+p.unit+'. '+p.cells.map(c=>p.cuts?c.join(', '):c[0]+', '+c[1]+' students. Widest near '+c[2]+'. Median '+c[3]).join('. ')
+ }else if(p.kind==='box'){
+  const x=map(p.scale,24,375),[l,a,m,b,r]=p.parts.map(x),y=110
+  const on=i=>p.example?chosen([2,1,0,1,2][i]):chosen(i-1)
+  const col=i=>on(i)?green:dark
+  s+=line(l,y,a,y,col(0),on(0)?4:2.5)+line(b,y,r,y,col(4),on(4)?4:2.5)
+  for(const h of [l,r])s+=line(h,y-17,h,y+17,col(0),on(0)?4:2.5)
+  s+=rect(a,y-36,b-a,72,p.example&&chosen(1)?'#ace4d8':'#dfedfc',2,' stroke="'+blue+'" stroke-width="2"')
+  if(p.example&&chosen(1))s+=frame(a-3,y-39,b-a+6,78)
+  p.parts.forEach((v,i)=>{
+   const h=x(v),selected=on(i),mid=i===2
+   if((!p.example&&i>0&&i<4||mid)&&selected)s+=line(h,71,h,176,green,1.7,'5 4')
+   if(mid||selected&&(i===1||i===3))s+=line(h,y-36,h,y+36,col(i),selected?5:3)
+   const ly=mid?19:53
+   if(mid)s+=line(m,32,m,69,col(2),1.5)
+   s+=text(h,ly,v,'middle',16,selected?720:560,col(i))
+  })
+  if(p.example){
+   // Distinct targets for the middle line, each half of the box and the
+   // whiskers. The number on top is a second, larger target for the median.
+   s+=hit(2,l-11,35,a-l+6,112)+hit(2,b+5,35,r-b+1,112)
+   s+=hit(1,a-5,37,m-a-2,119)+hit(1,m+7,37,b-m-2,119)
+   s+=hit(0,m-16,3,32,34)+hit(0,m-7,37,14,131)
+  }else{
+   const near=[a-24,(a+m)/2,(m+b)/2,b+24]
+   for(let i=0;i<3;i++)s+=hit(i,near[i],5,near[i+1]-near[i],165)
+  }
+  const seen=new Map()
+  for(const v of p.outside){
+   const n=seen.get(v)||0,cy=y+10-n*20,h=x(v)
+   seen.set(v,n+1)
+   s+=circle(h,cy,6,chosen(3)?green:orange)
+   if(chosen(3))s+=ring(h,cy)
+   s+=hit(3,h-9,cy-10,22,20)
+  }
+  horizontal(p.scale,x,177,p.unit)
+  desc='Box plot. '+p.unit+'. '+p.cells.map(c=>c.join(' ')).join('. ')
+ }else if(p.kind==='ratings'){
+  const colors=['#964c1e','#e9a566','#dfe6ee','#58b9ab','#00695e']
+  const a=116,b=389,x=map([0,1],a,b),top=39,h=36
+  height=top+h*p.data.length+27
+  s+=text(4,14,'Rating','start',15,650)
+  colors.forEach((c,i)=>{
+   const x0=a+i*55
+   s+=rect(x0,6,17,17,c,3,' stroke="#153959"')+text(x0+23,14,i+1,'start',15,600)
+  })
+  p.data.forEach((row,i)=>{
+   const yc=top+i*h+13
+   let end=0
+   s+=text(a-9,yc,p.labels[i],'end',15,chosen(i)?725:500,chosen(i)?green:ink)
+   row.forEach((n,j)=>{
+    const start=end
+    end+=n
+    const d=x(end/p.n[i])-x(start/p.n[i])
+    if(n>0){
+     s+=rect(x(start/p.n[i]),yc-11,d,22,colors[j],0,' stroke="'+([0,4].includes(j)?white:ink)+'" stroke-width="1"')
+     if(d>=20)s+=text(x(start/p.n[i])+d/2,yc,j+1,'middle',14,650,[0,4].includes(j)?white:'#17354e')
+    }
+   })
+   const divider=x(1-p.high[i])
+   if(chosen(i))s+=frame(divider-2,yc-14,(b-a)*p.high[i]+5,28)
+   else s+=line(divider,yc+14,b,yc+14,ink,2)
+   s+=hit(i,0,yc-17,399,h)
+  })
+  for(const n of [0,25,50,75,100])s+=text(x(n/100),height-15,n+'%',n===0?'start':n===100?'end':'middle',14,500,muted)
+  desc='Percent of respondents choosing 4 or 5. '+p.labels.map((l,i)=>l+', '+p.cells[i].at(-1)).join('. ')
+ }else if(p.kind==='normal'){
+  const x=map(p.scale,26,378),b=181,lo=p.scale[0],hi=p.scale.at(-1)
+  const y=t=>b-134*Math.exp(-.5*((t-p.m)/p.sd)**2)
+  const points=end=>Array.from({length:161},(_,j)=>{
+   const t=lo+j*(end-lo)/160
+   return x(t)+','+y(t)
+  }).join(' ')
+  const area=(t,fill)=>'<polygon points="'+x(lo)+','+b+' '+points(t)+' '+x(t)+','+b+'" fill="'+fill+'"/>'
+  s+=area(hi,'#e4eef9')
+  const selected=p.cut[picks[0]]
+  if(selected)s+=area(selected.x,'#88d3c4')
+  s+='<polyline points="'+points(hi)+'" fill="none" stroke="'+dark+'" stroke-width="3"/>'
+  p.cut.forEach(({x:v},i)=>{
+   const c=chosen(i)?green:muted
+   s+=line(x(v),35,x(v),b,c,chosen(i)?3:1.5,chosen(i)?'':'5 4')
+   s+=rect(x(v)-19,5,38,25,chosen(i)?green:'#edf3fa',6)+text(x(v),17,v,'middle',15,650,chosen(i)?white:ink)
+   if(chosen(i))s+=circle(x(v),y(v),5,green)
+   s+=hit(i,x(v)-22,2,44,b)
+  })
+  horizontal(p.scale,x,b,p.unit)
+  desc='Bell curve. '+p.unit+'. Centered at '+amount(p.m)+'. Possible cutoffs are '+p.cut.map(t=>t.x).join(', ')+'.'+(selected?' Area at or below '+selected.x+' is '+amount(selected.model*100,1)+'%.':'')
+ }else if(p.kind==='intervals'){
+  const x=map(p.scale,85,377)
+  p.labels.forEach((l,i)=>{
+   const y=42+i*56,t=p.centers[i],a=x(t-p.widths[i]),b=x(t+p.widths[i]),c=chosen(i)?green:blue
+   if(chosen(i))s+=rect(3,y-34,391,52,pale,7)+line(8,y-27,8,y+10,green,4)
+   s+=text(72,y,l,'end',15,chosen(i)?720:560,chosen(i)?green:ink)
+   s+=line(a,y,b,y,c,chosen(i)?4:3)+line(a,y-8,a,y+8,c,2.5)+line(b,y-8,b,y+8,c,2.5)
+   s+=circle(x(t),y,6,c)
+   s+=text(x(t),y-19,amount(t,p.digits)+' ± '+amount(p.widths[i],p.digits),'middle',15,630,chosen(i)?green:ink)
+   s+=hit(i,0,y-34,400,50)
+  })
+  horizontal(p.scale,x,188,p.unit)
+  desc='Intervals. '+p.unit+'. '+p.cells.map(c=>c[0]+', average '+c[2]+', plus or minus '+c[4]).join('. ')
+ }else if(p.kind==='lines'){
+  const a=56,b=316,end=p.x.length-1,x=i=>a+(b-a)*i/end,y=map(p.scale,194,36)
+  const average=p.base||p.labels[0]==='Team average'
+  const selected=picks[0],indices=p.labels.map((_,i)=>i).filter(i=>!p.base||!i||i===selected)
+  scale(p.scale,y,37,b+10,p.unit)
+  p.x.forEach((v,j)=>{s+=text(x(j),215,v,'middle',15,600,muted)})
+  // Keep end labels readable, including when two lines finish at nearly the same level.
+  const sorted=indices.slice().sort((i,j)=>p.data[j][end]-p.data[i][end])
+  const labelY=[]
+  let past=13
+  for(const i of sorted)past=labelY[i]=Math.max(past+22,y(p.data[i][end]))
+  past=211
+  for(const i of sorted.reverse())past=labelY[i]=Math.min(past-22,labelY[i])
+  indices.sort((a,b)=>Number(chosen(a))-Number(chosen(b))).forEach(i=>{
+   const v=p.data[i],active=chosen(i),clr=average&&!i?ink:active?green:(!p.base&&i===0?dark:[blue,orange,'#735da2','#286c75'][i])
+   const c=selected!=null&&!active&&!p.base&&(!average||i)?'#667f9c':clr
+   const pts=v.map((u,j)=>x(j)+','+y(u)).join(' ')
+   s+='<g'+mark(i)+'><polyline points="'+pts+'" stroke="transparent" stroke-width="17" fill="none"/>'
+   if(active)s+='<polyline points="'+pts+'" stroke="white" stroke-width="6.5" fill="none"/>'
+   s+='<polyline points="'+pts+'" stroke="'+c+'" stroke-width="'+(active||average&&!i?3.6:2.5)+'" fill="none"'+(average&&i?' stroke-dasharray="8 4"':'')+'/>'
+   v.forEach((u,j)=>{
+    s+=circle(x(j),y(u),active?6:5,c)
+    if(active)s+=text(x(j)+(j===end?-11:0),y(u)+(y(u)<50?19:-15),u,'middle',15,700,c,true)
+   })
+   const name=p.labels[i]==='Team average'?'Team':p.labels[i]
+   if(Math.abs(labelY[i]-y(v[end]))>3)s+=line(b+6,y(v[end]),b+13,labelY[i],c)
+   s+=text(b+16,labelY[i],name,'start',14.5,active?720:550,active?c:ink)
+   s+=rect(b+9,labelY[i]-10,73,20,'transparent')+'</g>'
+  })
+  desc='Lines. '+p.unit+' at '+p.x.join(', ')+'. '+p.labels.map((l,i)=>!indices.includes(i)?'':l+', '+p.data[i].join(' to ')).filter(Boolean).join('. ')
+ }else if(p.kind==='scatter'){
+  const x=map(p.xScale,51,384),y=map(p.yScale,182,39)
+  const focus=p.reads[picks[0]]
+  scale(p.yScale,y,51,384,p.y,focus?y(focus.y):undefined)
+  horizontal(p.xScale,x,182,p.x,focus?x(focus.x):undefined)
+  const mini=p.data.length<15
+  if(mini)p.xScale.forEach(t=>{s+=line(x(t),39,x(t),181,grid,1)})
+  if(p.line){
+   const {lo,hi,intercept,slope}=p.line
+   s+=line(x(lo),y(intercept+lo*slope),x(hi),y(intercept+hi*slope),orange,3)
+  }
+  for(const v of p.data)s+=circle(x(v.x),y(v.y),mini?5.5:4.3,mini?blue:'#537fb4',white,mini?1.5:.85)
+  p.reads.forEach((pnt,i)=>{
+   const a=x(pnt.x),b=y(pnt.y),active=chosen(i)
+   if(active){
+    s+=line(51,b,a,b,green,2.2,'5 3')+line(a,b,a,182,green,2.2,'5 3')
+    s+=circle(a,b,6,green)+ring(a,b)
+    s+=rect(.5,b-11,46,22,green,5)+text(23,b,Number(pnt.y.toFixed(2)),'middle',14,650,white)
+    s+=rect(a-15,186,30,21,green,4)+text(a,196.5,pnt.x,'middle',14,650,white)
+   }else if(p.line)s+=circle(a,b,4.6,orange)
+   else s+=ring(a,b,dark)
+   if(!p.line){
+    const left=!mini&&i===0
+    const lx=a+(left?-13:13),ly=b+(mini?-11:0)
+    s+=text(lx,ly,pnt.id,left?'end':'start',mini?16:14,700,active?green:dark,true)
+    s+=hit(i,left?lx-44:a-12,Math.min(ly,b)-12,mini?48:72,mini?41:28)
+   }else s+=hit(i,a-21,31,42,178)
+  })
+  desc=(mini?'Scatterplot. '+p.data.length+' dots. ':'Scatterplot of '+p.data.length+' students. A slight upward trend with a lot of scatter. ')+
+   (p.line?'Estimates from the straight line. ':'')+
+   p.reads.map(v=>(v.id||'Line')+', '+p.x+' '+v.x+', '+p.y+' '+amount(v.y)).join('. ')+
+   (mini&&p.line?'. Dots. '+p.data.map(d=>d.x+' minutes, '+d.y+' pages').join('. '):'')
+ }else if(p.kind==='matrix'){
+  const k=p.labels.length-1,w=282/k,h=55
+  height=48+k*h+16
+  const [col,row]=p.entries[picks[0]]||[]
+  p.labels.slice(0,-1).forEach((l,i)=>{
+   const mid=105+w*(i+.5)
+   if(i===col)s+=rect(105+w*i+2,3,w-5,32,pale,5)+line(mid-w*.32,34,mid+w*.32,34,green,2)
+   s+=text(mid,19,l,'middle',16,i===col?730:620,i===col?green:ink)
+  })
+  p.labels.slice(1).forEach((l,i)=>{
+   const mid=42+h*(i+.5)
+   if(i+1===row)s+=rect(3,mid-19,97,38,pale,5)+line(99,mid-13,99,mid+13,green,2)
+   s+=text(91,mid,l,'end',16,i+1===row?730:620,i+1===row?green:ink)
+  })
+  p.entries.forEach(([a,b,v],i)=>{
+   const x=105+w*a,y=42+h*(b-1),score=(v>0?'+':'')+amount(v)
+   s+=rect(x+2,y+2,w-5,h-5,v<0?'#ffebd8':'#deeefb',5)
+   if(chosen(i))s+=frame(x+2,y+2,w-5,h-5)
+   s+=text(x+w/2,y+h/2-1,score,'middle',18,chosen(i)?760:580,v<0?'#873c06':'#184d84')
+   s+=hit(i,x,y,w-1,h-1)
+  })
+  desc=p.cells.map(c=>c[0]+', correlation '+c[1]+' for '+c[2]+' students').join('. ')
+ }else throw new Error('Unknown guide illustration '+p.kind)
+ return '<svg viewBox="0 0 '+width+' '+height+'" role="img" aria-label="'+esc(p.title+'. '+desc)+'" xmlns="http://www.w3.org/2000/svg"><g aria-hidden="true">'+s+'</g></svg>'
+}
+
+ const all=createChartGuides(studentRows,window.PSStat,[[4,1,4,3,4,3,4,5,5,4,3,2,3,4,3,3,5,1,5,5,3,4,3,4,4,2,5,5,1,2,4,4,5,5,2,3,5,4,4,3,5,3,4,3,5,2,2,5,2,4,2,4,4,4,5,3,3,3,5,3,4,2,5,2,2,4,4,3,3,4,5,4,3,3,3,3,4,3,2,4,4,2,4,4,3,3,5,5,5,5,5,5,4,5,4,5,3,3,1,4,4,3,5,2,3,4,5,5,5,4,2,4,2,4,4,4,4,5,2,4,2,5,5,4,2,5,2,5,5,4,3,2,3,3,3,1,3,5,4,3,3,1,5,4,5,3,4,4,3,4,4,5,3,4,5,5,2,4,4,5,4,3,1],[3,1,4,4,5,4,5,5,5,3,2,5,4,3,3,3,5,2,5,4,4,5,4,4,5,3,5,5,3,4,5,2,4,4,3,4,4,4,4,4,3,2,3,2,4,5,2,3,2,2,1,5,4,5,4,4,3,2,5,3,4,3,5,4,2,3,3,3,4,5,4,4,5,4,4,4,5,3,4,2,3,4,5,4,3,4,4,3,4,4,5,5,4,5,4,5,1,4,4,4,5,4,3,4,4,3,4,4,5,4,5,5,3,2,3,5,4,3,4,5,4,4,5,5,4,3,2,4,4,4,5,4,4,3,1,2,3,5,3,2,2,3,5,5,5,3,3,4,4,5,5,5,4,5,5,4,3,5,4,3,5,3,3],[2,5,2,2,3,1,3,3,2,2,5,5,2,3,4,4,3,5,3,1,5,2,4,4,1,2,2,2,3,3,2,2,3,3,2,4,2,3,2,3,2,3,3,4,3,3,2,4,4,2,5,2,5,3,3,3,3,2,4,2,2,5,3,3,5,2,4,5,4,2,2,3,2,3,3,4,2,4,5,3,4,3,2,3,3,4,4,2,4,3,1,4,3,3,1,2,4,4,4,3,2,2,2,1,1,3,2,3,2,2,4,4,4,4,2,3,3,2,3,4,5,3,5,2,4,2,3,3,4,1,2,4,3,3,3,5,4,3,3,4,3,4,2,4,3,3,4,5,1,1,3,3,3,3,2,3,2,2,4,5,3,5,5],[4,1,4,5,2,4,4,5,4,2,3,2,3,4,1,null,3,2,3,5,4,5,1,2,3,3,3,5,5,1,5,5,5,5,4,3,4,4,4,3,4,3,4,2,4,2,1,3,2,2,3,5,3,4,5,4,2,4,3,3,3,2,4,3,3,4,4,2,4,3,5,4,4,2,3,1,3,2,4,5,5,2,4,2,4,4,5,4,4,5,4,5,5,5,3,2,2,2,2,3,3,4,3,3,3,3,4,4,5,3,3,4,2,3,3,3,3,4,4,3,2,4,5,4,3,3,3,3,3,4,null,3,3,4,3,2,3,4,3,2,1,1,5,3,5,4,1,1,5,3,3,4,4,5,3,3,3,1,3,2,2,2,2],[3,2,3,3,3,4,3,3,5,4,1,1,2,4,1,2,3,1,4,3,1,4,1,3,4,3,4,3,3,3,5,4,4,3,4,3,3,3,3,3,4,4,4,1,4,4,3,5,3,3,2,4,5,3,4,3,3,3,5,2,3,2,4,3,2,2,5,2,4,5,4,4,4,4,4,3,5,5,5,3,4,3,4,4,2,3,3,2,4,4,5,5,5,4,4,5,3,3,1,4,4,3,3,4,4,5,3,3,5,3,4,4,3,4,3,4,3,4,4,4,1,2,5,4,3,4,5,5,3,4,3,4,3,4,3,4,2,5,3,3,2,3,5,4,5,4,2,3,3,3,4,4,4,5,5,4,4,5,4,2,5,2,2]])
+ const lesson=id=>all.find(g=>g.id===id)
+ const named=id=>catalog.find(g=>g.id===(id==='box'?'screen':id))
+ const groups=['All guides','Describe data','Compare groups','Find relationships']
+ const steps=['Explore','Your turn','Check','Explain']
+ const states=new Map()
+ let lastGuide='',indexScroll=0,search='',group=0,origin='',results=null
+ const currentGuide=()=>find('.cg-lesson')?.dataset.guide
+ const create=g=>({step:0,choice:g.initial??-1,tried:false,picks:[],help:0,shown:false,answer:-1,note:''})
+ function state(g){
+  if(!states.has(g.id))states.set(g.id,create(g))
+  return states.get(g.id)
+ }
+ function save(){
+  return {states:[...states],lastGuide,reading:currentGuide(),via:fromGuide?.reading,
+   bookMatch:fromGuide?.match,investMatch:fromGuide?.investMatch,group,search,indexScroll,origin,results}
+ }
+ function restoreGuides(saved){
+  if(!saved)return
+  for(const item of Array.isArray(saved.states)?saved.states:[]){
+   if(!Array.isArray(item))continue
+   const [id,x]=item,g=lesson(id)
+   if(!g||!x||typeof x!=='object')continue
+   const picks=Array.isArray(x.picks)?[...new Set(x.picks.filter(i=>Number.isInteger(i)&&i>=0&&i<g.task.options.length))].slice(0,g.task.target.length):[]
+   const choice=safeInt(x.choice,0,g.options.length-1,g.initial??-1)
+   states.set(id,{step:safeInt(x.step,0,3),choice,tried:choice>=0&&x.tried===true,
+    picks,help:safeInt(x.help,0,2),shown:x.shown===true&&solved(g.task,picks),
+    answer:safeInt(x.answer,0,2,-1),note:cleanText(x.note,1800)})
+  }
+  lastGuide=lesson(saved.lastGuide)?.id||''
+  group=safeInt(saved.group,0,3)
+  search=cleanText(saved.search,150)
+  indexScroll=safeInt(saved.indexScroll,0,1e6)
+  origin=lesson(saved.origin)?.id||''
+  const r=saved.results
+  if(r&&['course','investigations'].includes(r.place))results={place:r.place,query:cleanText(r.query,150),item:cleanText(r.item,190)}
+  if(lesson(saved.via))fromGuide={id:lesson(saved.via).book,reading:saved.via}
+  else if(saved.bookMatch&&lookup(saved.bookMatch.id))fromGuide={id:saved.bookMatch.id,match:{id:saved.bookMatch.id,item:cleanText(saved.bookMatch.item,190)}}
+  else if(saved.investMatch)fromGuide={investMatch:cleanText(saved.investMatch,190)}
+ }
+ function resume(saved){
+  if(!lesson(saved?.reading))return false
+  start(saved.reading,true)
+  return true
+ }
+ const clean=t=>words(t).replace(/\.(?!\d)/g,'').replace(/\bhistagrams?\b/g,'histogram')
+  .replace(/\bgraphs\b/g,'graph').replace(/\bcolours?\b/g,'color').replace(/\s+/g,' ').trim()
+ const ignore=new Set('how do i a an the of it is are by its this my me what from and for in at on to that which with can show look see read make understand find does we you much then there these about graph chart use using between each am as tell when if why some has have your us their those all little thing things saying say meaning vs versus reading get new please help shows showing shown looks called will would should im did dont know graphing give makes really just'.split(' '))
+ const terms=t=>clean(t)
+  // In “what do those bars mean?” the last word asks for an
+  // explanation. A search for “mean” on its own still means average.
+  .replace(/^(what (?:do|does) .+) mean$/,'$1').replace(/^((?:do|does) .+) mean /,'$1 ')
+  .replace(/\b[123]\b/g,n=>['','one','two','three'][n])
+  .replace(/\bagreed\b/g,'agree').replace(/\bcolumns?\b/g,'bar').replace(/\bcauses?\b/g,'cause')
+  .split(' ').filter(w=>w&&!ignore.has(w))
+ // Familiar questions and the names a teacher or a search might use. Scoring
+ // honors a specific chart name without requiring knowledge of a test name.
+ const everyday={
+  frequency:'how many|count|how often|bar charts|bars|bar|number of students|which group has more|why are some bars taller|which bar is the highest|height of a bar|most students|fewest students|read the axis|axis labels|frequency|common|percentage|percentages|which is biggest|category|start|where to begin|y axis|x axis|bar heights|numbers above bars|people in categories|how many people|different heights|height of columns',
+  donut:'pie|pie chart|pie graph|donut|doughnut|donut chart|circular chart|whole circle|slices|slices of a pie|pieces of a circle|pie chart percentages|part of a whole|ring',
+  density:'density|density plot|density chart|density curve|smooth curve|height of peak|higher peak|curve over histogram|night owls|area of a band|area under the curve',
+  violin:'violin|violin chart|violins|violin plot|violin shape|why is it wider|mirrored curve|what do the bulges mean',
+  screen:'histogram|distribution|what is typical|screen time|bins|where are most values|spread out|shape|range of numbers|how many in a range|how are scores distributed|bar width|numbers grouped into ranges|touching bars|bars touch|no gaps|narrow ranges|frequency distribution',
+  box:'middle|average or median|middle value|unusual value|weird point|outliers|box plot|box and whiskers|quartile percentiles|five numbers|quartiles|box with a line|weird data point|min and max|one dot outside the box|IQR|interquartile range|box and whisker graph|lines sticking out|box with dots',
+  ratings:'survey|how people answered|rating scale|agreement|strongly agree|percentages of responses|likert scale|colors|stacked|stacked bar plot|stacked bar graph|what do the colors mean|survey answers|agree or disagree|class survey|survey results|100 percent|different colors in one bar|how many people agree|share of responses|bars with sections',
+  normal:'bell curve|normal curve|how did i do|rank|how high is my score|percentiles|z score|above average|zscore|percentile|percentile rank|shaded area|shaded part|compared to class|area under a bell curve|area under a normal curve',
+  independent:'two groups|compare two groups|which group is higher|higher average|different students|how much sleep|compare averages|mean difference|independent t test|two sample t test|different people|compare means|group with higher mean|one group higher|different group sizes|live on campus off campus|sleep at home',
+  errors:'what do the lines mean|what are those lines|lines above bars|error bars|confidence|uncertainty|what is plus or minus|standard error|standard deviation|what is the line on top of the bar|confidence intervals|SD|SE|CI|95% CI|how sure|plus minus|95 percent|lines above or below dots|trust an average|top of bars|little t shaped lines',
+  paired:'before after|before and after|same people twice|same students|change over two weeks|did it go up or down|two scores|paired samples t test|individual changes|two measurements per person|compare pre post|paired scores',
+  repeated:'more than twice|over time|line chart|multiple visits|same students over time|time series|line graph|line going up|trends across weeks|repeated observations|follow someone|line plot going up and down|several weeks|tracking one person|one person and the average|compare an individual',
+  oneway:'compare groups|compare three groups|compare several groups|biggest difference|different averages|more than two groups|which is highest|one way ANOVA|different averages|averages different',
+  twoway:'pairs of bars|side by side|grouped bars|two factors|two variables and groups|compare differences|interaction effect|clusters|two colors|two bars next to each other|side by side bars|bars in pairs|two bars for each category|pairs of columns|bars in each category',
+  pearson:'dots|points|one dot|what does each dot mean|what do the dots mean|cloud of dots|relationships|are they related|go together|relationship|cause|does one cause the other|scatter plot|correlation vs causation|sleep and grades|upward or downward|pattern direction|which way the pattern goes|one thing causes another|higher grades|correlation|more sleep in a scatterplot',
+  regression:'predict|how to estimate|prediction|a line through dots|trend line|best fit|line of best fit|equation|residuals|straight line|slope|actual and predicted|difference between a dot and the line|dot to line',
+  matrix:'a grid|table of correlations|correlation matrix|most related|strongest link|heat map|colored squares|many variables|pattern of squares|negative number|strength and direction of a correlation|strongest relationship'
+ }
+ const termsIndex=all.map(g=>{
+  const l=named(g.id)
+  const preferred=everyday[g.id].split('|').concat([g.type,g.title,g.topic,g.id==='box'?'':l.name]).map(x=>terms(x).join(' '))
+  const tokens=new Set(terms([preferred.join(' '),g.tags,g.id==='box'?'':l.tags].join(' ')))
+  return {g,preferred,tokens:[...tokens]}
+ })
+ function matches(value){
+  const queryWords=terms(value)
+  if(!clean(value))return all
+  if(!queryWords.length)return /\b(chart|graph|read)\b/.test(clean(value))?[all[0]]:[]
+  const key=queryWords.join(' ')
+  function score({g,preferred,tokens}){
+   if(preferred.includes(key))return 120
+   const stem=t=>t.length>3?t.replace(/s$/,''):t
+   const hits=queryWords.map(w=>tokens.some(t=>stem(t)===stem(w))?3:
+    w.length>1&&tokens.some(t=>t.startsWith(w))?1:0)
+   const partial=hits.includes(0)
+   // Allow a few unfamiliar words in a question when at least two
+   // distinct clues agree. Never let a weak match outrank a full one.
+   if(partial){
+    const clues=new Set(queryWords.filter((w,i)=>hits[i]===3))
+    if(clues.size<2||clues.size*2<new Set(queryWords).size)return 0
+   }
+   return (partial?0:40)+hits.reduce((s,i)=>s+i,0)+(preferred.some(t=>t.includes(key))?15:0)
+  }
+  return termsIndex.map(item=>[item.g,score(item)]).filter(a=>a[1]).sort((a,b)=>b[1]-a[1]).map(a=>a[0])
+ }
+ const control=(key,inside,cls='pa-quiet',extra='')=>'<button type="button" class="'+cls+'" data-cg="'+key+'" '+extra+'>'+inside+'</button>'
+ function iconFor(g){
+  const columns=(heights,step,bar,colors,dx=6)=>heights.map((h,i)=>'<rect x="'+(dx+i*step)+'" y="'+(35-h)+'" width="'+bar+'" height="'+h+'" rx="1" fill="'+colors[i%colors.length]+'"/>').join('')
+  const special={
+   donut:'<circle cx="32" cy="21" r="13" fill="none" stroke="#376fb2" stroke-width="10"/><path d="M32 8a13 13 0 0 1 13 13" fill="none" stroke="#a44a17" stroke-width="10"/><path d="M45 21a13 13 0 0 1-13 13" fill="none" stroke="#007866" stroke-width="10"/>',
+   density:'<path d="M3 37Q13 36 17 20C25-10 36 22 41 26Q49 35 61 37Z" fill="#dceafb" stroke="#225e9a" stroke-width="2"/><path d="M21 36V11Q26 2 32 14V36Z" fill="#08786a"/>',
+   violin:[15,33,51].map((x,i)=>'<g transform="translate('+x+' 0)"><path d="M0 3C-1 10 -8 '+(20-i*6)+' -6 26Q-5 32 0 39Q5 32 6 26C8 '+(20-i*6)+' 1 10 0 3Z" fill="#376fb2"/><circle r="2" cy="'+(24-i*4)+'" fill="white"/></g>').join(''),
+   frequency:columns([23,28,18,18],14,10,['#376fb2']),
+   independent:columns([24,26],24,18,['#376fb2'],11),
+   oneway:columns([18,22,29],18,13,['#376fb2']),
+   twoway:[18,22,28].map((v,i)=>columns([v,v+[-2,1,4][i]],9,7,['#376fb2','#a44a17'],3+i*21)).join(''),
+   errors:[25,6,12].map((w,i)=>'<g transform="translate(32 '+(8+i*13)+')" stroke="#235eab" stroke-width="2"><path d="M-'+w+' -4v8m0-4h'+2*w+'m0-4v8"/><circle r="2" fill="#235eab"/></g>').join(''),
+   box:'<path stroke="#2563a5" stroke-width="2.5" d="M7 12v18m0-9h43m0-9v18"/><rect x="18" y="8" width="23" height="26" rx="2" fill="#d1e6fd" stroke="#2862a3" stroke-width="2"/><path stroke="#007866" stroke-width="3" d="M26 8v26"/><circle cx="58" cy="21" r="3" fill="#a44a17"/>',
+   ratings:[.5,.35,.66].map((p,i)=>'<path stroke="#e2ad78" stroke-width="8" d="M4 '+(9+12*i)+'h56"/><path stroke="#087a6c" stroke-width="8" d="M60 '+(9+12*i)+'h-'+56*p+'"/>').join(''),
+   matrix:[0,1,2,3,4,5].map((t,i)=>'<rect x="'+(7+[0,0,1,0,1,2][i]*17)+'" y="'+(4+[0,1,1,2,2,2][i]*12)+'" rx="2" width="14" height="10" fill="'+['#c17843','#7ba8d8','#e5ac7a','#9abde6','#f0b885','#235eab'][i]+'"/>').join('')
+  }
+  if(special[g.id])return '<svg aria-hidden="true" viewBox="0 0 64 42">'+special[g.id]+'</svg>'
+  return mark(named(g.id).art).outerHTML
+ }
+ function paint(){
+  taskSize?.disconnect()
+  taskSize=null
+  search=query.value.slice(0,150)
+  group=which
+  const filtered=!!search.trim(),first=all[0],prior=lesson(lastGuide)
+  const list=matches(search).filter(g=>!group||named(g.id).topic===group)
+  const lead=!filtered&&!group
+  const resume=prior&&prior!==first?control('continue','Continue · '+esc(prior.type)+glyph('right'),'cg-continue'):''
+  const intro=lead?'<section class="cg-start"><div><span class="cg-eyebrow">Start here · Read a bar chart</span>'+
+    '<h2>'+esc(first.title)+'</h2><p>Start with a chart of 163 fictional students. Then try a different chart on your own. Your project stays unchanged.</p>'+
+    '<div class="cg-launch"><button type="button" class="pa-primary cg-start-btn" data-lesson="'+first.id+'">'+(prior===first?'Continue guide':states.has(first.id)?'Return to the bar chart':'Start with a bar chart')+glyph('ar')+'</button>'+resume+'</div></div>'+
+    '<div class="cg-preview" aria-hidden="true">'+draw(first.plot,[],true)+'</div></section>':''
+  const selector='<label class="cg-filter"><span>Show</span><select aria-label="Show chart guides by topic">'+groups.map((l,i)=>'<option value="'+i+'"'+(i===group?' selected':'')+'>'+l+'</option>').join('')+'</select></label>'
+  const grid=a=>'<div class="cg-list">'+a.map(g=>'<button type="button" data-lesson="'+g.id+'" class="cg-row"><span class="cg-art">'+iconFor(g)+'</span>'+
+    '<span class="cg-name"><b>'+esc(g.title)+'</b><small>'+esc(g.type)+' · '+esc(({box:'Quartiles and median',errors:'Confidence intervals',matrix:'Pearson’s r',frequency:'Frequencies'})[g.id]||named(g.id).name)+'</small></span>'+glyph('right')+'</button>').join('')+'</div>'
+  const cards=filtered||group?grid(list):groups.slice(1).map((name,i)=>{
+   const a=list.filter(g=>named(g.id).topic===i+1&&g!==first)
+   return '<section class="cg-part"><h3>'+name+'</h3>'+grid(a)+'</section>'
+  }).join('')
+  const count=list.length+' guide'+(list.length===1?'':'s')
+  const root=document.createElement('div')
+  root.className='cg-index'
+  root.innerHTML=intro+'<div class="cg-heading"><h2>'+(filtered?'Search results · '+count:lead?'More questions':'Choose a question')+'</h2>'+
+   (filtered?control('clear',glyph('close')+'Clear search'):selector)+'</div>'+
+   (list.length?cards:'<div class="cg-empty"><h3>No matching chart guides</h3><p>Try “dots,” “averages,” or “before and after.”</p>'+control('clear','See all chart guides','pa-btn')+'</div>')
+  content.replaceChildren(root)
+  if(filtered)related(root,'guides',search)
+  root.onclick=e=>{
+   // The preview points to the same first guide as the adjacent button.
+   if(e.target.closest('.cg-preview')){start(first.id);return}
+   const btn=e.target.closest('button')
+   if(!btn)return
+   if(btn.dataset.lesson){start(btn.dataset.lesson);return}
+   const a=btn.dataset.cg
+   if(a==='clear'){query.value='';which=0;paint();query.focus({preventScroll:true})}
+   if(a==='continue')start(lastGuide)
+  }
+  const select=root.querySelector('.cg-filter select')
+  if(select)select.onchange=()=>{
+   which=Number(select.value)
+   paint()
+   content.querySelector('.cg-filter select').focus({preventScroll:true})
+  }
+  status.textContent=count+' available'
+  card.scrollTop=0
+ }
+ function start(id,resuming=false,source=null){
+  const g=lesson(id)
+  if(!g){guides();return}
+  if(!resuming){
+   results=source
+   indexScroll=source||tab==='guides'?card.scrollTop:0
+   if(tab!=='guides'){search='';group=0}
+   origin=id
+  }
+  current=null;fromGuide=null;lastGuide=id
+  status.textContent=''
+  markLesson();mode('study')
+  render(g)
+  queueSave()
+ }
+ // Restore the exact search and button that opened a related result,
+ // including a trip from the guide into the book and back.
+ function openRelated(target,item){
+  indexScroll=card.scrollTop
+  if(target.book){
+   fromGuide={id:target.book,match:{id:target.book,item}}
+   study(target.book)
+  }else invest.begin(target.investigation,item)
+ }
+ function back(allGuides=false,item=''){
+  fromGuide=null
+  const prior=results
+  results=null
+  let target
+  if(allGuides){
+   guides()
+   target=content.querySelector('[data-lesson]')
+  }else if(prior&&!item){
+   query.value=prior.query
+   if(prior.place==='course')browse(prior.query)
+   else invest.list(prior.query)
+   item=prior.item
+  }else{
+   guides(search,group)
+   target=content.querySelector('[data-lesson="'+origin+'"]')||content.querySelector('[data-lesson]')
+  }
+  if(item)target=[...section.querySelectorAll('.pa-related button')].find(b=>b.offsetWidth&&b.textContent===item)
+  card.scrollTop=allGuides?0:indexScroll
+  if(target){
+   target.focus({preventScroll:true})
+   const b=target.getBoundingClientRect(),c=card.getBoundingClientRect()
+   if(b.top<Math.max(c.top,top.getBoundingClientRect().bottom)||b.bottom>c.bottom)target.scrollIntoView({block:'center'})
+  }else query.focus()
+  queueSave()
+ }
+ function returnFromBook(){
+  const match=fromGuide?.match?.item||fromGuide?.investMatch
+  if(match){back(false,match);return true}
+  if(!fromGuide?.reading)return false
+  start(fromGuide.reading,true)
+  return true
+ }
+ const solved=(t,a)=>a.length===t.target.length&&t.target.every(i=>a.includes(i))
+ // The first question can be answered on paper without a live control.
+// The other prompts, small chart and response order match the guide.
+function worksheet(g){
+ const starters={
+  frequency:'Taller bars count more students. Circle the bar for sophomores. How many of the 163 students are sophomores? Is that more than half?',
+  donut:'The whole ring counts 163 students. Trace the Junior and Senior slices. Do they represent the same number of students? Explain the reason for your answer.',
+  density:'The area from 4 to 6 hours is about 40% of the whole. Of 49 night owls, 22 reported at least 4 but under 6 hours. Shade this band. Estimate which of the next two bands is smaller.',
+  violin:'Each shape shows one group. A wider part means more scores cluster nearby. Compare the Spaced violin near 76 and near 100 points. Which part is wider? Use the white dot for the middle score.',
+  screen:'Each bar covers one hour, including the start but excluding the end. Draw a bracket over the bars from 4 to under 6. How many students do they count together?',
+  box:'The box covers the middle half of the ordered times. Read the median at the line inside. Estimate the times beyond the thin lines called whiskers. How many separate dots do you see?',
+  ratings:'Each strip shows all answers to one question. The underlines combine ratings 4 and 5. Which has the largest share? For Support, 61 of 163 chose 4 and 45 chose 5.',
+  normal:'This smooth model puts about 87% of scores at or below 80. The sample has 144 of 163 there. Trace the area to the left of 67. Is it larger or smaller than the shaded area?',
+  independent:'Bar tops show average hours. Counts are below the bars. Which group has more students? Which has the higher average? Subtract to find the gap in hours.',
+  errors:'Standard deviation (SD) shows how 94 students vary. High and low times can balance out. Standard error (SE) measures uncertainty in the average. A 95% confidence interval (CI) gives a range for it. Circle the longest line.',
+  paired:'Each line follows one student. Higher scores mean more stress. Trace S004 from week 1 to week 6. Subtract the first score from the last. What does the sign tell you?',
+  repeated:'The solid line shows the average for the same 158 students each week. The dashed line follows S001. Draw an arrow along each line from week 6 to week 12. Which rises and which falls?',
+  oneway:'Circle the highest and lowest average scores. What is the gap in points? Use the counts below the bars to check if the largest group also has the highest average.',
+  twoway:'Each pair gives two average exam scores. Subtract on campus (left) from off campus (right). Write each gap above the pair. Use the rounded labels. Which method shows the largest gap?',
+  pearson:'Each dot is one student. GPA means grade point average. Trace S010 down to the bottom scale and across to the left. How many hours did this student sleep? What was their GPA?',
+  regression:'Dots are observations. The straight line predicts grade point average (GPA). From 9 hours on the bottom scale, trace up to the line and across to the left. What GPA does the line predict?',
+  matrix:'Each square compares two measures. GPA means grade point average. Plus means they tend to rise together. Minus means they tend to move in opposite directions. Circle the number farthest from zero. Which pair is strongest?'
+ }
+ const t=g.task
+ const headings=['Explore','Your turn','Check','Explain']
+ const h=i=>'<h2><span>'+(i+1)+'</span> '+headings[i]+'</h2>'
+ const field=(n=1)=>'<div class="tx-lines">'+'<div></div>'.repeat(n)+'</div>'
+ function scene(i,p,copy){
+  const selected=i?[]:({normal:[2],paired:[2],repeated:[1],pearson:[1],regression:[2]})[g.id]||[]
+  return '<section class="cg-pair"><div><b>'+esc(p.title)+'</b>'+draw(p,selected,'worksheet')+'</div>'+
+   '<aside>'+h(i)+copy+field()+'</aside></section>'
+ }
+ return '<article class="psheet tx-paper cg-paper" data-guide="'+g.id+'">'+
+  '<header><b>Pandion · Chart guides</b><span>'+esc(g.type)+' · '+esc(g.topic)+'</span></header>'+
+  '<h1>'+esc(g.title)+'</h1>'+
+  scene(0,g.plot,'<p>'+esc(starters[g.id])+'</p>')+
+  scene(1,t.plot,'<p><strong>'+esc(t.title)+'</strong> '+esc(t.intro)+(g.id==='normal'?' Shade the area to the left of your choice.':'')+'</p><p class="cg-choices"><strong>Circle '+(t.target.length===2?'two':'one')+'.</strong> '+t.options.map(o=>'<span>'+esc(o)+'</span>').join(' ')+'</p>')+
+  h(2)+'<p>'+esc(g.check.scene)+' <strong>'+esc(g.check.question)+'</strong> Circle one.</p>'+
+  '<ul>'+g.check.choices.map(([answer],j)=>'<li><b>'+('ABC'[j])+'</b> '+esc(answer)+'</li>').join('')+'</ul>'+
+  h(3)+'<p>'+esc(g.reflect[0])+'</p>'+field(3)+
+  '<footer>Use the first chart for your explanation. The sample data are simulated.<span>Student wellbeing</span></footer></article>'
+}
+
+ // The explanation should always show the evidence it asks about, even
+ // when a different part of the chart was last selected during exploration.
+ function evidence(g){
+  const cutoff=g.id==='normal'?g.plot.cells[2]:[]
+  return ({
+   frequency:[1,'All four bars together count 163 students. The number above each bar is a count for that year.'],
+   donut:[2,'Junior and Senior have equal slices. Use 163 students as the whole class.'],
+   density:[0,'The curve shades 39.8% of the area. In the sample, 22 of the 49 night owls reported at least 4 but under 6 hours.'],
+   violin:[2,'Compare the shape around 76 and 100 points in the Spaced group. Both sides show the same students.'],
+   screen:[0,'The two marked bars cover 4 to under 6 hours. What happens to their counts when they become one bar?'],
+   box:[0,'Use the three values on the box itself. The thin lines outside it are the whiskers.'],
+   ratings:[1,'Support received 163 answers. Open “See the numbers” and find the counts for ratings 4 and 5 under Support.'],
+   normal:[2,'The curve puts '+cutoff[1]+' of scores at or below '+cutoff[0]+'. In the sample, that’s '+cutoff[2]+' of '+g.plot.n+' scores ('+cutoff[3]+').'],
+   independent:[1,'The average for each group is at the bar top. One hour is 60 minutes.'],
+   errors:[0,'Compare the marked rows. SD means standard deviation. SE means standard error. The ± numbers give the distances from the same average.'],
+   paired:[2,'Higher scores mean more stress. Read S004 from left to right, matching the two weeks for the same person.'],
+   repeated:[1,'The solid line tracks the same 158 students’ average stress. The dashed line follows S001. Compare weeks 6 and 12.'],
+   oneway:[2,'Compare the two marked heights to find the gap. The numbers below the bars tell you the sizes of the groups.'],
+   twoway:[2,'For each marked pair, subtract the left average from the right. For Cramming, the labels give −0.13. Using all the digits gives −0.12.'],
+   pearson:[1,'S010 is one of the 93 students in the plot. Compare the location of this dot with the shape of the whole group.'],
+   regression:[2,'The marker at 9 hours shows the prediction. Compare its position with the nearby observations.'],
+   matrix:[-1,'A plus or minus sign describes direction. Compare how far each number is from zero for strength.']
+  })[g.id]
+ }
+ const ep=t=>esc(t).replace(/\*([^*]+)\*/g,'<strong>$1</strong>')
+ function destination(g){
+  const url=new URL(location.href)
+  url.search='';url.hash=''
+  url.searchParams.set('example',Date.now().toString(36)+Math.random().toString(36).slice(2,10))
+  url.searchParams.set('lesson',g.id==='box'?'screen':g.id)
+  if(g.id==='box')url.searchParams.set('quartiles','1')
+  return esc(url.href)
+ }
+ function table(p){
+  const note={
+   donut:'The full circle represents '+p.n+' students. Rounded percentages may fall just short of 100%.',
+   curve:p.n?'The ranges include the starting hour and stop before the ending hour. Some students fall outside the three ranges.':'Each percentage describes the area under the curve between the two times.',
+   violin:p.cuts?'Compare widths at three points on the same shape.':'Both the median and the location of the widest part are in exam points. The widest location is approximate.',
+   intervals:'All values are in '+(p.unit||'').toLowerCase()+'. The ± amount is the distance from the average to either end. Each number is rounded separately.',
+   groups:p.dp?'The gap is off campus minus on campus, in points. It uses the original averages. Rounding can change the last digit.':'The gap is Elm minus Pine, in minutes.',
+   normal:p.n?'Each row includes the score in that row and all lower scores. The sample has '+p.n+' scores.':'The percentages describe the area up to each time on this curve.',
+   ratings:'Ratings 1 through 5 show counts. “4 or 5” combines those ratings as a share of the total.',
+   lines:'Read each line in time order. '+(p.unit==='Stress score'?'Higher scores mean more stress.':p.unit==='Laps'?'Each number counts laps.':'Each number is a quiz score in points.'),
+   box:p.ordered?'All nine times in order, in minutes, are '+p.ordered.join(', ')+'.':'Each separate dot is one response. Equal times can occur more than once.',
+   scatter:(p.line?'The first three rows are predictions. ':'')+(p.data?.length>15?'Each student has one row.':'Each letter identifies one '+(p.line?'reading session.':'runner.')),
+   matrix:'Each count includes only students with both measurements.'
+  }[p.kind]
+  const density=p.head.length<3?'short':p.head.length===3?'three':p.head.length===4?'four':'wide'
+  return (note?'<p class="cg-table-note">'+esc(note)+'</p>':'')+
+   '<table role="table" class="cg-table-'+density+'"><caption class="tx-sr">'+esc(p.title)+'</caption>'+
+   '<thead role="rowgroup"><tr role="row">'+p.head.map(h=>'<th role="columnheader" scope="col">'+esc(h)+'</th>').join('')+'</tr></thead>'+
+   '<tbody role="rowgroup">'+p.cells.map(r=>'<tr role="row"><th role="rowheader" scope="row">'+esc(r[0])+'</th>'+
+    r.slice(1).map((c,i)=>{
+     const label=p.kind==='ratings'&&i<5?'Rating '+p.head[i+1]:p.head[i+1]
+     return '<td role="cell"><span aria-hidden="true" data-label="'+esc(label)+'"></span>'+esc(c)+'</td>'
+    }).join('')+'</tr>').join('')+'</tbody></table>'
+ }
+ // Match chart targets to data rows without assuming a new row order when
+ // showing just part of the source, e.g. three linked dots in a larger cloud.
+ function followRows(figure,p,picks){
+  const region=figure.querySelector('[role=region]'),tab=region.querySelector('table')
+  const rows=[...tab.tBodies[0].rows]
+  function targets(i){
+   if(p.kind==='scatter'&&!p.line)return [p.cells.findIndex(r=>r[0]===p.reads[i].id)]
+   if(p.kind==='box')return p.example?[[2],[1,3],[0,4],rows.slice(5).map((_,j)=>j+5)][i]:[i+1]
+   return [p.highlight??i]
+  }
+  const matches=new Set(picks.flatMap(targets))
+  rows.forEach((r,j)=>{
+   const chosen=matches.has(j)
+   r.toggleAttribute('data-chosen',chosen)
+   if(chosen)r.cells[0].setAttribute('aria-label',r.cells[0].textContent+', selected in chart')
+   else r.cells[0].removeAttribute('aria-label')
+  })
+  const reminder=figure.querySelector('.cg-scroll')
+  reminder.hidden=region.scrollHeight<=region.clientHeight+2
+  if(!region.clientHeight||!matches.size)return
+  const target=rows[[...matches][0]]
+  const bounds=region.getBoundingClientRect(),first=target.getBoundingClientRect()
+  const top=bounds.top+tab.tHead.getBoundingClientRect().height
+  if(first.top<top||first.bottom>bounds.bottom)region.scrollTop+=first.top-top
+ }
+ function chosen(g,s){
+  return s.choice===-1?[]:[s.choice]
+ }
+ function visual(g,s,practice=false){
+  const d=practice?g.task:g
+  const plot=d.variants?.[s.choice]||d.plot
+  if(!practice&&s.explaining){
+   // A comparison needs both marks and both matching rows. In a histogram
+   // the buttons change bin width, but these indices refer to the two bins.
+   if(g.id==='screen')return [{...plot,highlight:undefined},[plot.highlight,plot.highlight+1]]
+   const pair={donut:[2,3],errors:[0,1],oneway:[0,2],twoway:[0,2]}[g.id]
+   if(pair)return [plot,pair]
+  }
+  return [plot,practice?s.picks:chosen(g,s)]
+ }
+ function plotFrame(g,s,practice=false,staticView=false){
+  const [at,caption]=staticView?evidence(g):[]
+  const [p,selection]=visual(g,staticView?{choice:at,explaining:true}:s,practice)
+  return '<figure class="tx-figure"><div class="tx-legend"><h3>'+esc(p.title)+'</h3><span>'+(practice?'New example':'Simulated data')+'</span></div>'+
+   '<div class="tx-graph">'+draw(p,selection,staticView)+'</div><figcaption>'+esc(caption||p.caption)+'</figcaption>'+
+   '<details class="cg-numbers"><summary>See the numbers'+glyph('down')+'</summary><div tabindex="0" role="region" aria-label="Values for '+esc(p.title)+'">'+table(p)+'</div><small class="cg-scroll" hidden>Scroll in the table for more rows.</small></details></figure>'
+ }
+ function show(el,afterPick=false){
+  const root=el?.closest('.cg-lesson')
+  if(!root?.isConnected||!el.offsetHeight)return
+  const rc=card.getBoundingClientRect()
+  const head=root.querySelector('.tx-head'),guard=getComputedStyle(head).position==='sticky'?head.getBoundingClientRect().height:0
+  let top=rc.top+guard+8,bottom=rc.bottom-12
+  // An on-screen keyboard can cover part of the card without resizing
+  // its layout. Leave enough scroll room to keep the writing area clear.
+  const view=window.visualViewport
+  if(el.id==='cg-note'&&view&&view.scale===1){
+   top=Math.max(top,view.offsetTop+8)
+   const covered=Math.max(0,rc.bottom-view.offsetTop-view.height)
+   root.style.setProperty('--cg-covered',Math.ceil(covered)+'px')
+   bottom-=covered
+  }
+  const b=el.getBoundingClientRect()
+  let delta=b.height>bottom-top||b.top<top?b.top-top:Math.max(0,b.bottom-bottom)
+  // Once a keyboard user makes a choice, reveal as much of the result
+  // as will fit without scrolling their focus ring off either edge.
+  const active=document.activeElement
+  if(active&&root.contains(active)&&active.matches('button:focus-visible,summary:focus-visible,a:focus-visible')){
+   const f=active.getBoundingClientRect()
+   if(f.height&&f.height<bottom-top)delta=Math.max(f.bottom-bottom,Math.min(delta,f.top-top))
+  }
+  // If the next step is still hidden, keep every choice in view
+  // alongside the readout whenever both fit.
+  if(afterPick&&el.matches('.tx-read,.tx-result')){
+   const picks=root.querySelector('.cg-picks').getBoundingClientRect()
+   if(picks.top>=top&&b.bottom-picks.top<=bottom-top)delta=Math.min(delta,picks.top-top)
+  }
+  if(delta)card.scrollBy({top:delta,behavior:afterPick&&!matchMedia('(prefers-reduced-motion: reduce)').matches?'smooth':'instant'})
+ }
+ // Rotation or resizing does not send a second focus event. Follow only
+ // the active editor. Leave manual scrolling and pinch zoom alone.
+ const viewport=window.visualViewport||window
+ viewport.addEventListener('resize',()=>{
+  const note=document.activeElement
+  if(note?.id!=='cg-note'||viewport.scale>1)return
+  requestAnimationFrame(()=>{if(document.activeElement===note)show(note)})
+ })
+ let taskSize
+ function render(g){
+  taskSize?.disconnect()
+  taskSize=null
+  libraryTitle(g.type+' · Chart guides')
+  const s=state(g),step=s.step,t=g.task,next=all[all.indexOf(g)+1]
+  const root=dom('div','study')
+  root.classList.add('tx-lesson','cg-lesson');root.dataset.guide=g.id;root.dataset.stage=step
+  const q=k=>root.querySelector(k),by=k=>q('[data-cg="'+k+'"]')
+  const button=(key,label,more='')=>control(key,label+glyph('ar'),'pa-primary tx-primary',more)
+  const title=(heading,lead)=>'<div class="tx-intro"><h2 tabindex="-1" id="pa-title" aria-describedby="cg-intro">'+esc(heading)+'</h2><p id="cg-intro">'+ep(lead)+'</p></div>'
+  const backButton=control('back',glyph('left')+(results?'Search results':'Chart guides'))
+  const bookName=(lookup(g.book).practice?'':g.book+' · ')+lookup(g.book).title
+  const book=control('book',glyph('book')+'Textbook · '+esc(bookName),'pa-link')
+  const studio='<a class="pa-link" data-cg-link tabindex="0" href="'+destination(g)+'" target="_blank" rel="noopener">'+glyph('ruler')+'<span>Open sample in Studio (new tab)</span></a>'
+  const projectChart=chartInProject(named(g.id))
+  const inProject=projectChart?control('project',glyph('ruler')+'View “'+esc(projectChart.name)+'” in my project'):''
+  const menu='<details class="sp-menu"><summary class="tx-more" aria-label="More guide options">'+'<svg width="19" height="19" viewBox="0 0 19 19" fill="currentColor" aria-hidden="true"><path d="M3 8a1.6 1.6 0 1 0 .01 0M9.5 8a1.6 1.6 0 1 0 .01 0M16 8a1.6 1.6 0 1 0 .01 0"/></svg><span>More</span></summary><div>'+
+   control('print',glyph('print')+'Print a blank worksheet')+book+studio+inProject+control('restart',glyph('reset')+'Start again and keep my note')+'</div></details>'
+  const bar='<div class="pa-tools tx-bar">'+backButton+'<span class="tx-loc">'+esc(g.type)+'</span><span class="pa-grow"></span>'+menu+
+   action('exit','','close','quiet','aria-label="Return to project"')+'</div>'
+  const path='<nav class="tx-path" aria-label="Guide steps">'+steps.map((l,i)=>control('step'+i,'<span>'+(i+1)+'</span>'+l,'tx-step',i===step?'aria-current="step"':'')).join('')+'</nav>'
+  const info='<details class="tx-how"><summary>How it works'+glyph('down')+'</summary>'+g.how.map(v=>'<p>'+ep(v)+'</p>').join('')+book+'</details>'
+  const jump=control('feedback','See feedback ↓','pa-link cg-jump','hidden')
+  function exercise(practice){
+   const d=practice?t:g
+   const size=d.options.length
+   return title(d.title,d.intro)+'<div class="tx-board"><div class="tx-act"><h3 id="cg-prompt"><span>'+esc(d.prompt)+'</span></h3>'+
+    '<div class="cg-choice-stack"><div class="cg-picks" data-options="'+size+'" role="group" aria-labelledby="cg-prompt">'+
+    d.options.map((o,i)=>control('pick'+i,d.definitions?'<b>'+esc(o)+'</b><span>'+esc(d.definitions[i])+'</span>':esc(o),'cg-pick','aria-pressed="false"')).join('')+'</div><div class="cg-starting" role="status"></div>'+jump+'</div></div>'+
+    '<div class="tx-diagram">'+plotFrame(g,s,practice)+'</div><div class="tx-result">'+
+    (practice?control('choices','↑ Back to choices','pa-link cg-return','hidden'):'')+'<div role="status" aria-atomic="true"><div class="tx-read" tabindex="-1"></div></div>'+
+    (practice?'<div class="cg-help">'+control('hint','Get a hint','pa-link')+control('solution','Show one solution','pa-link')+control('clear','Start this task over','pa-link')+'</div>':'')+
+    '<div class="tx-go">'+(practice?button('step2','Check your understanding'):button('step1','Try it yourself'))+'</div>'+(practice?'':info)+'</div></div>'
+  }
+  function quiz(){
+   return title('Check your understanding',g.check.scene)+'<div class="tx-check"><h3 id="cg-question">'+esc(g.check.question)+'</h3>'+
+    '<p class="tx-method">Choose one answer. You can try again.</p><div class="tx-options" role="group" aria-labelledby="cg-question">'+
+    g.check.choices.map(([a],j)=>control('answer'+j,'<span aria-hidden="true">'+('ABC'[j])+'</span>'+esc(a),'tx-answer','aria-pressed="false"')).join('')+
+    '</div>'+jump+'<div class="tx-feedback" tabindex="-1" role="status" aria-atomic="true"></div><div class="tx-go">'+button('step3','Explain the idea')+'</div></div>'
+  }
+  function reflect(){
+   return title('Explain it in your own words',g.reflect[0])+
+    '<div class="tx-reflect"><div>'+plotFrame(g,s,false,true)+'</div><div class="cg-write"><label for="cg-note">Say it aloud or write it here <span>Optional</span></label>'+
+    '<textarea id="cg-note" rows="4" maxlength="1800" aria-describedby="cg-draft" placeholder="'+esc(g.reflect[1])+'">'+esc(s.note)+'</textarea>'+
+    '<div class="tx-note-foot"><span class="tx-notice" id="cg-draft" data-draft role="status">'+esc(draftLabel())+'</span>'+
+      control('copy','Copy','pa-link','aria-label="Copy my explanation"'+(s.note.trim()?'':' disabled'))+'</div>'+
+    '<details class="tx-model"><summary>Compare with an example'+glyph('down')+'</summary><p>'+ep(g.reflect[2])+'</p><p class="cg-self">'+esc(g.selfCheck)+'</p></details>'+
+    '<div class="cg-further">'+book+'<div>'+studio+'<p>'+esc(g.studio)+'</p></div></div></div></div>'+
+    '<div class="tx-finish">'+control('again',glyph('reset')+'Try this guide again','pa-link')+
+    (next?button('next','Next guide · '+esc(next.type)):button(results||search||group?'all':'back','Browse all chart guides'))+'</div>'
+  }
+  const prev=step?control('step'+(step-1),glyph('left')+['','Back to example','Back to your task','Back to check'][step]):''
+  root.innerHTML='<div class="tx-head">'+bar+'<div class="tx-track">'+path+'</div></div><div class="tx-body">'+
+   (step<2?exercise(step===1):step===2?quiz():reflect())+'</div><footer class="tx-bottom"'+(prev?'':' data-compact')+'>'+prev+control('top','Back to top','pa-quiet tx-back-top')+'</footer>'
+  panel.replaceChildren(root)
+  // On short screens the diagram can separate a hint from the choices.
+  // Offer a way back without discarding either the hint or the student's pick.
+  function placeReturn(){
+   if(!root.isConnected)return
+   const out=q('.tx-read'),back=by('choices')
+   const head=q('.tx-head')
+   const fixed=getComputedStyle(head).position==='sticky'?head.offsetHeight:0
+   const span=q('.tx-result').getBoundingClientRect().bottom-q('.cg-picks').getBoundingClientRect().top
+   back.hidden=out.hidden||!q('.tx-go').hidden||span<=card.clientHeight-fixed-20
+  }
+  function updateChart(change){
+   const [p,picks]=visual(g,s,step===1)
+   if(change){
+    q('.tx-graph').innerHTML=draw(p,picks)
+    if(g.variants&&!step)q('.cg-numbers div').innerHTML=table(p)
+   }
+   const figure=q('.cg-numbers')
+   if(figure.open)followRows(figure,p,picks)
+   ;(step?t:g).options.forEach((_,i)=>by('pick'+i).setAttribute('aria-pressed',String(picks.includes(i))))
+   const out=q('.tx-read')
+   if(!step){
+    const prompt=q('#cg-prompt')
+    prompt.dataset.cue=s.tried?g.prompt:g.again
+    prompt.firstElementChild.textContent=s.tried?g.again:g.prompt
+    if(s.choice!==-1){
+     const [lead,why]=g.observe(s.choice)
+     out.innerHTML='<div class="tx-kicker">'+esc(lead)+'</div><p>'+ep(why)+'</p>'
+    }
+    out.hidden=s.choice===-1
+    q('.tx-go').hidden=!s.tried
+   }else{
+    const done=solved(t,picks),wrong=picks.find(i=>!t.target.includes(i))
+    const missing=t.target.length-picks.length
+    const total=t.total&&picks.length?picks.map(i=>t.total[i]).join(' + ')+(picks.length>1?' = '+picks.reduce((n,i)=>n+t.total[i],0):'')+' students':''
+    const head=done?s.shown?'One solution':total||'That fits':wrong!=null?(total?total+' · Try again':'Try again'):picks.length?total||'One more to find':s.help?'Hint':''
+    const tip=done?t.result:wrong!=null?t.miss[wrong]+' '+(t.target.length>1?'Choose '+t.options[wrong]+' again to remove it.':s.help?'':'Choose another answer.'):
+     (picks.length?'You chose '+t.options[picks[0]]+'. Choose '+missing+' more. ':'')
+    out.dataset.result=done?'yes':wrong!=null?'retry':''
+    out.innerHTML=head?'<div class="tx-kicker">'+esc(head)+'</div>'+(tip?'<p>'+esc(tip)+'</p>':'')+(!done&&s.help?'<p class="cg-hint">'+esc(t.hint)+'</p>':''):''
+    out.hidden=!head
+    by('hint').hidden=done||!!s.help
+    by('solution').hidden=done||!s.help
+    by('clear').hidden=!picks.length&&!s.help
+    q('.tx-go').hidden=!done
+    placeReturn()
+   }
+  }
+  function updateQuiz(){
+   const answered=s.answer!==-1,right=g.check.key===s.answer,block=q('.tx-feedback')
+   g.check.choices.forEach((_,i)=>{
+    const b=by('answer'+i)
+    b.setAttribute('aria-pressed',String(i===s.answer));b.dataset.result=i===s.answer?right?'yes':'retry':''
+   })
+   block.dataset.result=right?'yes':'retry'
+   block.innerHTML=answered?'<b>'+(right?'That fits. ':'Try again. ')+'</b>'+esc(g.check.choices[s.answer][1]):''
+   q('.tx-go').hidden=!right
+  }
+  if(step<2)updateChart(false)
+  else if(step===2)updateQuiz()
+  if(step===1&&window.ResizeObserver){
+   taskSize=new ResizeObserver(placeReturn)
+   taskSize.observe(root)
+  }
+  const setStep=i=>{s.step=i;render(g)}
+  // Update the chart instantly. Let repeated taps land before shifting
+  // a small viewport, and never interrupt a student's own scroll or Tab.
+  let revealTimer
+  const cancelReveal=()=>clearTimeout(revealTimer)
+  root.addEventListener('wheel',cancelReveal,{passive:true})
+  root.addEventListener('pointerdown',cancelReveal,true)
+  root.addEventListener('keydown',cancelReveal,true)
+  function reveal(el,pointer){
+   cancelReveal()
+   const shortcut=by('feedback')
+   shortcut.hidden=true
+   if(!pointer){
+    show(el)
+    // A short window may fit the focused choice or the explanation.
+    // Keep focus on the choice and offer an explicit way to read on.
+    const read=q(step===2?'.tx-feedback':'.tx-read')
+    if(read?.offsetHeight&&document.activeElement?.matches('.cg-pick:focus-visible,.tx-answer:focus-visible')){
+     const bounds=read.getBoundingClientRect(),viewport=card.getBoundingClientRect()
+     const head=q('.tx-head'),top=getComputedStyle(head).position==='sticky'?head.getBoundingClientRect().bottom:viewport.top
+     if(bounds.bottom>viewport.bottom-2||bounds.top<top){
+      shortcut.textContent=!step?'See what changed ↓':read.dataset.result==='retry'?'Try again · See why ↓':read.dataset.result==='yes'?'See why this fits ↓':'See feedback ↓'
+      shortcut.hidden=false
+      show(shortcut)
+     }
+    }
+    return
+   }
+   const y=card.scrollTop
+   revealTimer=setTimeout(()=>{
+    if(root.isConnected&&Math.abs(card.scrollTop-y)<2)show(el,true)
+   },480)
+  }
+  function pick(i,pointer){
+   if(!step){
+    // Re-selecting the starting view should never scroll a novice past
+    // the control they need. Confirm what is already on screen instead.
+    const cue=q('.cg-starting')
+    if(!s.tried&&s.choice===i){
+     cue.textContent='You’re viewing '+g.options[i]+'. '+g.prompt
+     reveal(q('.cg-choice-stack'),pointer)
+     return
+    }
+    cue.textContent=''
+    s.tried=true
+    s.choice=i
+   }else{
+    const sameSolution=t.target.length===1&&s.shown&&s.picks.includes(i)
+    if(t.target.length===1)s.picks=[i]
+    else if(s.picks.includes(i))s.picks=s.picks.filter(a=>a!==i)
+    else if(s.picks.length<t.target.length)s.picks.push(i)
+    else{
+     const wrong=s.picks.findIndex(a=>!t.target.includes(a))
+     s.picks[wrong===-1?0:wrong]=i
+    }
+    s.shown=sameSolution
+   }
+   updateChart(true)
+   // Bring the hint into view with its feedback. On a short phone a
+   // student otherwise has no visible cue that more help is available.
+   const pending=step&&s.picks.length?q('.tx-result'):q('.tx-read')
+   reveal(q('.tx-go').hidden?pending:q('.tx-go'),pointer)
+  }
+  const menuEl=q('.sp-menu')
+  function closeMenu(){menuEl.open=false;menuEl.querySelector('summary').focus({preventScroll:true})}
+  // When More covers a step or a choice, take the covered controls out of
+  // the tab order. Tabbing out through either end closes the menu.
+  menuEl.addEventListener('toggle',()=>{
+   if(!root.isConnected)return
+   for(const block of root.querySelectorAll('.tx-track,.tx-body,.tx-bottom'))block.inert=menuEl.open
+  })
+  menuEl.addEventListener('focusout',event=>{
+   if(event.relatedTarget&&!menuEl.contains(event.relatedTarget))menuEl.open=false
+  })
+  if(step===3)root.addEventListener('focusin',e=>{
+   // On short screens the browser can leave just the first line of the
+   // writing area or a footer button in view as the example opens.
+   const target=e.target
+   if(!target.matches('#cg-note,button:focus-visible,a:focus-visible,summary:focus-visible')||target.closest('.tx-head'))return
+   requestAnimationFrame(()=>{if(document.activeElement===target)show(target)})
+  })
+  root.onkeydown=e=>{
+   // These programmatic stops lie inside the dialog. Let Tab and Shift+Tab
+   // leave them in reading order instead of wrapping to the dialog edges.
+   if(e.key==='Tab'&&e.target.matches('#pa-title,.tx-read,.tx-feedback')){
+    e.stopPropagation()
+    return
+   }
+   if(e.key==='Escape'&&menuEl.open){e.preventDefault();e.stopPropagation();closeMenu()}
+  }
+  root.querySelectorAll('details').forEach(el=>{
+   el.ontoggle=()=>{
+    if(!el.open||!root.isConnected)return
+    if(el.matches('.cg-numbers')){
+     const state=step===3?{choice:evidence(g)[0],explaining:true}:s
+     followRows(el,...visual(g,state,step===1))
+    }
+    // The toggle event may run after the student has tabbed to another
+    // control. In that case leave their focus and scroll position alone.
+    const focus=document.activeElement
+    if(root.contains(focus)&&focus.matches(':focus-visible')&&!el.contains(focus)&&!focus.matches('#pa-title'))return
+    show(el.matches('.sp-menu')?el.querySelector('div'):el)
+   }
+  })
+  root.oninput=e=>{
+   if(e.target.id!=='cg-note')return
+   e.stopPropagation()
+   s.note=e.target.value
+   by('copy').disabled=!s.note.trim()
+   q('#cg-draft').textContent=draftLabel()
+  }
+  async function copy(){
+   const label=q('#cg-draft'),note=s.note
+   try{
+    await navigator.clipboard.writeText(note)
+    if(s.note===note)label.textContent='Copied. '+draftLabel()
+   }catch{
+    if(!root.isConnected)return
+    const field=q('#cg-note')
+    field.focus();field.select()
+    label.textContent='Your text is selected. Use Copy on your device.'
+   }
+  }
+  root.onclick=e=>{
+   cancelReveal()
+   const pointer=e.detail>0
+   const el=e.target.closest('[data-cg],[data-mark]')
+   if(!el){
+    if(menuEl.open&&e.target.closest('[data-cg-link]'))closeMenu()
+    else if(menuEl.open&&!e.target.closest('.sp-menu'))menuEl.open=false
+    return
+   }
+   e.stopPropagation()
+   const a=el.dataset.cg
+   if(menuEl.open)closeMenu()
+   if(el.hasAttribute('data-mark'))pick(Number(el.dataset.mark),pointer)
+   else if(a==='back')back()
+   else if(a==='all')back(true)
+   else if(a==='top'){card.scrollTop=0;q('#pa-title').focus({preventScroll:true})}
+   else if(a==='print')print(true,false,false,g)
+   else if(a==='project'&&projectChart&&chartInProject(named(g.id))===projectChart){
+    chooseLesson(named(g.id),g.id==='box'?3:0)
+   }else if(a==='book'){
+    fromGuide={id:g.book,reading:g.id}
+    study(g.book)
+   }
+   else if(a==='restart'||a==='again'){
+    states.set(g.id,{...create(g),note:s.note});render(g)
+   }else if(a==='next'&&next)start(next.id,true)
+   else if(a==='copy')copy()
+   else if(a.startsWith('step'))setStep(Number(a.slice(4)))
+   else if(a.startsWith('pick'))pick(Number(a.slice(4)),pointer)
+   else if(a==='feedback'){
+    const read=q(step===2?'.tx-feedback':'.tx-read')
+    read.focus({preventScroll:true})
+    show(step===2?read:q('.tx-result'))
+   }
+   else if(a==='choices'){
+    const selected=s.picks.find(k=>!t.target.includes(k))??t.options.findIndex((_,i)=>!s.picks.includes(i))
+    by('pick'+selected)?.focus({preventScroll:true})
+    show(q('.cg-choice-stack'))
+   }
+   else if(a==='hint'||a==='solution'||a==='clear'){
+    by('feedback').hidden=true
+    if(a==='hint')s.help=1
+    else if(a==='solution'){s.shown=true;s.help=2;s.picks=t.target.slice()}
+    else{s.picks=[];s.help=0;s.shown=false}
+    updateChart(true)
+    const focus=a==='hint'?by('solution'):a==='solution'?by('clear'):by('pick0')
+    focus.focus({preventScroll:true})
+    // The prompt and choices may be on opposite sides of the figure.
+    // Return to the task at the top and keep its actual buttons visible.
+    if(a==='clear')card.scrollTop=0
+    show(a==='clear'?q('.cg-choice-stack'):q('.tx-result'))
+   }else if(a.startsWith('answer')){
+    s.answer=Number(a.slice(6))
+    updateQuiz()
+    reveal(s.answer===g.check.key?q('.tx-go'):q('.tx-feedback'),pointer)
+   }
+  }
+  card.scrollTop=0
+  q('#pa-title').focus({preventScroll:true})
+ }
+ return {start,openRelated,paint,save,restore:restoreGuides,resume,back,returnFromBook,currentGuide,worksheet,matches}
+})()
+
  // COURSE_TEST_HOOK
  let firstOpen=true
  const open=()=>{
-  if(firstOpen){firstOpen=false;chapter=2;if(!resumeTab())browse();return}
+  if(firstOpen){firstOpen=false;chapter=1;if(!resumeTab())browse();return}
+  if(tab==='study'&&chartReader.currentGuide()){chartReader.start(chartReader.currentGuide(),true);return}
   if(tab==='study'&&find('.cq-lab')){courseQuestions.reopen();return}
   if(tab==='study'&&find('.sq-lab')){sleepQuestions.reopen();return}
   if(tab==='study'&&find('.sg-lab')){sameGraph.reopen();return}
@@ -12734,16 +17020,45 @@ function draw(key,opt={}){
   if(tab==='investigations'){invest.list(invest.search());return}
   if(tab==='study'&&invest.active()&&!current){invest.resume();return}
   if(current&&lastId){study(lastId);return}
-  if(tab==='guides'){guides(query.value);return}
+  if(tab==='guides'){guides(query.value,which);return}
   query.value=prevSearch;browse(prevSearch)
  }
- return {open,guides,practice,related,get visit(){return visit},clearVisit(){visit=null},wasOpen:()=>!!restore?.open,pearson,simple,spreadLesson,sameGraph,sleepQuestions,courseQuestions,launchChart,activityTitle,intervalLesson(id){fromGuide=null;prevSearch='';study(id)},close(){remember(false);card.classList.remove('pa-big','pa-studying')}}
+ return {open,guides,practice,related,paintGuides:chartReader.paint,readGuide:chartReader.start,offer:reader.offer,openAt:reader.openAt,get visit(){return visit},clearVisit(){visit=null},wasOpen:()=>!!restore?.open,pearson,simple,spreadLesson,sameGraph,sleepQuestions,courseQuestions,launchChart,activityTitle,intervalLesson(id){fromGuide=null;prevSearch='';study(id)},close(){remember(false);card.classList.remove('pa-big','pa-studying')}}
 }
 
 
- return {open,dismiss,ready,resumeTab(){if(course.wasOpen())open()},get visit(){return course.visit},topic(id,b){open();course.simple.linked(id,b)},spread(button){open();course.spreadLesson.fromChart(button)},tryQuestions(button,guide){open();course.courseQuestions.enterGuide(guide,'chart',button)},tryDesign(button){open();course.sameGraph.enter('chart',button)},tryActivity(id,button){open();course.launchChart(id,button)},pearson(){open();course.pearson()},intervalLesson(id){open();course.intervalLesson(id)}}
+ return {open,dismiss,ready,wasOpen:course.wasOpen,openGuides:id=>id?course.readGuide(id):course.guides(),openAt:course.openAt,resumeTab(){if(course.wasOpen())open()},get visit(){return course.visit},topic(id,b){open();course.simple.linked(id,b)},spread(button){open();course.spreadLesson.fromChart(button)},tryQuestions(button,guide){open();course.courseQuestions.enterGuide(guide,'chart',button)},tryDesign(button){open();course.sameGraph.enter('chart',button)},tryActivity(id,button){open();course.launchChart(id,button)},pearson(){open();course.pearson()},intervalLesson(id){open();course.intervalLesson(id)}}
 })()
 
+const textbookRequest=/^[?]textbook(?:=([^&]*))?$/.exec(location.search)
+const guidesRequest=/^[?]guides(?:=([^&]*))?$/.exec(location.search)
+if(!window.llTicket&&(textbookRequest||guidesRequest||!location.search)){
+ // A first-time reader can be on Home with no table. Studio's normal
+ // resume hook only runs in the workspace after a table has opened.
+ const openTextbook=()=>{
+  if(!window.PS_SHELL||window.PS_SHELL.bigAutosave().booting)return setTimeout(openTextbook,90)
+  const visible=document.querySelector('.xp-lib-page:not([hidden])')
+  if(guidesRequest){
+   const reload=performance.getEntriesByType('navigation')[0]?.type==='reload'
+   const resume=window.learningLibrary.wasOpen()||visible
+   if(!visible)window.learningLibrary.open()
+   if(!reload||(!resume&&!document.querySelector('.pa-studying,.xp-lib-contents:not([hidden]) .cg-index')))window.learningLibrary.openGuides(guidesRequest[1])
+  }else if(textbookRequest){
+   if(!visible)window.learningLibrary.open()
+   const id=textbookRequest[1]
+   // A direct section link is an entry point. After navigating, reloading
+   // the same entry should restore the current lesson and its draft.
+   const reload=performance.getEntriesByType('navigation')[0]?.type==='reload'
+   if(!id&&!reload&&!document.querySelector('.xp-lib-page .tx-index')){
+    document.querySelector('.xp-lib-page [data-do=course]')?.click()
+   }
+   if(id&&!(reload&&document.querySelector('.tx-lesson, .pa-studying'))){
+    window.learningLibrary.openAt(id)
+   }
+  }else if(!visible&&document.querySelector('#ps-welcome')?.offsetWidth)window.learningLibrary.resumeTab()
+ }
+ window.addEventListener('load',()=>setTimeout(openTextbook,250),{once:true})
+}
 window.studioExplain={update,leave,rememberWidth,syncPosition:()=>{if(current?.cells||current?.pear)moveOverlay()},startPaired:pt.start,startLesson:pt.start}
 
 
@@ -12807,12 +17122,294 @@ function dots(m,c){
  figure.append(s)
  return figure
 }
+// Only the Student wellbeing grouped means use student/score/point wording.
+// Read every displayed quantity from the plotted cell or the current test.
+// The chart stays in view. Open just the explanation of the active mark.
+function reading(result,...words){
+ const el=box('reading',node('strong','reading-result',result),paragraph(...words))
+ el.setAttribute('aria-live','polite')
+ return el
+}
+function calculation(...items){
+ return node('details','math',node('summary','math-title','Show calculation',icon('down')),...items)
+}
+function weekName(m,c){
+ return m.weeks?['Week '+m.weeks.at(c),c.group].filter(Boolean).join(' · '):c.name
+}
+function readingIntro(m){
+ const mark=m.bar?'bar':m.d.graphType==='line'?'point':'dot'
+ const value=m.median?'middle value':'average'
+ const what=m.weeks?.label
+ const title=m.weeks?'How does '+what+' change over time?':m.rm?'How do the measurements compare?':
+  m.d.graphType==='line'?'What does each point on the line show?':m.bar?'What does each bar show?':'What does each dot represent?'
+ const read=m.rm?'Each '+mark+' shows the '+value+' for one measurement. ':
+  m.d.graphType==='line'?'The line joins group '+(m.median?'medians':'averages')+'. ':
+  'Each '+mark+' shows the '+value+' for one group. '
+ const pick=document.body.classList.contains('ps-phone')?'Use the arrows below to compare the values.':'Select a '+mark+' to see the values behind it.'
+ return box('intro',node('h2','title',title),paragraph(read+(m.cells.length>1?pick:'See the individual values below.')))
+}
+function summarySpotlight(m,c,header,plot,link){
+ const {n}=c.st
+ const center=m.center.toLowerCase()
+ const mark=m.bar?'Bar height':'Point value'
+ const estimate=fmt(c.b.mean)
+ const wording=m.median?'Median':'Average'
+ const result=m.weeks?wording+' '+m.weeks.label+' was '+estimate+' in week '+m.weeks.at(c)+'.':
+  m.y==='exam score'?wording+' exam score was '+estimate+' points.':
+  m.y==='sleep hours'?wording+' sleep was '+estimate+' hours.':
+  'The '+(m.median?'middle value':'average')+' is '+estimate+' across '+plur(n,'value')+'.'
+ const term=studyTerm(center,m.median?'Sort the values. Take the middle one or average the two middle ones.':'Add all the values and divide by how many there are. This is the average.')
+ const summary=reading(result,
+  ...($('svg',plot)?['Each dot here is one value. The dashed line marks the ',term,'.']:['This ',term,' uses '+plur(n,'value')+'.']))
+ if(c.excluded)summary.append(divNote(plur(c.excluded,'value')+' excluded.'))
+ const rows=box('set',
+  disclosure(m,'center',mark,fmt(c.b.mean),body=>{
+   body.append(paragraph(m.rm?'Compare the same participants at different measurements. A change in the group’s '+center+' can hide differences in individual changes.':
+    'The '+(m.bar?'end of the bar':'position of the point')+' shows the '+center+' of '+plur(n,'value')+'.'))
+   const math=calculation()
+   centerLesson(m,c,math)
+   body.append(math)
+  }),
+  disclosure(m,'error','Error bars',errorInfo(m,c).label,body=>errorLesson(m,c,body)),
+  disclosure(m,'cases',m.rm?'Sample size':'Group size',plur(n,'value'),body=>countsLesson(m,c,body)))
+ return box('card',header,plot,summary,rows,box('study-link',link))
+}
+
+// Use the original eligible buttons. Their event handlers own the test,
+// Statistics selection and return focus. Inline diagrams retain their steps.
+function studyOffers(m){
+ const list=box('routes')
+ const questions=[
+  ['Independent samples t-test','How do two groups compare?'],
+  ['Paired t-test','How much did people change on average?'],
+  ['One-way ANOVA','Do the group averages differ?'],
+  ['Two-way ANOVA',m.studyBars||m.x==='study method'&&m.g==='residence'&&m.y==='exam score'?'How do scores vary by study method and residence?':m.x&&m.g?'Does the gap by '+m.g+' change across '+m.x+' groups?':'How do the two grouping variables work together?'],
+  ['Repeated measures ANOVA','Do the averages change across measurements?'],
+  ['Error bars & intervals','How precise is the average?'],
+  ['Pearson’s correlation','How closely do the points follow a straight line?'],
+  ['Linear regression','What can the line predict?'],
+  ['Descriptive statistics','What is typical and how spread out are the values?'],
+  ['Normal distribution','How unusual is one value?']
+ ]
+ const offers=Array.from(m.root.querySelectorAll('.xp-pt-offer'))
+ const name=b=>$('.xp-pt-offername',b).textContent
+ const index=b=>questions.findIndex(([title])=>title===name(b))
+ for(const offer of offers.sort((a,b)=>index(a)-index(b))){
+  const title=$('.xp-pt-offername',offer),go=$('.xp-pt-offergo',offer)
+  const question=questions[index(offer)]?.[1]||'How does this work?'
+  offer.removeAttribute('aria-label')
+  offer.replaceChildren(node('strong','route-question',question),title,go)
+  list.append(offer)
+ }
+ const extra=$('.xp-ap-extra',m.root)
+ if(extra)list.append(extra)
+ if(list.childElementCount){
+  const section=node('section','routes-wrap',node('h3','sub','Explore the statistics'),list)
+  $('.xp-links',m.root).before(section)
+ }
+}
+function trialHeading(name){
+ const question={
+  'Mean and median':'What if one value were much larger?',
+  'Chi-square':'How far are the counts from what we’d expect?',
+  'Reading a correlation':'How do the two measurements go together?',
+  'From responses to scores':'How do responses become a score?'
+ }[name]||'How does this work?'
+ return node('summary','ap-head',node('strong','route-question',question),span('ap-name',name),span('ap-more','Show how',icon('down')))
+}
+
+// Define a term where it first occurs on a step, keeping the navigable
+// figures, controls, math and original text intact.
+function stepTerms(m){
+ const lead=$('.xp-pt-lead',m.root)
+ if(!lead||lead.querySelector('.xp-term'))return
+ const terms=[
+  [/\bstandard errors?\b/i,'How much an estimate typically varies from sample to sample. A smaller value means more precision.'],
+  [/\bstandard deviation\b/i,'A measure of how far values typically fall from their average, in the original units.'],
+  [/\bconfidence intervals?\b/i,'A range of plausible values for the quantity we’re estimating, based on the sample and the method.'],
+  [/\bp[- ]value\b/i,'If the test’s starting assumption held, this is the chance of a result at least as extreme as ours.'],
+  [/\binteraction\b/i,'The gap between groups changes when you look at a different level of the other variable.'],
+  [/\bvariances?\b/i,'A measure of spread that uses squared distances from the mean.'],
+  [/\bpercentile\b/i,'Your relative position on a scale from 0 to 100, based on the share of values at or below you.'],
+  [/\bz[- ]score\b/i,'How many standard deviations a value lies above or below the average.'],
+  [/\bresidual\b/i,'The observed value minus the value predicted by the line.'],
+  [/\bslope\b/i,'How much the predicted vertical value changes for one step to the right.'],
+  [/\bcorrelation\b/i,'A number describing how strongly and in which direction two measurements vary together.'],
+  [/\bmedian\b/i,'The middle of the sorted values. If there are two middle values, average them.'],
+  [/\bANOVA\b/,'Analysis of variance compares differences among averages with the variation left after accounting for the groups or measurements.'],
+  [/\bF\b/,'A ratio of two estimates of variation. A large F means the pattern is large compared with the remaining variation.'],
+  [/α(?= =)/,'The cutoff chosen before a test. Here .05 means using a 5% threshold for the p value.'],
+  [/\bmean\b|\bgroup means\b/i,'A mean is an average. Add the values and divide by their count.'],
+  [/\bobservations?\b/i,'One observation is one recorded case or measurement.']
+ ]
+ const original=Array.from(lead.childNodes).filter(n=>n.nodeType===3)
+ for(const [pattern,meaning] of terms){
+  for(const node of original){
+   const hit=node.data.match(pattern)
+   if(!hit)continue
+   const rest=node.splitText(hit.index)
+   rest.splitText(hit[0].length)
+   rest.replaceWith(studyTerm(hit[0],meaning))
+   return
+  }
+ }
+}
+
+function isStudyChart(m){
+ return m.bar && !m.rm && !m.median && m.d.hasGroups && !m.d.hasFacets &&
+  m.x==='study method' && m.g==='residence' && m.y==='exam score' &&
+  m.cells.every(c=>['On campus','Off campus'].includes(c.group))
+}
+
+function studyTerm(word,meaning){
+ const copy=span('definition',meaning)
+ copy.hidden=true
+ const toggle=button('term',null,()=>{
+  const text=toggle.closest('p')
+  for(const other of text.querySelectorAll('.xp-term[aria-expanded=true]')){
+   if(other!==toggle)other.setAttribute('aria-expanded','false')
+  }
+  for(const previous of text.querySelectorAll('.xp-definition'))previous.hidden=true
+  text.append(copy)
+  copy.hidden=toggle.getAttribute('aria-expanded')==='true'
+  toggle.setAttribute('aria-expanded',String(!copy.hidden))
+ },word)
+ toggle.setAttribute('aria-expanded','false')
+ toggle.title='Explain '+word
+ copy.setAttribute('role','status')
+ return toggle
+}
+
+function studySpotlight(m,c,header,plot,link){
+ const {mean,n}=c.st
+ const summary=box('reading',
+  node('strong','reading-result',plur(n,'student')+(n===1?' scored ':' averaged ')+fmt(mean)+' points.'))
+ if($('svg',plot)){
+  const term=studyTerm('mean','Add the scores and divide by the number of students to find the average, or mean.')
+  summary.append(paragraph('Each dot is one student’s score. The dashed line marks the ',term,'.'))
+ }
+ if(c.excluded)summary.append(divNote(plur(c.excluded,'score')+' excluded from this bar.'))
+ const rows=box('set',
+  disclosure(m,'center','Bar height',fmt(mean),body=>studyHeight(c,body)),
+  disclosure(m,'error','Error bars',errorInfo(m,c).label,body=>studyError(m,c,body)),
+  disclosure(m,'cases','Group size',plur(n,'student'),body=>countsLesson(m,c,body)))
+ return box('card',header,plot,summary,rows,box('study-link',link))
+}
+
+function studyHeight(c,body){
+ const {mean,n}=c.st
+ body.append(paragraph('The top of this bar lines up with the group’s average score on the vertical axis. Each student’s score counts equally.'))
+ const sum=mean*n
+ if(!Number.isFinite(sum))return
+ const how=node('details','math',
+  node('summary','math-title','Show calculation',icon('down')),
+  paragraph('Add the '+plur(n,'score')+' to get '+short(sum)+' points. Divide by the number of students in this group.'),
+  box('work',short(sum)+' ÷ '+n+' ≈ '+fmt(mean)+' points'))
+ if(n>1)how.append(paragraph('For comparison, the ',studyTerm('median','Sort all scores from low to high. The middle score is the median. For an even number of scores, average the middle two.'),' is '+fmt(c.st.median)+' points.'))
+ body.append(how)
+}
+
+// Keep the original SE, SD, adjusted and one-sided explanations when the
+// user changes the chart. The caps on a two-sided CI come from the renderer.
+function studyError(m,c,body){
+ const {type}=errorInfo(m,c)
+ if(!['ci95','ci99'].includes(type)||m.d.errorBarDirection!=='both')return errorLesson(m,c,body)
+ const level=type==='ci95'?95:99
+ const {mean,se:half}=c.b
+ body.append(
+  paragraph('The thin line shows a ',studyTerm(level+'% confidence interval','If we repeated this sampling process many times, about '+level+'% of intervals made this way would contain the population mean.'),' (CI). It gives a range of plausible values for the average score of all students like these.'),
+  box('work',fmt(mean-half)+' to '+fmt(mean+half)+' points'),
+  paragraph('The two caps mark the ends of the interval. Individual scores can fall outside it.'))
+ const how=node('details','math',node('summary','math-title','Show calculation',icon('down')),
+  paragraph('Start at the average and move the same distance in each direction.'),
+  box('work',fmt(mean)+' ± '+fmt(half)+' points'),
+  divNote('The endpoints use unrounded values. The interval gets wider when the standard error increases.'))
+ spreadAndPrecision(c,how)
+ body.append(how)
+}
+
+// Choosing a method in the diagram or changing the pair should still leave
+// a relevant bar selected when returning to Explain.
+function studyReturn(m,candidates,fallback){
+ return candidates.find(c=>c.key===m.state.studyOrigin)||fallback
+}
+
+// The existing walkthroughs own all calculations, navigation and examples.
+// Keep the reading tied to the active pair and to the selected ANOVA term.
+function studyPair(m,p){
+ const lead=span('pair-intro','These two bars include '+p.n+' of the '+m.total+' students. ')
+ if(m.lesson.pairs.length>1)lead.append('Change the pair above or select a dot to see one student’s score.')
+ else lead.append('Select a dot to see one student’s score.')
+ return lead
+}
+
+function studyGap(ordered,delta){
+ const [first,second]=ordered.map(z=>z.name)
+ const detail=delta===0?'The two averages are equal.':
+  first+' averaged '+short(Number(Math.abs(delta).toPrecision(3)))+' points '+(delta<0?'below':'above')+' '+second+'.'
+ return 'Each diamond marks a group average. '+detail
+}
+
+function studyPrecision(sd){
+ if(sd)return span('precision',studyTerm('Standard deviation (SD)','A bigger SD means the individual scores are more spread out.'),
+  ' describes how much scores vary within a group. Switch to SE to see the uncertainty in each average.')
+ return span('precision',studyTerm('Standard error (SE)','The standard error of a mean is a standard deviation divided by the square root of the group size.'),
+  ' tells us how much an estimate would vary across repeated samples. The lines show uncertainty in each group average.')
+}
+
+function studyT(distance){
+ return span('test-reading',distance,' The farther ',
+  studyTerm('t','Divide the difference between the two averages by the standard error of that difference. The sign tells you which average is higher.'),
+  ' is from zero, the smaller the ',studyTerm('p value','If the population averages were equal, the two-sided p value is the chance of seeing a t value at least this far from zero in either direction.'),
+  ' in the two shaded tails.')
+}
+
+function studyTCaption(p,chance){
+ const what='If the population averages were equal, '+chance+' of samples would give a t at least this far from zero.'
+ if(p.adjusted)return what
+ return what+(p.stat.p<.05?' That’s evidence of a difference.':' That gives little evidence of a difference.')
+}
+
+function studyCells(){
+ return span('cell-reading','Two-way ANOVA looks at study method and residence together. Select a study method to compare the two ',
+  studyTerm('cell means','Each point is the average for one combination of study method and residence. It matches one bar on your chart.'),'.')
+}
+
+function studyCellGap(first,second,gap){
+ const size=Math.abs(gap)
+ const amount=size<.005?'less than 0.01':fmt(size)
+ const reading=size<1e-10?'The groups have the same average.':
+  second.c.group+' averages '+amount+' points '+(gap>0?'more':'less')+' than '+first.c.group+'.'
+ const shown=x=>x.toFixed(4).replace(/^-/,'−')
+ const math='Keep the extra digits until the end. Here are the values to four decimal places. '+shown(second.mean)+' − '+shown(first.mean)+' ≈ '+shown(gap)+' points.'
+ return span('cell-gap',reading,' The gap uses ',studyTerm('unrounded averages',math),'.')
+}
+
+function studyMain(residence){
+ return span('main-reading','To see a ',studyTerm('main effect','ANOVA considers one factor at a time while accounting for the other factor. A difference in these averages alone cannot tell us what caused it.'),
+  residence?', compare residences. Average down each column, giving every study method equal weight.':
+  ', compare study methods. Average across each row, giving both residences equal weight.')
+}
+
+function studyInteraction(gaps){
+ return span('interaction-reading',gaps?'A flat line means the gap stays the same. ':'When the difference between residences changes with study method, that’s an ',
+  gaps?null:studyTerm('interaction','Parallel lines show a constant gap. If the lines move apart or cross, the gap changes.'),
+  gaps?'Choose a pattern to preview different gaps.':'. Try a pattern to preview how that looks.')
+}
+
+function studyEvidence(j,r){
+ const claim=['average scores differ by study method','average scores differ by residence','the residence gap changes with study method'][j]
+ const result=r.p<.05?'The data suggest ':'There’s little evidence that '
+ return span('evidence',result,claim,'. Select a row to see how ',
+  studyTerm('F','F compares variation for the selected row with the variation among students in the same groups. Expand the division below the table to see the calculation.'),
+  ' and ',studyTerm('the p value','The p value is the chance of getting an F this large or larger if there is no such difference in the population and the model assumptions hold. This guide uses 0.05 as a reference point.'),' change.')
+}
+
 function heading(m){
  const {rm,x,y,g,kind,median,d}=m,mark=kind==='bar'?'bar':'point'
- const grouped=!!(g&&d.hasGroups)
- const title=rm?(m.weeks?capital(m.weeks.label)+' across weeks':'Comparing repeated measures'):y&&x?capital(y)+' by '+x:'Comparing groups'
- const lead=m.cells.length>1?'Select a '+mark+' to explore its '+m.center.toLowerCase()+' and spread.':'Explore the values behind this '+mark+'.'
- return box('intro',node('h2','title',title),paragraph(lead))
+ if(m.studyBars)return box('intro',node('h2','title','What does each bar show?'),
+  paragraph('Each bar shows one group’s average exam score. '+(document.body.classList.contains('ps-phone')?'Use the arrows below to compare groups.':'Select a bar to see the scores behind it.')))
+ return readingIntro(m)
 }
 function spotlight(m,c){
  const i=m.cells.indexOf(c),n=m.cells.length
@@ -12820,9 +17417,9 @@ function spotlight(m,c){
  const select=node('select','select')
  select.setAttribute('aria-label','Choose a '+m.kind+' to explain')
  select.dataset.xpFocus='selector'
- for(const [k,v] of m.cells.entries())select.add(new Option(v.name,k,false,k===i))
+ for(const [k,v] of m.cells.entries())select.add(new Option(weekName(m,v),k,false,k===i))
  select.onchange=()=>choose(m,m.cells[+select.value])
- const name=span('pick-name',span('swatch'),span('id',c.name))
+ const name=span('pick-name',span('swatch'),span('id',weekName(m,c)))
  name.setAttribute('aria-live','polite')
  const label=node('label','chooser',name)
  if(n>1)label.append(icon('down'),select)
@@ -12841,9 +17438,8 @@ function spotlight(m,c){
  }
  const link=button('inline','View this row in Descriptives',()=>jump(m,[c]),'View in Statistics',icon('arrow'))
  const plot=dots(m,c)
- const hint=c.excluded?plur(c.excluded,'value')+' excluded':$('svg',plot)?'Each dot is one value.':''
- const note=box('trace',span('hint',hint),link)
- return box('card',header,plot,note,reasons(m,c))
+ if(m.studyBars)return studySpotlight(m,c,header,plot,link)
+ return summarySpotlight(m,c,header,plot,link)
 }
 // Move only the inspector. Leave the chart stationary and avoid parking a
 // partial heading or introductory sentence underneath the sticky tab strip.
@@ -12863,7 +17459,11 @@ function showLesson(m,el){
 }
 function disclosure(m,id,title,value,makeContent){
  const item=node('details','choice')
- const summary=node('summary','row',icon(id),span('row-name',title),span('row-value',value),icon('down'))
+ const symbol=m.cells?(id==='center'&&!m.bar?'target':id):
+  /size|responses|complete pairs|missing answers/i.test(title)?'cases':
+  /point|observed|median|cutoff/i.test(title)?'target':
+  /count|mean|share|above|below/i.test(title)?'center':'stats'
+ const summary=node('summary','row',icon(symbol),span('row-name',title),span('row-value',value),icon('down'))
  summary.dataset.xpFocus=id
  const inner=box('explain')
  function populate(){if(!inner.hasChildNodes())makeContent(inner)}
@@ -12912,18 +17512,31 @@ function errorLesson(m,c,body){
  }
  const both=m.d.errorBarDirection==='both'
  const spanText=both?'From '+fmt(c.b.mean-half)+' to '+fmt(c.b.mean+half):'Distance from mean  '+fmt(half)
- const how=type==='se'?'The standard error (SE) describes how much the sample mean would vary across repeated samples.':type==='sd'?'One standard deviation (SD) describes the spread of individual values around the mean.':type==='ci95c'?'Pandion widens the interval for comparing two means. Read the pairwise test for a specific contrast.':'A confidence interval expresses uncertainty about the mean. Its level describes the long-run coverage of the method.'
+ const how=type==='se'?'The standard error (SE) describes how much the sample mean would vary across repeated samples.':type==='sd'?'One standard deviation (SD) describes the spread of individual values around the mean.':type==='ci95c'?'Pandion widens the interval for comparing two means. Read the pairwise test for a specific contrast.':'The confidence interval shows a range of plausible values for the population mean. Individual observations can fall outside it.'
  if(m.within){
   if(type==='se')body.append(paragraph('This bar shows one within-subject standard error (SE)'+(both?' on each side of the mean.':'.')))
   else if(type==='sd')body.append(paragraph('This standard deviation describes variation after accounting for individual differences in overall level.'))
   else body.append(paragraph('This interval helps you compare repeated measurements within a group.'))
-  body.append(paragraph('Pandion accounts for each person’s usual level, then applies the Cousineau–Morey correction to the remaining variation.'))
+  body.append(paragraph('The bars account for each person’s usual level so you can focus on changes within people.'))
   body.append(paragraph((Number.isFinite(n)?plur(n,'complete case')+' contribute to this width. ':'')+'Use these bars to read changes across occasions.'+(m.d.hasGroups?' Comparing groups requires a separate test.':'')))
  }else body.append(paragraph(how))
- if(type==='se'&&!m.within&&same(c.st.sd/Math.sqrt(c.st.n),half))body.append(box('work','SE ≈ '+fmt(c.st.sd)+' ÷ √'+c.st.n+' ≈ '+fmt(half)))
+ if(type==='se'&&!m.within&&same(c.st.sd/Math.sqrt(c.st.n),half))body.append(calculation(box('work','SE ≈ '+fmt(c.st.sd)+' ÷ √'+c.st.n+' ≈ '+fmt(half))))
  else body.append(box('work',label+'  ·  '+fmt(half)+' from the mean'))
  body.append(paragraph(both?'The caps run from '+fmt(c.b.mean-half)+' to '+fmt(c.b.mean+half)+'.':spanText+'.'))
- if(!m.within&&c.st.n>=2&&Number.isFinite(c.st.sd)&&c.st.sd>0){
+ if(m.within){
+  body.append(calculation(paragraph('For each complete record, subtract that person’s mean and add the overall mean. Pandion adjusts the remaining variation using the Cousineau–Morey correction.')))
+ }else{
+  const math=calculation()
+  spreadAndPrecision(c,math)
+  if(math.childElementCount>1){
+   const existing=$('.xp-math',body)
+   if(existing)existing.append(math.lastElementChild)
+   else body.append(math)
+  }
+ }
+}
+function spreadAndPrecision(c,body){
+ if(c.st.n>=2&&Number.isFinite(c.st.sd)&&c.st.sd>0){
   const inset=box('example')
   inset.append(node('strong','','Spread and precision'))
   for(const [name,n] of [['SD',c.st.sd],['SE',c.st.sd/Math.sqrt(c.st.n)]]){
@@ -12938,13 +17551,14 @@ function countsLesson(m,c,body){
  const rows=m.rm?m.cells.filter(k=>k.group===c.group):m.cells
  const mx=rows.reduce((a,b)=>Math.max(a,b.st.n),1)
  const cov=m.rm&&coverage(m,c),pa=m.rm&&paired(m,c)
- if(m.rm)body.append(paragraph('Each occasion counts cases with an included value.'+(c.group?' These counts are for '+c.group+'.':'')))
+ if(m.rm)body.append(paragraph('Each row counts people with a recorded value for that measurement.'+(c.group?' These counts are for '+c.group+'.':'')))
+ else if(m.studyBars)body.append(paragraph(plur(c.st.n,'student')+' out of '+m.total+' on this chart '+(c.st.n===1?'is':'are')+' in this group. Select a row to see another group.'))
  else body.append(paragraph('Each value contributes to its own '+(m.g?'category and group':'category')+'. '+plur(c.st.n,'observation')+(c.st.n===1?' contributes':' contribute')+' to the selected '+m.kind+'.'))
  if(c.excluded)body.append(paragraph('For '+c.name+', '+plur(c.st.n,'value')+' included and '+c.excluded+' excluded in Data.'))
  const counts=box('counts')
  for(const a of rows){
   const size=span('bar');size.style.width=100*a.st.n/mx+'%';size.style.background=a.color
-  const row=button('count',a.name+', '+a.st.n+' observations',()=>choose(m,a),span('',m.rm?a.cat:a.name),box('track',size),span('',a.st.n))
+  const row=button('count',a.name+', '+a.st.n+' observations',()=>choose(m,a),span('',m.weeks?'Week '+m.weeks.at(a):m.rm?a.cat:a.name),box('track',size),span('',a.st.n))
   row.setAttribute('aria-pressed',String(a===c));row.dataset.xpFocus='counts'+m.cells.indexOf(a)
   counts.append(row)
  }
@@ -13073,7 +17687,8 @@ document.addEventListener('click',e=>{
 function resources(m){
  const links=box('links')
  for(const [name,command,glyph] of [['Chart parts','anatomy','target'],['Glossary','glossary','book'],['Checks','lint','check']]){
-  const go=button('inline','Open '+name.toLowerCase(),()=>showHelp(m,command),icon(glyph),name)
+  const label=command==='lint'?'Chart checks':name
+  const go=button('inline','Open '+label.toLowerCase(),()=>showHelp(m,command),icon(glyph),label)
   go.dataset.helpSource=command
   links.append(go)
  }
@@ -13145,7 +17760,7 @@ const analysisGuide=(()=>{
   return g
  }
  function trial(name,steps){
-  const shell=node('details','ap-trial'),heading=node('summary','ap-head',icon('stats'),span('ap-name',name),span('ap-more','Show how'),icon('down'))
+  const shell=node('details','ap-trial'),heading=trialHeading(name)
   const body=box('ap-body')
   shell.append(heading,body)
   let at=0
@@ -13195,12 +17810,256 @@ const analysisGuide=(()=>{
   return 'The '+pattern+' is '+(value>0?'positive. Higher values of one variable tend to go with higher values of the other.':'negative. Higher values of one variable tend to go with lower values of the other.')
  }
  const methodName=m=>({pearson:'Pearson’s r',spearman:'Spearman’s ρ',kendall:'Kendall’s τ'})[m]||'Correlation'
+ // Lives beside the existing analysis-guide builders. These functions
+ // return explanations only. No edits to the card, data or statistics.
+ function cleanCategory(x,d){
+  return d.facetSeparator?String(x??'').split(d.facetSeparator).filter(Boolean).join(' · '):x
+ }
+ function chartQuestion(m,result){
+  const [title,lead]=chartCopy(m,result)
+  if(!document.body.classList.contains('ps-phone'))return [title,lead]
+  // In a narrow sheet the chart is only a preview. Name the available
+  // picker, including when marks on the chart overlap or are very small.
+  const c=result.cards[0]
+  const select=c.tiles?'Choose a tile below to see how many rows fall in both ranges.':
+   c.canPick?'Choose a row below to see the two values behind its dot.':
+   c.bins?.length?'Choose a range below to count the values in that bar.':
+   c.picks&&m.d.graphType==='qq'?'Choose a position below to compare the observed value with a bell curve.':
+   c.picks&&m.d.graphType==='dot'?'Choose a dot below to compare its value with the average.':
+   c.levels?.length?'Choose an item and a response below to see its share.':
+   m.card.module==='corrplotbuilder'?'Choose a pair below to see how the two variables move together.':null
+  return [title,select||lead]
+ }
+ function chartCopy(m,{cards,title,lead}){
+  const t=m.d.graphType,mod=m.card.module
+  const many=cards.length>1,dist=mod==='distplotbuilder'
+  if(mod==='xyplotbuilder')return cards[0].tiles?
+   ['Where do pairs cluster?','Select a tile to see how many rows fall in both ranges.'] :
+   ['What does one dot show?',cards.some(c=>c.canPick)?'Select a dot to read its two values. Then look at the pattern across the group.':'Read across for the first measurement and up for the second. Look for clusters or bends.']
+  if(mod==='freqplotbuilder')return ({
+   pie:['How big is each share?','Select a slice. Its share of the circle is its share of all the observations.'],
+   donut:['What fraction of the ring is this?','Select a segment to compare its count with the whole ring.'],
+   pareto:['Which categories account for the most?','Select a bar. Read the counts from largest to smallest and follow the line for the running total.']
+  })[t]||['How common is each category?','Select a bar to compare its count with the total across all categories.']
+  if(mod==='corrplotbuilder'){
+   const how={corrnumbers:'The numbers measure direction and strength.',corrcircles:'Larger circles show stronger relationships.',corrmixed:'Match the symbols on one side with the numbers on the other.',corrheatmap:'Use the color key to read direction and strength.'}
+   const cue=m.d.corrValueContent==='p'?'The printed p values describe evidence. See the direction below.':
+    m.d.corrTriangle&&m.d.corrTriangle!=='full'?'Each filled cell compares the variables in its row and column.':how[t]
+   return ['How do two variables move together?',(cue||'')+' Select a cell off the diagonal to see the pair.']
+  }
+  if(mod==='likertplotbuilder'){
+   if(t==='likertmeans'||m.d.likertContinuous)return ['What is the average rating?','Select an item to see the answers behind its average.']
+   return [t==='likertdiverging'?'Which way do the answers lean?':'How are answers divided?',(t==='likertdiverging'?'Compare the two sides of each bar. ':'Each bar represents one survey item. ')+'Select a segment to read its share.']
+  }
+  const action=many?(mod==='rmplotbuilder'?'Select a measurement to see its values.':'Select a group to see its values.'):'Read the values below from low to high.'
+  const choose=many?(mod==='rmplotbuilder'?'Select a measurement':'Select a group'):'Use the values below'
+  const bins=cards.some(c=>c.bins?.length)
+  if(bins&&(m.d.histStat&&m.d.histStat!=='count'||m.d.hasGroups))return ['Where do the values cluster?','Select a bar to see its count and its share of this distribution.']
+  return ({
+   histogram:['Where do the values cluster?',bins?'Select a bar to count the values in that range. Taller bars mean more values.':action],
+   histdensity:['Why draw a curve over the bars?',bins?'The curve smooths out the pattern of the bars. Select a bar to read its range.':action],
+   density:['Where are values most common?','Peaks show where the values cluster. '+action],
+   dot:[dist?'What does a stack of dots mean?':'What does this dot summarize?',cards[0].picks?'A taller stack means more values are close together. Select a dot to compare it with the average.':dist?'Look for stacks of similar values. '+action:choose+' to see the values behind the dot.'],
+   qq:['How straight is the pattern?',cards[0].picks?'Select a dot to compare a value with what a normal distribution would predict at that position.':'Look for bends away from a straight line, especially at the ends.'],
+   ecdf:['How many values are at or below a cutoff?','Choose a cutoff below. Read up to the step, then across to find the share so far.'],
+   box:['What does the box cover?',many?choose+' to see how far the middle half of its values spread.':'Follow the two ends of the box to the scale. They mark the middle half of the values.'],
+   violin:['Why is the violin wider here?','Wider parts show where more values cluster. '+action],
+   raincloud:['How do the dots and the cloud relate?','Each dot shows one value. The cloud widens where values cluster. '+action],
+   bar:['What does each bar show?',choose+' to see the values summarized by the bar.'],
+   line:['What do the points on the line show?',choose+' to see the measurements behind one point.']
+  })[t]||[title,lead]
+ }
+ function pairReading(v,x,y,r,method,n){
+  const linear=method==='pearson',type=linear?'straight-line':'rank'
+  const description=!num(r)?'There isn’t enough variation or data to measure the relationship.':
+   Math.abs(r)<.05?'The '+type+' relationship is close to zero.':
+   'Higher values of '+x+' tend to go with '+(r>0?'higher':'lower')+' values of '+y+'.'
+  const term=studyTerm('correlation',linear?'A number from −1 to 1. Near 1, dots follow an upward line. Near −1, they follow a downward line. Near zero, a straight line describes little of the pattern.':
+   'This correlation compares the order of the values. A positive sign means higher ranks tend to go together. A negative sign means the rankings tend to run in opposite directions.')
+  if(v)return reading(x==='Sleep hours'&&y==='GPA'?short(v.x)+' hours of sleep and a GPA of '+short(v.y)+'.':x+' = '+short(v.x)+' · '+y+' = '+short(v.y),
+   'The ',term,' uses all '+n+' complete pairs in this group. Each pair comes from one row.')
+  return reading(description,'The ',term,' uses '+plur(n,'complete pair')+'. A link alone cannot establish cause.')
+ }
+ function categoryReading(m,b,n,N,pct,grouped,expected){
+  const top=n+' of '+N+' observations ('+pct+').'
+  if(m.d.graphType==='pareto'){
+   const order=m.guide.source.querySelector('[data-role=pareto-line]')?.__psReading
+   const point=order?.find(p=>String(p.x)===String(b.x))
+   if(num(point?.percent))return reading(top,'The ',studyTerm('running total','Start on the left. Add the share of each bar up to and including this one.'),' reaches '+point.percent.toFixed(1)+'% here.')
+  }
+  const term=studyTerm('share','Divide this count by the total. Multiply by 100 to write it as a percentage.')
+  return reading(top,'This ',term,' uses '+(grouped?'the entire table.':'all categories together.'),expected?' The dashed marks in the small chart show expected counts.':'')
+ }
+ function answerReading(m,flip,mean,n,discrete,count,value){
+  const avg=m.d.graphType==='likertmeans'||!discrete
+  const result=avg?'The average rating is '+fmt(mean)+' across '+plur(n,'answer')+'.':
+   count+' of '+n+(flip?' answers scored ':' respondents chose ')+value+' ('+percent(count,n)+').'
+  if(flip)return reading(result,'This item is ',studyTerm('reverse-scored','Higher original answers become lower scores, and lower answers become higher scores. This keeps the direction consistent across items.'),'. The values here use the adjusted scores.')
+  if(avg)return reading(result,'The ',studyTerm('mean','Add the scores for this item and divide by its number of answers.'),' treats the steps between scores as equally spaced.')
+  return reading(result,'The ',studyTerm('percentage','Divide by the number of people who answered this item, then multiply by 100.'),' leaves out anyone who skipped this item.')
+ }
+ function tiles(m){
+  const token=key('',''),marks=m.guide.geo?.allMarks.get(token)?.filter(v=>v.kind==='heat')||[]
+  if(!marks.length)return
+  const roles=m.card.roles[m.card.module],x=pretty(roles.xvar),y=pretty(roles.yvar)
+  const bins=marks.map(v=>v.el.__psReading?.bin||{count:Number(v.count)})
+  const counts=bins.map(v=>v.count),N=sum(counts),max=range(counts)[1]
+  if(!N||!counts.every(v=>Number.isInteger(v)&&v>=0))return
+  const left=range(marks.map(v=>v.x))[0],right=range(marks.map(v=>v.x+v.w))[1]
+  const top=range(marks.map(v=>v.y))[0],bottom=range(marks.map(v=>v.y+v.h))[1]
+  const X=a=>12+(a-left)*246/(right-left||1),Y=a=>20+(a-top)*83/(bottom-top||1)
+  const c={key:token,name:x+' × '+y,part:'',color:blue,tiles:true,indexFor:v=>marks.indexOf(v),
+   initial:counts.indexOf(max),selectLabel:'Choose a tile',
+   picks:bins.map((b,k)=>'Tile '+(k+1)+' · '+plur(b.count,'row')+(num(b.x_lo)?' · '+fmt(b.x_lo)+' to '+fmt(b.x_hi)+', '+fmt(b.y_lo)+' to '+fmt(b.y_hi):''))}
+  c.detail=j=>{
+   const b=bins[j],n=b.count
+   const {g,text,add}=sketch('Tile '+(j+1)+' contains '+plur(n,'row')+' out of '+N)
+   text(135,12,'Rows per tile · up to '+max,'middle',ink,true)
+   const draw=(v,on)=>add('rect',{x:X(v.x),y:Y(v.y),width:X(v.x+v.w)-X(v.x),height:Y(v.y+v.h)-Y(v.y),
+    fill:blue,'fill-opacity':.15+.85*Number(v.count)/max,stroke:on?gold:'#fff','stroke-width':on?2:.55})
+   for(const v of marks)if(v!==marks[j])draw(v,false)
+   draw(marks[j],true)
+   const rows=[['Share of rows',percent(n,N),'Count a row only if both measurements fall inside this tile.',n+' ÷ '+N+' × 100 ≈ '+percent(n,N)]]
+   for(const [k,label] of [['x',x],['y',y]]){
+    const a=b[k+'_lo'],z=b[k+'_hi']
+    if(num(a)&&num(z))rows.push([label,fmt(a)+' to '+fmt(z),'Approximate range on the '+(k==='x'?'horizontal':'vertical')+' axis. The count uses the full precision of the boundaries.'])
+   }
+   return {chart:g,hint:'Tile '+(j+1)+' · '+plur(n,'row'),rows,
+    reading:reading(n+' of '+N+' rows '+(n===1?'falls':'fall')+' here.','Each ',studyTerm('tile','One small region of the graph groups rows with similar values on both axes.'),' can contain several rows. Darker blue in this small chart means more rows.')}
+  }
+  return {cards:[c]}
+ }
+
+ // Q–Q and cumulative charts speak in ordered values. Use the plotted
+ // normal scores and reference line, and count ties at a cutoff together.
+ function quantiles(c,marks){
+  const samples=marks.map(v=>v.el.__psReading)
+  if(!samples.length||!samples.every(a=>num(a?.z)&&num(a.reference)&&num(a.value)))return false
+  const n=samples.length
+  const [left,right]=range(samples.map(a=>a.z))
+  const [low,high]=range(samples.flatMap(a=>[a.value,a.reference]))
+  const X=x=>17+235*(x-left)/(right-left||1),Y=y=>85-59*(y-low)/(high-low||1)
+  c.initial=Math.floor((n-1)/2)
+  c.selectLabel='Choose a position in the sorted values'
+  c.picks=samples.map(a=>'Position '+a.rank+' · '+short(a.value))
+  const index=new Map(marks.map((v,i)=>[v,i]))
+  c.indexFor=v=>index.get(v)
+  c.detail=j=>{
+   const {rank,value,reference}=samples[j],gap=value-reference
+   const {g,text,line,add}=sketch('Observed value '+fmt(value)+' and normal reference '+fmt(reference))
+   text(135,12,'Position '+rank+' of '+n,'middle',ink,true)
+   line(X(left),Y(samples[0].reference),X(right),Y(samples.at(-1).reference),teal,'4 2',1.6)
+   for(const a of samples)add('circle',{cx:X(a.z),cy:Y(a.value),r:2.1,fill:pale})
+   const x=X(samples[j].z)
+   line(x,Y(value),x,Y(reference),gold,'',2)
+   add('circle',{cx:x,cy:Y(value),r:3.6,fill:gold})
+   text(12,103,'Lowest','start');text(258,103,'Highest','end')
+   return {chart:g,hint:c.picks[j],reading:reading('Observed '+fmt(value)+' · expected '+fmt(reference)+'.',
+    'The dashed line is a ',studyTerm('normal reference','A bell-shaped distribution gives a predicted value at each position in the ordered data.'),'. Look for a bend across many dots before drawing a conclusion.'),
+    rows:[['Observed value',short(value),'Sort the measurements from smallest to largest. This one is at position '+rank+' of '+n+'.'],
+     ['Expected value',fmt(reference),'Read the height of the reference line at the same horizontal position.'],
+     ['Vertical gap',signed(gap),'A positive gap puts the dot above the reference. A negative one puts it below.',short(value)+' − '+fmt(reference)+' ≈ '+fmt(gap)]]}
+  }
+  return true
+ }
+ function cumulative(c,vals){
+  const n=vals.length,unique=[]
+  vals.forEach((v,i)=>{if(i===n-1||vals[i+1]!==v)unique.push({v,k:i+1})})
+  const low=vals[0],high=vals[n-1]
+  const X=a=>low===high?135:22+226*(a-low)/(high-low),Y=k=>84-59*k/n
+  c.picks=unique.map(a=>'At or below '+short(a.v))
+  c.initial=unique.findIndex(a=>a.k>=n/2)
+  c.selectLabel='Choose a cutoff'
+  c.detail=j=>{
+   const {v,k}=unique[j],pct=percent(k,n)
+   const {g,add,line,text}=sketch(k+' of '+n+' values at or below '+short(v))
+   text(135,12,short(v)+' or less · '+pct,'middle',ink,true)
+   const d='M12 84'+unique.map(a=>'H'+X(a.v)+'V'+Y(a.k)).join('')+'H258'
+   add('path',{d,fill:'none',stroke:blue,'stroke-width':1.6})
+   line(12,Y(k),X(v),Y(k),teal,'3 2');line(X(v),Y(k),X(v),86,teal,'3 2')
+   add('circle',{cx:X(v),cy:Y(k),r:3.6,fill:gold})
+   text(12,102,short(low),'start');if(low!==high)text(258,102,short(high),'end')
+   return {chart:g,hint:c.picks[j],reading:reading(k+' of '+n+' values '+(k===1?'is':'are')+' '+short(v)+' or lower.',
+    'This ',studyTerm('cumulative share','Count every value at or below the cutoff. Divide that count by the total number of values.'),' includes all ties at the cutoff.'),
+    rows:[['At or below',pct,'Include the selected value and all smaller values.',k+' ÷ '+n+' × 100 ≈ '+pct],
+     ['Above',percent(n-k,n),'The remaining values are strictly greater than the cutoff.',n+' − '+k+' = '+(n-k)],
+     ['Size of this step',plur(k-(unique[j-1]?.k||0),'value'),'Equal values make a single larger jump together.']]}
+  }
+ }
+ function distributionReading(m,c,b,vals,mean,median){
+  const t=m.d.graphType,n=vals.length,base=c.detail,dist=m.card.module==='distplotbuilder'
+  const weekly=m.card.module==='rmplotbuilder'&&String(b.x).match(/^(.+)_wk(\d+)$/i)
+  if(weekly)c.name=[pretty(weekly[1])+' · Week '+weekly[2],b.group].filter(Boolean).join(' · ')
+  const marks=m.guide.geo?.allMarks.get(c.key)||[]
+  if(t==='qq'&&marks.length===n&&quantiles(c,marks))return
+  if(t==='ecdf')return cumulative(c,vals)
+  const info=marks.find(v=>v.el.__psReading?.summary)?.el.__psReading.summary
+  const quartiles=info&&num(info.q1)&&num(info.q3)&&num(info.median)&&info.n===n
+  const mid=quartiles?info.median:median
+  const center=useMedian=>useMedian?studyTerm('median','Sort the values. The median is the middle value, or the average of the two middle values.'):
+   studyTerm('mean','Add the values and divide by their count to get the average.')
+  const strip=(value,label)=>{
+   const item={b:{values:vals,mean:value},st:{n},name:c.name,color:blue}
+   return dots({cells:[item],center:label},item)
+  }
+  const raw=t==='dot'&&dist&&marks.length===n&&marks.every(v=>num(v.el.__psReading?.value))
+  if(raw){
+   const sorted=[...marks].sort((a,b)=>a.el.__psReading.value-b.el.__psReading.value)
+   const index=new Map(sorted.map((v,i)=>[v,i]))
+   c.indexFor=v=>index.get(v)
+   c.picks=sorted.map((v,i)=>'Dot '+(i+1)+' · '+short(v.el.__psReading.value))
+   c.selectLabel='Choose a dot, sorted by value'
+   c.initial=Math.floor((n-1)/2)
+  }
+  if(c.bins.length)c.initial=c.bins.reduce((best,v,i)=>v.count>c.bins[best].count?i:best,0)
+  c.detail=j=>{
+   const item=base(j),bin=c.bins[j]
+   if(bin){
+    item.hint=fmt(bin.l)+' to '+fmt(bin.h)
+    item.reading=reading(bin.count+' of '+n+' values '+(bin.count===1?'falls':'fall')+' in this range.',
+     'Each bar covers a ',studyTerm('bin','An interval that groups nearby values. Its boundaries determine which observations are counted.'),'. The dashed line in the small chart marks the average.')
+    item.rows[0]=['Share of values',percent(bin.count,n),'Count the values in the selected bin, then divide by the total.',bin.count+' ÷ '+n+' × 100 ≈ '+percent(bin.count,n)]
+    return item
+   }
+   if(c.bins.length){
+    item.reading=reading('The average of '+n+' values is '+fmt(mean)+'.','The dashed line marks this ',center(false),'. Select a bar to see its count.')
+    return item
+   }
+   if(raw){
+    const v=vals[j],gap=v-mean
+    item.chart=strip(mean,'Mean')
+    const dot=item.chart.querySelectorAll('.xp-dot')[j]
+    if(dot){dot.setAttribute('fill',gold);dot.setAttribute('stroke',gold);dot.setAttribute('stroke-width','1.5');dot.parentNode.append(dot)}
+    item.hint=c.picks[j]
+    item.reading=reading('This dot has a value of '+short(v)+'.','Compare it with the ',center(false),' of '+fmt(mean)+' across '+n+' values.')
+    item.rows[0]=['Gap from mean',signed(gap),'Subtract the average. A negative gap means the value is below average.',short(v)+' − '+fmt(mean)+' ≈ '+fmt(gap)]
+    return item
+   }
+   const shape=['box','violin','raincloud'].includes(t)
+   const useMedian=shape||!dist&&m.d.summaryFunc==='median'
+   item.chart=strip(useMedian?mid:mean,useMedian?'Median':'Mean')
+   if(quartiles&&shape){
+    const {q1,q3,whiskerLow,whiskerHigh}=info
+    const box=t==='box',whiskers=num(whiskerLow)&&num(whiskerHigh)
+    item.reading=reading('The middle half runs from '+fmt(q1)+' to '+fmt(q3)+'.',
+     'The ',center(true),' is '+fmt(mid)+'. '+(box?'A longer box means more spread in the middle.':'Compare the dots here with the widest parts of the '+(t==='violin'?'violin.':'cloud.')))
+    item.rows[0]=['Middle half',fmt(q1)+' to '+fmt(q3),'The lower and upper quartiles mark the 25% and 75% positions. Their distance is called the interquartile range.',fmt(q3)+' − '+fmt(q1)+' ≈ '+fmt(q3-q1)]
+    if(box&&whiskers)item.rows[2]=['Whiskers',fmt(whiskerLow)+' to '+fmt(whiskerHigh),'The whiskers reach the outer values inside the chart’s limits. Values beyond them are possible outliers. Check their context before considering exclusion.']
+   }else{
+    item.reading=reading('The '+(useMedian?'median':'average')+' of '+n+' values is '+fmt(useMedian?mid:mean)+'.',
+     'The ',center(useMedian),' marks the center. ',t==='density'?'The curve smooths out the clusters in the data.':t==='qq'?'On the main plot, look for dots that bend away from a straight line.':'Look at how far the individual values spread on either side.')
+   }
+   return item
+  }
+ }
+
  function correlation(m,matrix){
+  if(!matrix&&m.d.xyBin&&m.d.xyBin!=='none'&&m.guide.geo?.allMarks.get(key('',''))?.[0]?.kind==='heat')return tiles(m)
   const d=m.d,roles=m.card.roles[m.card.module],cards=[],seen=new Set()
   const src=matrix?d.corrCells:d.xyStats
   for(const s of src||[]){
    const a=matrix?s.a:roles.xvar,b=matrix?s.b:roles.yvar,group=String(s.group??'')
-   const token=matrix?JSON.stringify([a,b].sort()):key('',group)
+   const token=matrix?JSON.stringify([a,b].sort()):key(s.facet,group)
    if(!a||!b||(matrix&&a===b)||seen.has(token)||!s.n)continue
    seen.add(token)
    const x=pretty(a),y=pretty(b),method=(matrix?d.corrMethod:(s.method||d.xyStatsCorrType))||'pearson'
@@ -13210,24 +18069,24 @@ const analysisGuide=(()=>{
     const xx=d.corrRaw?.[d.corrVars.indexOf(a)],yy=d.corrRaw?.[d.corrVars.indexOf(b)]
     if(xx&&yy)for(const [i,v] of xx.entries())if(num(v)&&num(yy[i]))points.push({x:v,y:yy[i]})
    }else{
-    for(const p of d.xyPoints||[])if(String(p.group??'')===group&&num(p.x)&&num(p.y))points.push(p)
+    for(const p of d.xyPoints||[])if(String(p.group??'')===group&&String(s.facet??'')===String(p.facet??'')&&num(p.x)&&num(p.y))points.push(p)
    }
    const safe=points.length===s.n&&points.length<=10000,heat=!matrix&&m.guide.geo?.allMarks.get(token)?.[0]?.kind==='heat'
    const line=!matrix&&d.xyShowFit&&d.xyFitType==='linear'&&num(s.slope)
-   const c={key:token,name:group||x+' × '+y,points,canPick:safe&&!heat&&!matrix,part:'',color:blue,
+   const c={key:token,name:[s.facet,group].filter(Boolean).join(' · ')||x+' × '+y,points,canPick:safe&&!heat&&!matrix,part:'',color:blue,
     hint:safe?heat?'Underlying pairs':matrix?'Horizontal · '+x:'Row '+points[0]?.row:'Complete pairs'}
    c.detail=(j=0)=>{
     const v=safe&&!matrix&&!heat&&points[j]
     const pair=v?x+' = '+short(v.x)+' · '+y+' = '+short(v.y):x+' and '+y+' must both be recorded for a row to count.'
     return {chart:safe?cloud(points,x,y,v?j:null,false,line?s:null,matrix?undefined:'var(--xp-color, #586d85)'):null,
-     hint:v?'Row '+v.row+' · '+short(v.x)+', '+short(v.y):s.n+' pairs',
+     reading:pairReading(v,x,y,r,method,s.n),hint:v?'Row '+v.row+' · '+short(v.x)+', '+short(v.y):s.n+' pairs',
      rows:[
       [matrix?'Paired values':v?'Selected point':'Complete pairs',matrix?'X and Y':v?'Row '+v.row:s.n,pair,
        v?s.n+' rows have both measurements.':'Each dot shows one row with '+x+' on the horizontal axis and '+y+' on the vertical axis.'],
-      [label,fmt(r),trend(r,method),'The sign gives the direction. Distance from zero measures strength on a scale from −1 to 1.'],
+      [label,fmt(r),trend(r,method),'Values near −1 or 1 show a stronger pattern. A value near zero can still hide a curved pattern.'],
       line?['Linear slope',signed(s.slope),'For a one-unit increase in '+x+', the fitted value of '+y+' changes by '+signed(s.slope)+' units on average.','Predicted '+y+' ≈ '+fmt(s.intercept)+(s.slope<0?' − ':' + ')+fmt(Math.abs(s.slope))+' × '+x]:
-      matrix?['Sample size',s.n,'Each pair can use a different set of complete rows. Compare N before comparing correlations.','The two mirrored cells describe the same pair.']:
-      ['Reading the pattern',s.n+' pairs','Check for curves, clusters and unusual points. A single coefficient cannot show these details.',heat?'The main chart groups observations into bins.':'Association alone does not establish cause.']
+      matrix?['Sample size',s.n,'Each pair can use a different set of complete rows. Compare how many rows each pair uses.','Swapping the two variables gives the same correlation.']:
+      ['Reading the pattern',s.n+' pairs','Check for curves, clusters and unusual points. A single number cannot show all of these details.',heat?'The main chart groups observations into bins.':'Other factors could influence both measurements.']
      ]}
    }
    c.quiz=quiz('Does this association show that changing '+x+' causes a change in '+y+'?',['Yes','No'],1,'Other factors may influence both variables. A correlation alone cannot establish cause.')
@@ -13258,7 +18117,14 @@ const analysisGuide=(()=>{
   const bars=(d.bars||[]).map(b=>!b.x&&b.group&&test?.type==='gof'?{...b,x:b.group,group:''}:b)
   const N=sum(bars.map(b=>b.n)),grouped=bars.some(b=>b.group!=null&&b.group!=='')
   if(!N||!bars.every(b=>num(b.n)&&b.n>=0))return
-  const names=bars.map(b=>[b.x,b.group].filter(Boolean).join(' · '))
+  if(d.graphType==='pareto'){
+   const line=m.guide.source.querySelector('[data-role=pareto-line]')?.__psReading
+   if(line){
+    const places=new Map(line.map((p,i)=>[String(p.x),i]))
+    if(bars.every(b=>places.has(String(b.x))))bars.sort((a,b)=>places.get(String(a.x))-places.get(String(b.x)))
+   }
+  }
+  const names=bars.map(b=>[cleanCategory(b.x,d),b.group].filter(Boolean).join(' · '))
   const counts=bars.map(b=>b.n)
   const labels=bars.map((b,j)=>grouped?String(j+1):b.x)
   const note=j=>grouped?'Cell '+(j+1)+' · '+bars[j].n:'Total · '+N
@@ -13275,7 +18141,7 @@ const analysisGuide=(()=>{
    const c={key:token,name,part:'counts',hint:note(i),color:blue}
    const calc=grouped?total('x',b.x)+' × '+total('group',b.group)+' ÷ '+N:N+' ÷ '+bars.length
    const plot=()=>columns(counts,labels,i,{caption:canTest?'Count   /   dashed line = expected':'Observed counts',expected:canTest?E:null})
-   c.detail=()=>({chart:plot(),rows:[
+   c.detail=()=>({chart:plot(),reading:categoryReading(m,b,n,N,pct,grouped,canTest),rows:[
     ['Count',n,'This cell contains '+n+' of the '+N+' observations in the table.',name],
     ['Share of total',pct,'Divide the cell count by the total number of observations, then multiply by 100.',n+' ÷ '+N+' × 100 ≈ '+pct],
     canTest?['Expected count',fmt(expected),grouped?'If the variables were independent, the row and column totals would give this expected count.':'If each category had the same share, this would be its expected count. Fractional expectations are fine.',calc+' ≈ '+fmt(expected)]:
@@ -13288,7 +18154,7 @@ const analysisGuide=(()=>{
     ['Measure the gap',z=>z.append(paragraph('Square each gap so positive and negative differences cannot cancel. Divide by its expected count.'),box('work','('+n+' − '+fmt(expected)+')² ÷ '+fmt(expected)+' ≈ '+fmt(terms[i])),paragraph('Add all '+bars.length+' contributions to get χ² = '+fmt(test.chisq)+'. The p-value comes from the whole table.'))],
     ['Shrink the gaps',z=>experiment(z,'Gap retained (%)',0,100,100,1,(out,v)=>{
      const f=v/100
-     out.append(columns(counts.map((n,j)=>E[j]+f*(n-E[j])),labels,i,{expected:E,caption:'Practice χ² = '+fmt(test.chisq*f*f)}),paragraph('Move the bars toward their expected counts. Half the gap gives a quarter of the contribution. These are illustrative weights.'))
+     out.append(columns(counts.map((n,j)=>E[j]+f*(n-E[j])),labels,i,{expected:E,caption:'Practice χ² = '+fmt(test.chisq*f*f)}),paragraph('Move the bars toward their expected counts. Halving a gap reduces its contribution to one quarter. This changes only the example.'))
     })]
    ])
    return c
@@ -13319,8 +18185,8 @@ const analysisGuide=(()=>{
     const share=discrete?[(flip?'Score ':'Response ')+v,percent(count,n),flip?'Original response '+levels[levels.length-1-j]+' becomes score '+v+' after reverse scoring.':'This share uses only the people who answered this item.',count+' ÷ '+n+' × 100 ≈ '+percent(count,n)]:
     ['Responses',n,'This is the number of recorded answers for this item.']
     return {chart:discrete?columns(counts,levels,j,{caption:flip?'Responses by score':'Responses by level'}):null,
-     hint:discrete?(flip?'Score ':'Level ')+v+' · '+count+' of '+n:n+' answers',
-     rows:[share,['Mean score',fmt(mean),(flip?'This item is reverse-scored. ':'')+'The mean treats successive score units as equal steps. Check the response distribution too.',numeric?short(total)+' score points ÷ '+n+' ≈ '+fmt(mean):'Add the scores and divide by '+n+'.'],
+     reading:answerReading(m,flip,mean,n,discrete,count,v),hint:discrete?(flip?'Score ':'Level ')+v+' · '+count+' of '+n:n+' answers',
+     rows:[share,['Mean score',fmt(mean),(flip?'This item is reverse-scored. ':'')+'The mean treats the steps between scores as equally spaced. Look at how the answers are spread out, too.',numeric?short(total)+' score points ÷ '+n+' ≈ '+fmt(mean):'Add the scores and divide by '+n+'.'],
       num(corr)?['Item–rest correlation',fmt(corr),corr<0?'Higher scores here tend to go with lower scores on the remaining items. Check the wording and scoring direction.':'This compares scores on this item with the total of the remaining items. It is one check on consistency.',A.n+' complete responses across '+A.k+' items.']:
        ['Missing answers','By item','The number answering each item can differ from the number completing the entire survey.']]}
    }
@@ -13351,12 +18217,12 @@ const analysisGuide=(()=>{
    const vals=b.values.slice().sort((a,b)=>a-b),n=vals.length,lo=vals[0],hi=vals[n-1]
    const mean=sum(vals)/n,median=(vals[Math.floor(n/2)]+vals[Math.floor((n-1)/2)])/2
    const sd=n>1?Math.sqrt(sum(vals.map(v=>(v-mean)**2))/(n-1)):null
-   const token=key(dist?'':b.x,b.group)
-   const c={key:token,part:'desc',name:[dist?'':b.x,b.group].filter(Boolean).join(' · ')||pretty(m.card.roles[m.card.module].var)||'All observations',
+   const token=key(dist&&!d.facetLevels?.length?'':b.x,b.group)
+   const c={key:token,part:'desc',name:[dist?b.facet:cleanCategory(b.x,d),b.group].filter(Boolean).join(' · ')||pretty(m.card.roles[m.card.module].var)||'All observations',
     color:blue,hint:n+' values',bins:[]}
    if(dist)for(const [k,list] of m.guide.geo?.allMarks||[]){
     const t=list[0]
-    if(t.kind==='bin'&&JSON.parse(k)[1]===String(b.group||''))c.bins.push({key:k,l:+t.lo,h:+t.hi,count:+t.el.dataset.binVal})
+    if(t.kind==='bin'&&JSON.parse(k)[1]===String(b.group||'')&&(!d.facetLevels?.length||t.el.__psReading?.bar?.x===b.x))c.bins.push({key:k,l:+t.lo,h:+t.hi,count:t.el.__psReading?.count??+t.el.dataset.binVal})
    }
    c.bins.sort((x,y)=>x.l-y.l)
    if(sum(c.bins.map(v=>v.count))!==n||!c.bins.every(v=>Number.isInteger(v.count))){
@@ -13388,13 +18254,14 @@ const analysisGuide=(()=>{
    c.initial=-1
    c.detail=(j=-1)=>{
     const bin=c.bins[j]
-    return {chart:histogram(j),hint:bin?bin.count+' of '+n:n+' values',
+    return {chart:c.bins.length?histogram(j):null,hint:bin?bin.count+' of '+n:n+' values',
      rows:[bin?['Interval',short(bin.l)+' to '+short(bin.h),'This interval contains '+bin.count+' of the '+n+' measured values.',percent(bin.count,n)+' of this distribution.']:
       ['Mean',fmt(mean),'The mean is the balance point of the observations. Add the values and divide by their count.',short(sum(vals))+' ÷ '+n+' ≈ '+fmt(mean)],
       ['Median',fmt(median),'Sort the observations. The median is the middle value, or the average of the two middle values.',n%2?'Position '+((n+1)/2)+' of '+n:'('+short(vals[n/2-1])+' + '+short(vals[n/2])+') ÷ 2'],
       ['Standard deviation',fmt(sd),n>1?'SD describes spread around the mean in the original units. Square the distances, add them, divide by n − 1 and take the square root.':'A sample SD needs at least two values.',n>1?'√('+fmt(sum(vals.map(x=>(x-mean)**2)))+' ÷ '+(n-1)+') ≈ '+fmt(sd):null]]}
    }
    c.quiz=quiz('Which measure of center is usually less affected by one extreme value?',['Mean','Median'],1,'The median depends on the middle positions. An extreme value can pull the mean toward it.')
+   distributionReading(m,c,b,vals,mean,median)
    if(hi>lo&&n>=3)c.lab=()=>trial('Mean and median',[
     ['Find the balance point',z=>z.append(histogram(),paragraph('The mean uses every value. The highest value is '+short(hi)+'.'))],
     ['Find the middle',z=>z.append(box('work','Median ≈ '+fmt(median)+'  ·  Mean ≈ '+fmt(mean)),paragraph('Imagine increasing the largest observation. The value at the middle position would stay where it is.'))],
@@ -13416,12 +18283,13 @@ const analysisGuide=(()=>{
   if(!make||!d||d.hasFacets||!source)return false
   let result
   try{
-   const geo=focusState.guideGeometry?.measure(source,mod)
+   const geo=focusState.guideGeometry?.measure(source,mod,d)
    m.guide={source,geo}
    result=make(m)
    if(!result?.cards.length){m.guide=null;return false}
   }catch(e){m.guide=null;console.warn('Guide unavailable',e.message);return false}
-  const {cards,title,lead}=result,g=m.guide
+  const {cards}=result,g=m.guide
+  const [title,lead]=chartQuestion(m,result)
   const byKey=new Map()
   for(const c of cards){
    byKey.set(c.key,c)
@@ -13451,26 +18319,30 @@ const analysisGuide=(()=>{
     window.__gb2_statsTab=window.__gb2_statsTab||{}
     window.__gb2_statsTab[mod==='plotbuilder'?'cg':'rm']='desc'
     focusState.setMarks(card,[g.choice.key])
-   }else stored.guideRequest={...g.choice,until:Date.now()+3500}
+   }else if(!g.active?.tiles)stored.guideRequest={...g.choice,until:Date.now()+3500}
    if(g.choice.part)stored.section=g.choice.part
    $('#pd-stats')?.click()
   }
   function pick(c,j=c.initial??0){
    const bin=c.bins?.[j],idx=cards.indexOf(c)
-   g.choice={key:bin?.key||c.key,part:bin?'bins':c.part,level:c.levels?.[j],row:c.points?.[j]?.row}
+   g.choice={key:bin?.key||c.key,reading:c.picks?.[j],part:bin?'bins':c.part,level:c.levels?.[j],row:c.points?.[j]?.row}
    stored.guideTarget=g.choice
    select.value=String(idx);name.textContent=c.name
    const t=c.detail(j)
    const rows=box('set')
    for(const [i,[title,value,explain,calc]] of t.rows.entries())rows.append(disclosure(m,['center','error','cases'][i],title,String(value),b=>{
-    b.append(paragraph(explain));if(calc)b.append(box('work',calc))
+    b.append(paragraph(explain))
+    if(calc)b.append(/[÷=≈√×]/.test(calc)?calculation(box('work',calc)):divNote(calc))
    }))
    let detail=span('hint',t.hint||c.hint)
    // An accessible alternative to hitting an overlapping point or thin bin.
-   if(c.canPick||c.bins?.length||c.levels?.length){
+   if(c.picks||c.canPick||c.bins?.length||c.levels?.length){
     const menu=node('select','ap-detail-select')
     menu.setAttribute('aria-label',c.canPick?'Choose a row':c.bins?.length?'Choose an interval':'Choose a response')
-    if(c.canPick){
+    if(c.picks){
+     menu.setAttribute('aria-label',c.selectLabel)
+     for(const [i,v] of c.picks.entries())menu.add(new Option(v,i))
+    }else if(c.canPick){
      for(const [i,p] of c.points.entries())menu.add(new Option('Row '+p.row+' · '+short(p.x)+', '+short(p.y),i))
     }else if(c.bins?.length){
      menu.add(new Option('All values',-1))
@@ -13482,12 +18354,12 @@ const analysisGuide=(()=>{
     menu.onchange=()=>{pick(c,Number(menu.value));diagram.querySelector('.xp-ap-detail-select')?.focus({preventScroll:true})}
     detail=node('label','ap-detail',detail,icon('down'),menu)
    }
-   const note=box('trace',detail,
-    button('inline',null,go,'View in Statistics',icon('arrow')))
-   diagram.replaceChildren(...[t.chart,note,rows].filter(Boolean))
+   const link=button('inline',null,go,'View in Statistics',icon('arrow'))
+   const note=detail.matches('label')?box('trace',detail):null
+   diagram.replaceChildren(...[t.chart,note,t.reading,rows,box('study-link',link)].filter(Boolean))
    if(g.active!==c){
     g.active=c
-    extra.replaceChildren(...[c.lab?.(),challenge(m,c)].filter(Boolean))
+    extra.replaceChildren(...[c.lab?.()].filter(Boolean))
    }
    let ink
    for(const [el,ref] of g.hits){
@@ -13509,7 +18381,8 @@ const analysisGuide=(()=>{
     const lookup=c.points?new Map(c.points.map((p,i)=>[p.row,i])):null
     for(const v of marks){
      let j
-     if(v.kind==='cloud'&&lookup){
+     if(c.indexFor)j=c.indexFor(v)
+     else if(v.kind==='cloud'&&lookup){
       const pt=v.el.studioHalo?.Qt??v.el.nextElementSibling?.Qt
       if(!pt||!lookup.has(pt.row)||c.points[lookup.get(pt.row)].x!==pt.x||c.points[lookup.get(pt.row)].y!==pt.y)continue
       j=lookup.get(pt.row)
@@ -13525,7 +18398,9 @@ const analysisGuide=(()=>{
   }
   const target=stored.guideTarget,c=byKey.get(target?.key)||cards[0]
   let j=c.bins?.findIndex(b=>b.key===target?.key)??c.levels?.indexOf(target?.level)??c.points?.findIndex(v=>v.row!=null&&v.row===target?.row)
-  pick(c,j>=0?j:undefined)
+  if(c.picks)j=c.picks.indexOf(target?.reading)
+  const all=c.bins?.length&&target?.key===c.key&&target.part==='desc'
+  pick(c,all?-1:j>=0?j:undefined)
   view?.disconnect()
   view=new ResizeObserver(moveOverlay);view.observe(source);view.observe(m.panel)
   return true
@@ -13558,6 +18433,6 @@ function generic(m){
  const summary=box('set')
  for(const [k,v] of facts.filter(([k])=>!['Drawn with','Analysis'].includes(k)))summary.append(box('fact',span('',k),node('strong','',v)))
  if(!summary.childElementCount)summary.append(paragraph(factMap.Analysis||card.name))
- root.append(node('h3','sub','Reading this figure'),summary,promptBox(topic),resources(m))
+ root.append(node('h3','sub','Reading this figure'),summary,resources(m))
 }
 })()

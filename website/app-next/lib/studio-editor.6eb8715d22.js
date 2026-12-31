@@ -106,7 +106,7 @@ function start(){
  body.append(done);done.hidden=true
  const artButton=$('pd-sample')
  artButton.addEventListener('click',()=>{app.coachDismiss();read=seminar;noteKey='';schedule()})
- q('#ps-welcome .ps-welcome-card').setAttribute('aria-label','Pandion Studio · Release candidate')
+ q('#ps-welcome .ps-welcome-card').setAttribute('aria-label','Pandion Studio · Explain preview')
  if(classic){
   const wider=button('wide','focus','Expand the statistics inspector',()=>{frame.classList.toggle('pd-wide');schedule();resync()},'Expand table')
   q('.ps-engine-dock .ps-dock-bar')?.prepend(wider)
@@ -415,15 +415,15 @@ const studioFormat=(()=>{
    return input
  }
  function menu(group,key,title,items){
-   const errors=key==='errorBarType'
+   const errors=key==='errorBarType'||key==='chartGrid'
    const row=make(group,errors?'div':'label','sf-line')
    if(errors){
      const link=make(row,'button','sf-error-link',title)
      link.type='button'
-     link.setAttribute('aria-label','Format error bars')
-     link.title='Format error bars'
+     link.title='Format '+title.toLowerCase()
+     link.setAttribute('aria-label',link.title)
      link.innerHTML+=icon('rightMini')
-     link.addEventListener('click',()=>barFormat.openErrors())
+     link.addEventListener('click',()=>key==='chartGrid'?barFormat.jump('grid'):barFormat.openErrors())
    }else make(row,'span','',title)
    const sel=control(row,'select',key,title)
    for(const [val,label] of items)make(sel,'option','',label).value=val
@@ -443,7 +443,7 @@ const studioFormat=(()=>{
    return String((read(k+'Override')?read(k):read(k[0]+'Label'))??'')
  }
  function fields(card){
-   const type=read('graphType'),cg=card.module==='plotbuilder',xy=card.module==='xyplotbuilder'
+   const type=read('graphType'),cg=['plotbuilder','rmplotbuilder'].includes(card.module),xy=card.module==='xyplotbuilder'
    const bar=cg&&type==='bar'
    const otherMean=cg&&['line','dot'].includes(type)
    const special=['corrplotbuilder','likertplotbuilder'].includes(card.module)
@@ -451,7 +451,8 @@ const studioFormat=(()=>{
    if(barFormat.supportsErrors()&&interval&&interval!=='none')
      window.PS_SHELL.chartEditorSession().lastInterval=interval
    const axes=!special&&!(card.module==='freqplotbuilder'&&['pie','donut'].includes(type))
-   const links=barFormat.specialLinks(special)
+   const links=barFormat.specialLinks(true)
+     .filter(([key])=>special||['connectors','tiles','slices','sliceText','pareto','percent','facets','histogram','density','normal','distRug','ecdf','qq','reference','qqBand'].includes(key))
    const box=q('.sf-legend',home).parentElement
    const signature=JSON.stringify(links)
    if(box.dataset.links!==signature){
@@ -471,7 +472,7 @@ const studioFormat=(()=>{
      summaryFunc:bar||otherMean,barValueLabels:barFormat.values.supported(),showDataPoints:barFormat.points.supported(),
      errorBarType:barFormat.supportsErrors(),
      xyShowFit:xy&&type==='scatter',xyShowCI:xy&&type==='scatter'&&read('xyFitType')!=='loess',
-     histBins:card.module==='distplotbuilder'&&type==='histogram'
+     histBins:card.module==='distplotbuilder'&&['histogram','histdensity'].includes(type)
    }
    for(const [k,field] of inputs){
      const axis=k.endsWith('Title')
@@ -499,7 +500,7 @@ const studioFormat=(()=>{
    distribution.hidden=!barFormat.distribution.supported()
    if(!distribution.hidden)q('span',distribution).textContent=barFormat.distribution.title()+' appearance'
    const scatter=q('.sf-xy',home)
-   scatter.hidden=!barFormat.scatter.supported()
+   scatter.hidden=!barFormat.scatter.supported()||read('xyBin')==='square'&&!read('xyBinShowPoints')
    if(!scatter.hidden)q('small',scatter).textContent=barFormat.scatter.count()
    const lines=q('.sf-lines',home)
    lines.hidden=!barFormat.lines.supported()
@@ -520,7 +521,7 @@ const studioFormat=(()=>{
    for(const section of all('.sf-group',home)){
      if(!section.contains($('sf-colors')))section.hidden=!q(':is(label,.sf-axis,.sf-line):not([hidden])',section)
    }
-   barColors(bar)
+   barColors(bar||card.module==='freqplotbuilder'&&['bar','pareto'].includes(type))
  }
  function barColors(show){
    const host=$('sf-colors'),unique=new Map()
@@ -812,7 +813,7 @@ const colors=(()=>{
      if(b.dataset.cp==='before'){
        if(target.auto)return target.apply(target.key==='pt-color'?null:'')
        if(before)return choose(before)
-       if(['color','bv-color'].includes(target.key)&&target.value==='transparent')quick(target.key,'transparent')
+       if(['color','bv-color','fd-fill'].includes(target.key)&&target.value==='transparent')quick(target.key,'transparent')
        return
      }
      if(b.getAttribute('role')==='tab')return showView(b.dataset.cp)
@@ -917,14 +918,14 @@ const colors=(()=>{
      if(version===session&&e.name!=='AbortError')note('Screen sampling is unavailable here.')
    }
  }
- function shortcuts(host,value,isError){
+ function shortcuts(host,value,isError,initial=[]){
    const theme=tools().theme()
    // Keep each shortcut in place between consecutive color edits.
    const signature=JSON.stringify([theme,lastChart?.id,grouped(),read('graphType'),selected])
    if(host.dataset.scheme!==signature){
      const accents=read('chartPalette')==='default'?palette.slice(0,8):theme
      const grays=isError?['#1a304a','#000000','#555e6b','#9baabd','#cedbea','#ffffff']:palette.slice(8,11)
-     const colors=unique([...tools().colors().slice(0,3),...accents,...theme,...palette])
+     const colors=unique([...initial,...tools().colors().slice(0,3),...accents,...theme,...palette])
        .filter(c=>!grays.includes(c))
      if(isError&&read('chartPalette')==='default'){
        // Reserve the last two accent slots for the garden green and violet.
@@ -1033,7 +1034,7 @@ const colors=(()=>{
    el('i',after).style.backgroundColor=current
    el('i',after).className=chosen?'':el('i',field('before')).className
    after.title=current.toUpperCase()
-   const clearable=['color','bv-color'].includes(target.key)&&target.value==='transparent'
+   const clearable=['color','bv-color','fd-fill'].includes(target.key)&&target.value==='transparent'
    field('before').disabled=target.auto?automatic(target.key):clearable?!chosen:!before||before===current
    if(target.button&&chosen)paintChip(target.button,hex)
  }
@@ -1054,7 +1055,8 @@ const colors=(()=>{
  function quick(key,v){
    if(!widget())return
    if(normal(v))tools().remember(v)
-   if(key.startsWith('bv-'))distribution.change(key,v)
+   if(key.startsWith('fd-'))family.paint(key,v)
+   else if(key.startsWith('bv-'))distribution.change(key,v)
    else if(key.startsWith('xy-'))scatter.change(key,v)
    else if(key.startsWith('ln-'))lines.change(key,v)
    else if(key.startsWith('pt-'))points.change(key,v)
@@ -1138,6 +1140,7 @@ const colors=(()=>{
  // Restoring an inherited color must also restore its link to the chart.
  // Some editors show an Auto toggle, others hide their reset link in Auto.
  function automatic(key){
+   if(key.startsWith('fd-'))return family.auto(key)
    if(key.startsWith('xy-'))return scatter.auto(key)
    if(key.startsWith('ln-'))return lines.auto(key)
    if(key==='pt-color'||key==='vl-Color'){
@@ -1175,7 +1178,7 @@ const colors=(()=>{
    original.setAttribute('aria-label',original.title)
    const c=tools(),source=unique(c.colors())
    const accents=unique([...source,...c.theme()]).filter(c=>!['#000000','#8191a3','#ffffff'].includes(c))
-   target.chart=['color','errorBarColor'].includes(k)?[]:[...accents.slice(0,5),'#000000','#8191a3','#ffffff']
+   target.chart=['color','fd-fill','errorBarColor'].includes(k)?[]:[...accents.slice(0,5),'#000000','#8191a3','#ffffff']
    target.engine=widget()
    target.host.append(box)
    box.classList.toggle('cp-series',k.startsWith('lg-Series-'))
@@ -1213,7 +1216,7 @@ const colors=(()=>{
    button.setAttribute('aria-expanded','true')
    start({host,button,key:k,value:button.value,original:restoring?.original,label:button.getAttribute('aria-label'),
      apply:value=>quick(k,value),
-     preview:()=>distributionActive?distribution.preview(k):scatterActive?scatter.preview(k):lineActive?lines.preview(k):pointsActive?points.preview(k):valuesActive?values.preview(k):legendActive?legend.preview(k):axisActive?axes.preview(k):barScope.preview(k,scopeAll?'':selected)})
+     preview:()=>k.startsWith('fd-')?family.preview(k):distributionActive?distribution.preview(k):scatterActive?scatter.preview(k):lineActive?lines.preview(k):pointsActive?points.preview(k):valuesActive?values.preview(k):legendActive?legend.preview(k):axisActive?axes.preview(k):barScope.preview(k,scopeAll?'':selected)})
    if(restoring)return true
    reveal(host)
    if(button.matches(':focus-visible'))field(view).focus({preventScroll:true})
@@ -1317,7 +1320,7 @@ const visuals=(()=>{
  // Only the current sample is visible until the picker opens. Keep the
  // select as the single source of option labels and of committed values.
  function picker(key,label,draw){
-   const input=fieldFor(key),pattern=key==='pattern'
+   const input=fieldFor(key),pattern=key==='pattern'||key==='fd-barPattern'
    const host=div('vs-picker '+(pattern?'vs-pattern':'vs-line'))
    const id='vs-'+key
    host.innerHTML='<button type="button" class="vs-trigger" data-picker="'+key+'" role="combobox" aria-label="'+label+
@@ -1353,7 +1356,7 @@ const visuals=(()=>{
  function fillOptions(key){
    const menu=menus.get(key)
    if(open===menu)close()
-   const {input,group,draw,items}=menu,pattern=key==='pattern',scope=key.endsWith('-scope')
+   const {input,group,draw,items}=menu,pattern=key==='pattern'||key==='fd-barPattern',scope=key.endsWith('-scope')
    group.replaceChildren()
    items.length=0
    for(const option of input.options){
@@ -1369,14 +1372,14 @@ const visuals=(()=>{
      items.push(item)
    }
  }
- function patternOptions(color){
-   const {group,items}=menus.get('pattern')
+ function patternOptions(color,key='pattern'){
+   const {group,items}=menus.get(key)
    const fill=/^#(?:[a-f0-9]{3}|[a-f0-9]{6})$/i.test(color)?color:'#536e8b'
    if(group.dataset.fill===fill)return
    for(const item of items){
      const v=item.dataset.v,rect=el('svg>rect',item)
      if(v==='none'){rect.setAttribute('fill',fill);continue}
-     const id='vs-tile-'+v
+     const id='vs-tile-'+key+'-'+v
      el('defs',item).replaceChildren(widget().patternSample(id,v,fill))
      rect.setAttribute('fill','url(#'+id+')')
    }
@@ -1572,14 +1575,14 @@ const visuals=(()=>{
  }
  function sync(){
    if(errorActive)return errorSample()
-   const section=distributionActive?distribution.root:scatterActive?scatter.root:lineActive?lines.root:pointsActive?points.root:axisActive?axes.root:appearance
+   const section=!family.root.hidden?family.root:distributionActive?distribution.root:scatterActive?scatter.root:lineActive?lines.root:pointsActive?points.root:axisActive?axes.root:appearance
    for(const {input,trigger,items,draw} of menus.values()){
      if(!section.contains(trigger))continue
      same(el('span',trigger),input.selectedOptions[0]?.text||(draw?'Varies':'Custom'))
      if(draw)art(el('i',trigger),draw(input.value))
      for(const node of items)node.setAttribute('aria-selected',String(node.dataset.v===input.value))
    }
-   if(distributionActive||scatterActive||lineActive||pointsActive)return
+   if(!family.root.hidden||distributionActive||scatterActive||lineActive||pointsActive)return
    lineWidth(axisActive)
    if(axisActive){
      for(const [key,row] of rows)live(key,row.input.value)
@@ -1611,7 +1614,8 @@ const visuals=(()=>{
      '<circle cx="8" cy="20" r="3.1"/><circle cx="252" cy="20" r="3.1"/>'
    node.dataset.scale=signature
  }
- return {mount,sync,click,live,ruler,patternOptions,keydown,close,fillOptions}
+ return {mount,sync,click,live,ruler,patternOptions,keydown,close,fillOptions,picker,stroke,
+   clearFamily(){for(const k of menus.keys())if(k.startsWith('fd-'))menus.delete(k)}}
 })()
 
  let errorActive=false
@@ -1628,7 +1632,7 @@ const errors=(()=>{
    ci95c:['Difference-adjusted 95%','Adjusted 95%','Widens each 95% interval by √2. Use the pairwise tests to compare means.'],
    none:['No error bars','None','Choose an interval to show error bars.']
  }
- const supported=()=>['plotbuilder','rmplotbuilder'].includes(api.card()?.module)&&
+ const supported=()=>['plotbuilder','rmplotbuilder','distplotbuilder'].includes(api.card()?.module)&&
    ['bar','line','dot'].includes(read('graphType'))&&read('summaryFunc')!=='median'&&typeof read('errorBarType')==='string'
  const type=()=>list('hiddenElements').includes('errorBars')?'none':read('errorBarType')||'none'
  const isBar=()=>read('graphType')==='bar'
@@ -1806,11 +1810,11 @@ const axes=(()=>{
  const action=k=>find('[data-act="ax-'+k+'"]')
  const btn=(k,html,title,cls)=>button('ax-'+k,html,title,cls)
  const parts=['Min','Max','Interval']
- const dataPlots=['plotbuilder','rmplotbuilder']
+ const dataPlots=['plotbuilder','rmplotbuilder','distplotbuilder']
  const continuous=()=>['scatter','histogram','density','histdensity','ecdf','qq'].includes(read('graphType'))
  const supported=()=>{
    const mod=api.card()?.module
-   return !!widget()&&(dataPlots.includes(mod)||mod==='freqplotbuilder'&&read('graphType')==='bar'||
+   return !!widget()&&(dataPlots.includes(mod)||mod==='freqplotbuilder'&&['bar','pareto'].includes(read('graphType'))||
      ['distplotbuilder','xyplotbuilder'].includes(mod)&&continuous())
  }
  const flip=key=>!continuous()&&read('chartOrientation')==='horizontal'?(key==='x'?'y':'x'):key
@@ -2732,7 +2736,7 @@ const points=(()=>{
    const type=read('graphType'),mod=api.card()?.module
    if(!widget())return false
    if(['box','violin','raincloud'].includes(type))return ['plotbuilder','rmplotbuilder','distplotbuilder'].includes(mod)
-   return ['bar','line','dot'].includes(type)&&['plotbuilder','rmplotbuilder'].includes(mod)
+   return ['bar','line','dot'].includes(type)&&['plotbuilder','rmplotbuilder','distplotbuilder'].includes(mod)
  }
  const rain=()=>read('graphType')==='raincloud'
  const showing=()=>!list('hiddenElements').includes('dataPoints')&&(rain()||!!read('showDataPoints'))&&read('pointScatter')!=='none'
@@ -2780,7 +2784,8 @@ const points=(()=>{
      '<section class="pt-placement"><h3>Placement</h3><div class="bf-card"><div class="pt-choice"><div class="bf-seg" role="group" aria-label="Point placement">'+
      Object.keys(modes).map(k=>btn(k,mapIcon(k)+(k==='beeswarm'?'Swarm':cap(k)),k==='beeswarm'?'Beeswarm':cap(k))).join('')+
      '</div></div>'+field('pt-spread','Spread',0,100,1,'%')+'</div><p id="pt-note"></p></section>'+
-     '</div><section class="pt-excluded" hidden><h3>Excluded observations<small aria-live="polite"></small></h3>'+
+     '</div><section class="bf-card pt-lines"><div class="bf-line"><button class="bf-link" data-fd-next="connectors" type="button">Subject lines'+icon('down')+'</button><small></small></div></section>'+
+     '<section class="pt-excluded" hidden><h3>Excluded observations<small aria-live="polite"></small></h3>'+
      '<div class="bf-card"><label class="bf-line"><span>Show excluded points</span>'+
      '<input type="checkbox" role="switch" data-bf="pt-excluded" aria-describedby="pt-marker-note"></label>'+
      '<p id="pt-marker-note"></p>'+
@@ -2919,6 +2924,8 @@ const points=(()=>{
  function sync(force){
    const on=input('show').checked=showing()
    find('.pt-body').hidden=find('.pt-footer').hidden=!on
+   find('.pt-lines').hidden=api.card()?.module!=='rmplotbuilder'
+   same(find('.pt-lines small'),on&&read('connectSubjects')&&!list('hiddenElements').includes('subjectConnectors')?'On':'Off')
    syncExclusions(on)
    if(!on)return
    const ordered=names()
@@ -3076,7 +3083,7 @@ const linkedFormat=(()=>{
  const nouns={bar:'bars',error:'error bars',point:'points'}
  const boxes=new Map()
  const name=key=>row('groupItemRelabels',key).relabel||key
- const available=()=>!!widget()&&api.card()?.module==='plotbuilder'&&read('graphType')==='bar'&&grouped()
+ const available=()=>!!widget()&&['plotbuilder','rmplotbuilder','freqplotbuilder'].includes(api.card()?.module)&&read('graphType')==='bar'&&grouped()
  const elements=(parent,selector)=>Array.from(parent.querySelectorAll(selector))
  const group=(node,kind)=>kind==='point'?node.dataset.pointGroup:node.dataset.barGroup
  const targets=(kind,key)=>elements(doc,charts+' '+selectors[kind]).filter(n=>typeof key==='object'?barScope.matches(n,key):!key||group(n,kind)===key)
@@ -3516,6 +3523,11 @@ function layer(k,title,iconKey,painted,id='',one=''){
 }
 layer('line','Lines','line','line-series','','Line')
 layer('markers','Markers','markers','line-marker','','Marker')
+layer('grid','Gridlines','cells','grid-hit','grid')
+layer('flags','Outlier highlights','points','bar-outlier bar-outlier-hit bar-outlier-label','barOutliers','Outlier')
+layer('facets','Chart panels','home','facet-strip','facet:')
+layers.facets.selector='text[data-facet-strip]'
+layer('accent','Accent line','line','facet-accent-visible facet-accent-hit','facetAccent')
 layer('connectors','Subject lines','line','subject-connector','subjectConnectors','Subject line')
 layer('xyLabels','Point labels','values','xy-point-label','text:xyPointLabel','Point label')
 layer('xy','Scatter points','points','xy-point xy-fast-layer','xyPoint:','Scatter point')
@@ -3574,7 +3586,7 @@ function marks(k){
  if(k==='density'&&nodes.some(n=>n.dataset.role==='dist-density-line'))return nodes.filter(n=>n.dataset.role==='dist-density-line')
  return nodes
 }
-const keyFor=(k,n)=>k==='slices'?n?.dataset.cat:k==='variables'?n?.dataset.var:k==='segments'?n?.dataset.level:k==='surveyItems'?n?.dataset.item:n?.dataset.barGroup
+const keyFor=(k,n)=>k==='facets'?n?.dataset.facetStrip:k==='slices'?n?.dataset.cat:k==='variables'?n?.dataset.var:k==='segments'?n?.dataset.level:k==='surveyItems'?n?.dataset.item:n?.dataset.barGroup
 const rainPart=()=>window.__gb2_rcPanelKind==='box'?byTab[window.__gb2_bsActiveTab]||'box':'cloud'
 function activeKey(panel,id,editing){
  if(editing&&id==='graphLint')return 'review'
@@ -3584,6 +3596,7 @@ function activeKey(panel,id,editing){
  if(editing&&annotationPanel.label(id))return 'annotation'
  if(panel==='lines')return lines.part()
  if(panel==='scatter')return scatter.part()==='points'?'xy':scatter.part()
+ if(panel==='raincloud')return rainPart()
  if(panel==='box'||panel==='violin'){
    const k=distribution.part()
    return k==='dot'?'median':k==='fill'||k==='scale'?panel:k
@@ -3625,6 +3638,15 @@ function entries(note){
      result.push(k)
    }
  }
+ function optional(...keys){
+   for(const k of keys){
+     if(result.includes(k))continue
+     if(!marks(k).length){
+       result.push(k)
+       note[k]='Off'
+     }else add(k)
+   }
+ }
  let axesOn=true
  if(mod==='corrplotbuilder'){
    add('cells','numbers','variables','scale')
@@ -3633,19 +3655,20 @@ function entries(note){
    add('segments','means','surveyValues','topBox','surveyItems','surveyAxis','zero','surveyGrid','surveyLegend')
    axesOn=false
  }else if(['pie','donut'].includes(t)){
-   add('slices','sliceText')
+   add('slices');optional('sliceText')
    axesOn=false
  }else if(mod==='xyplotbuilder'){
-   if(has('tiles')){
-     add('tiles')
+   if(read('xyBin')==='square'||has('tiles')){
+     if(read('xyBinShowPoints'))add('xy')
+     optional('tiles')
      if(has('fit'))add('fit')
      if(has('band'))add('band')
    }else{
      add('xy','fit')
      if(read('xyFitType')!=='loess')add('band')
    }
-   add('xyLabels')
-   add('ellipse','contours','rug','marginal','xyOut','xyStats')
+   if(read('xyHasLabels'))optional('xyLabels')
+   optional('ellipse','contours','rug','marginal','xyOut','xyStats')
  }else if(['histogram','histdensity','density','ecdf','qq'].includes(t)){
    if(t==='qq')add('qq','reference','qqBand')
    else add('histogram','density','ecdf','normal','distRug')
@@ -3661,10 +3684,13 @@ function entries(note){
    if(t==='violin')add('violin','border','inner','median','whisker')
    if(errors.supported()||mod==='distplotbuilder'&&t==='dot')result.push('error')
    if(points.supported()||mod==='distplotbuilder'&&t==='dot')result.push('points')
-   if(mod==='rmplotbuilder')add('connectors')
+   if(mod==='rmplotbuilder')optional('connectors')
+   if(points.supported())optional('flags')
    if(values.supported())result.push('values')
  }
  if(axesOn){
+   if(read('facetLevels')?.length||has('facets'))optional('facets','accent')
+   optional('grid')
    for(const side of ['x','y']){
      result.push(side)
      if(chartMarks('[data-role='+side+'-tick]').length||note[side+'Ticks']==='Off'||axes.supported()&&mod!=='distplotbuilder')result.push(side+'Ticks')
@@ -3684,7 +3710,8 @@ function openLayer(k,group,fromChart){
  }
  if(distributionKeys.includes(k)){
    if(distribution.supported()){
-     const part=k==='box'||k==='violin'?'fill':k==='median'&&type()==='violin'?'dot':k
+     if(rain())window.__gb2_rcPanelKind=k==='cloud'?'cloud':'box'
+     const part=k==='cloud'?'scale':k==='box'||k==='violin'?'fill':k==='median'&&type()==='violin'?'dot':k
      return distribution.select(series,!fromChart||!name,part)
    }
    window.__gb2_rcPanelKind=k==='cloud'?'cloud':'box'
@@ -3698,9 +3725,11 @@ function openLayer(k,group,fromChart){
  }
  if(k==='reference'||k==='qq')window.__gb2_distQQClickedPart=k==='reference'?'line':'points'
  if(k==='segments')window.__gb2_likertLevelClickedItem=null
+ if(k==='rug'||k==='marginal')family.hint(group||'')
  if(k==='density')window.__gb2_distDensClickedPart='line'
  const id=layers[k].id
- native(id.endsWith(':')?id+name:id)
+ const pick=!fromChart&&!group&&['ellipse','contours'].includes(k)?'':name
+ native(id.endsWith(':')?id+pick:id)
 }
 
 // Geometry gets priority over transparent pointer targets. Retain native
@@ -3745,6 +3774,7 @@ function hitLayer(n,x,y){
    if(node.closest('[data-role=likert-legend]'))k='surveyLegend'
    else if(node.closest('[data-role=corr-legend]'))k='scale'
    else if(node.closest('[data-role=xy-bin-legend]'))k='tiles'
+   else if(node.closest('text[data-facet-strip]'))k='facets'
    else if(node.closest('[data-role=xy-stats-group]'))k='xyStats'
    else return
  }
@@ -4014,6 +4044,7 @@ function summary(pick){
    if(axisRequest)requestAnimationFrame(axisRequest.finish)
  }
  function jump(k,group='',fromChart=false){
+   family.resume()
    navigation.clear()
    first=true;gapPicked=false
    if(k==='home')$('ps-dock-done').click()
@@ -4021,7 +4052,6 @@ function summary(pick){
    else if(k==='visibility')studioTools.showVisibility()
    else if(k==='text:chartNote'||k.startsWith('annotation:'))widget().openElement(k)
    else if(layers[k])openLayer(k,group,fromChart)
-   else if(k==='bar'&&type()==='pareto')widget().openElement('bars:'+group)
    else if(k==='bar'){
      widget().scope(!group)
      widget().openBars(group)
@@ -4431,7 +4461,7 @@ function summary(pick){
  function specialLinks(active){
    return active&&enabled()?entries({}).filter(k=>Object.hasOwn(layers,k)).map(k=>[k,names[k]]):[]
  }
- return {mount,sync,refresh,keydown,axisReady,specialLinks,jump}
+ return {mount,sync,refresh,keydown,axisReady,specialLinks,jump,activeKey,openLayer,names}
 })()
 
 // The widget selection still owns the group. Keep the narrower category
@@ -5867,7 +5897,7 @@ const navigation=(()=>{
    })
  }
  const names={bar:'Bars',points:'Individual points',lines:'Lines',legend:'Legend',
-   values:'Value labels',axis:'Axis',scatter:'Scatterplot',box:'Box plot',violin:'Violin plot'}
+   values:'Value labels',axis:'Axis',scatter:'Scatterplot',box:'Box plot',violin:'Violin plot',raincloud:'Raincloud'}
  const destinations={errors:'error','related-points':'points','bv-points':'points','related-values':'values'}
  const drawers='.bf-disclose,.ax-fold-head button'
  const stack=[]
@@ -5896,12 +5926,13 @@ const navigation=(()=>{
  }
  function beforeLink(trigger){
    const action=trigger.dataset.act
-   const next=destinations[action]||(/^(?:ax|bv|lg|ln|pt|vl|xy)-more(?:Points|Fit)?$/.test(action)?'advanced':'')
-   if(!next||!active||!names[priorPanel])return
+   const next=trigger.dataset.fdNext||destinations[action]||(/^(?:ax|bv|lg|ln|pt|vl|xy)-more(?:Points|Fit)?$/.test(action)?'advanced':'')
+   if(!next||!active||(!names[priorPanel]&&family.root.hidden))return
    stopMotion()
-   const title=lineActive&&(lines.dot()||lines.part()==='markers')?'Markers':names[priorPanel]
+   const title=lineActive&&(lines.dot()||lines.part()==='markers')?'Markers':names[priorPanel]||elementPicker.names[priorPanel]
    stack.push({...remember(trigger,edit),panel:priorPanel,title,next,
      color:colors.snapshot(),entire:scopeAll,name:selected,
+     family:!family.root.hidden&&family.snapshot(),
      bar:priorPanel==='bar'&&barScope.snapshot(),
      plot:distributionActive&&distribution.snapshot(),
      part:lineActive?lines.part():scatterActive?scatter.part():null,
@@ -5913,6 +5944,7 @@ const navigation=(()=>{
      if(b.offsetHeight)fold(b,!b.disabled&&view.open.includes(b),false)
    }
    for(const d of all('details',root))d.open=view.details.includes(d)
+   if(view.family)family.restore(view)
    if(view.color)colors.resume(view.color)
    pane.scrollTop=view.top
    // A new swatch row can replace an old one when the fill has changed.
@@ -5932,11 +5964,12 @@ const navigation=(()=>{
    stopMotion()
    returning=view
    first=true;gapPicked=false
+   if(view.family)return family.back(view.family)
    switch(view.panel){
-     case 'box':case 'violin':return distribution.resume(view.plot)
+     case 'box':case 'violin':case 'raincloud':return distribution.resume(view.plot)
      case 'bar':barScope.restore(view.bar);widget().scope(view.entire);widget().openBars(view.name);break
      case 'lines':lines.resume(view);break
-     case 'points':return points.returnFromDetail()
+     case 'points':return view.next==='connectors'?points.open(view.name):points.returnFromDetail()
      case 'axis':axes.resume();break
      case 'values':values.resume();break
      case 'legend':legend.resume();break
@@ -5969,8 +6002,10 @@ const navigation=(()=>{
    nav.classList.toggle('bv-advanced',nested&&!panel)
    if(nested&&!panel)same(el('.bv-advanced-title',nav),nativePoints?'Individual points':'Advanced')
    if(nested){
-     same(el('span',link),frame.title)
+     const compact=frame.title==='Individual points'&&frame.next==='connectors'
+     same(el('span',link),compact?'Points':frame.title)
      const name='Back to '+frame.title.toLowerCase()
+     if(link.title!==name)link.title=name
      if(link.getAttribute('aria-label')!==name)link.setAttribute('aria-label',name)
      if(frame.keyboard){
        frame.keyboard=false
@@ -6041,8 +6076,9 @@ const distribution=(()=>{
  const input=k=>find('[data-bf="bv-'+k+'"]'),action=k=>find('[data-act="bv-'+k+'"]')
  const chip=k=>find('[data-paint="bv-'+k+'"]'),body=k=>find('#bv-'+k)
  const violin=()=>read('graphType')==='violin'
- const title=()=>violin()?'Violin plot':'Box plot'
- const supported=()=>!!widget()&&['box','violin'].includes(read('graphType'))&&points.supported()
+ const title=()=>cloud()?'Raincloud':violin()?'Violin plot':'Box plot'
+ const cloud=()=>read('graphType')==='raincloud'
+ const supported=()=>!!widget()&&(['box','violin'].includes(read('graphType'))||cloud())&&points.supported()
  const names=()=>widget().order()[grouped()?'groups':'categories'].filter(Boolean)
  const label=n=>row(grouped()?'groupItemRelabels':'xCategoryRelabels',n).relabel||n
  const only=(v,content)=>'<div class="bv-'+v+'">'+content+'</div>'
@@ -6095,13 +6131,13 @@ const distribution=(()=>{
       '<div class="bf-palette">'+well('color','Custom fill color')+'<div class="bf-colors"></div></div>'+host('color')+pct('opacity')+
       detail('border','Outline','<label class="bf-line bv-global">Show outline'+toggle('edge','Show outline')+'</label>'+'<div class="bv-edge">'+line('border','Outline')+'</div>')+
      '</div></section>'+
-     '<section class="bv-violin"><h3>Violin shape<small>Entire chart</small></h3><div class="bf-card">'+
+     '<section class="bv-violin bv-shape"><h3><span>Violin shape</span><small>Entire chart</small></h3><div class="bf-card">'+
        '<div class="bv-sides"><div class="bf-seg" role="group" aria-label="Violin side">'+['both','left','right'].map(k=>btn(k,side(k)+'<span></span>',cap(k))).join('')+'</div></div>'+
        detail('scale','Density settings','<label class="bf-line">Width<select data-bf="bv-scale"><option value="area">Shared scale</option><option value="width">Equal widths</option><option value="count">By sample size</option></select></label>'+
          '<p class="bv-note bv-width-note"></p>'+globalSwitch('trim','Trim to data range')+'<p class="bv-note bv-trim-note"></p>')+
      '</div></section>'+
      '<section><h3 class="bv-parts"></h3><div class="bf-card">'+
-       only('violin',meter('smooth','Smoothing',.1,3,.05,'×',10)+
+       only('violin',meter('smooth','Smoothing',.1,3,.05,'×',10))+only('violin',
          detail('inner','Inner box',globalSwitch('showInner','Show on all violins')+'<div class="bv-inner-edit">'+ink('innerColor','Inner box color')+meter('innerWidth','Width',1,100,1,'%')+pct('innerOpacity')+'</div>')+
          detail('dot','Median dot',globalSwitch('showDot','Show on all violins')+'<div class="bv-dot-edit">'+ink('dotColor','Median dot color')+meter('dotRadius','Radius',.5,10,.5,'px',40)+'</div>'))+
        only('box',detail('median','Median line',line('median','Median line')))+
@@ -6266,6 +6302,14 @@ const distribution=(()=>{
    const single=k=>styles.every(s=>s[k]===styles[0][k])?styles[0][k]:null
    for(const n of all('.bv-violin',root))n.hidden=!v
    for(const n of all('.bv-box',root))n.hidden=v
+   find('.bv-shape').hidden=!v&&!cloud()
+   same(find('.bv-shape h3 span'),cloud()?'Cloud shape':'Violin shape')
+   action('both').hidden=cloud()
+   const smoothing=find('[data-row=bv-smooth]').parentElement
+   smoothing.hidden=!v&&!cloud()
+   const home=cloud()?find('.bv-sides'):find('.bv-parts').nextElementSibling
+   if(cloud()&&home.nextElementSibling!==smoothing)home.after(smoothing)
+   if(!cloud()&&home.firstElementChild!==smoothing)home.prepend(smoothing)
    same(find('.bv-parts'),v?'Violin details':'Box details')
    for(const k of ['color','borderColor','whiskerColor','medianColor','innerColor','dotColor','outColor'])chip(k).value=single(k)||'mixed'
    colors.shortcuts(find('.bf-colors'),chip('color').value,false)
@@ -6286,6 +6330,7 @@ const distribution=(()=>{
    edge.indeterminate=!edge.checked&&styles.some(s=>s.borderWidth>0)
    find('.bv-edge').hidden=!edge.checked&&!edge.indeterminate
    for(const k of ['showOut','showDot','showInner','trim'])input(k).checked=read(flags[k])!==false
+   input('points').hidden=cloud()
    const raw=input('points').checked=points.showing()
    find('.bv-raw-note').hidden=v||!raw||!on('showOut')
    find('.bv-out-edit').hidden=!on('showOut')||raw
@@ -6305,7 +6350,7 @@ const distribution=(()=>{
    status('out',raw?'With points':empty?'None here':on('showOut')?size('outSize'):'Off')
    status('inner',on('showInner')?size('innerWidth','%',100):'Off')
    status('dot',on('showDot')?size('dotRadius'):'Off')
-   const side=read('violinSide')||'both',horizontal=read('chartOrientation')==='horizontal'
+   const side=cloud()?read('rainSide')||'right':read('violinSide')||'both',horizontal=read('chartOrientation')==='horizontal'
    find('.bv-sides').classList.toggle('bv-horizontal',horizontal)
    for(const key of ['left','both','right']){
      const name=key==='both'?'Both':horizontal?(key==='left'?'Top':'Bottom'):cap(key)
@@ -6335,7 +6380,7 @@ const distribution=(()=>{
      navigation.move(before,open&&action(k),body(k))
    }else if(k==='reset')change('bv-color','')
    else if(k==='points')points.open(scopeAll?'':selected)
-   else if(['left','both','right'].includes(k))commit({violinSide:k})
+   else if(['left','both','right'].includes(k))commit(cloud()?{rainSide:k}:{violinSide:k})
    else if(k==='more'){
      advanced='bars:'+selected
      studioFormat.updateDetail()
@@ -6373,7 +6418,7 @@ const scatter=(()=>{
  const host=k=>'<div class="cp-host" id="cp-xy-'+k+'" hidden></div>'
  const pair=(key,label,color,desc)=>'<div class="pt-pair"><div><strong>'+label+'</strong><select hidden data-bf="xy-'+key+'"></select></div>'+
    '<div><strong>Color</strong><div class="pt-ink">'+well(color,desc)+btn(color+'Auto','Auto','Use the chart palette','bf-link')+'</div></div></div>'+host(color)
- const supported=()=>!!widget()&&api.card()?.module==='xyplotbuilder'&&read('graphType')==='scatter'&&read('xyBin')!=='square'
+ const supported=()=>!!widget()&&api.card()?.module==='xyplotbuilder'&&read('graphType')==='scatter'
  const groups=()=>widget().order().groups
  const targets=()=>!grouped()?['']:scopeAll?groups():[selected]
  const models={linear:'Linear',poly2:'Quadratic',poly3:'Cubic',loess:'LOESS'}
@@ -6703,9 +6748,9 @@ const lines=(()=>{
  const action=k=>find('[data-act="ln-'+k+'"]')
  const chip=k=>find('[data-paint="ln-'+k+'"]')
  const btn=(key,html,label,cls)=>button('ln-'+key,html,label,cls)
- const supported=()=>!!widget()&&['plotbuilder','rmplotbuilder'].includes(api.card()?.module)&&['line','dot'].includes(read('graphType'))
+ const supported=()=>!!widget()&&['plotbuilder','rmplotbuilder','distplotbuilder'].includes(api.card()?.module)&&['line','dot'].includes(read('graphType'))
  const dot=()=>read('graphType')==='dot'
- const names=()=>widget().order()[grouped()?'groups':'categories'].filter(Boolean)
+ const names=()=>!grouped()&&api.card()?.module==='distplotbuilder'?['']:widget().order()[grouped()?'groups':'categories'].filter(Boolean)
  const label=n=>row(grouped()?'groupItemRelabels':'xCategoryRelabels',n).relabel||n
  const targets=()=>scopeAll?names():[selected]
  const markerFields={linePointSize:'pointSize',linePointShape:'pointShape',linePointOutlineWidth:'pointOutlineWidth',linePointOutlineColor:'pointOutlineColor'}
@@ -6789,7 +6834,7 @@ const lines=(()=>{
    requestAnimationFrame(()=>{
      if(card!==api.card()||!supported())return
      const n=names()[0]
-     if(n)select(n,dot()?'markers':'line',!grouped())
+     if(n!=null)select(n,dot()?'markers':'line',!grouped())
    })
  }
  function select(n,kind,entire){
@@ -7029,6 +7074,816 @@ const lines=(()=>{
  return {select,part:()=>part,resume:view=>select(view.name,view.part,view.entire),root,mount,supported,dot,sample,summary,open,resolve,start,sync,revealTarget,auto,click,change,preview}
 })()
 
+// Inline specialized chart controls.
+// An element pick and its navigator entry use the same inspector. Rebuild
+// only on a change of element type, never for the renderer's option echoes.
+const family=(()=>{
+ const root=div('fd','bf-family')
+ root.hidden=true
+ const find=s=>el(s,root), many=s=>all(s,root)
+ const definitions={
+   freqplotbuilder:['slices','sliceText','pareto','percent'],
+   rmplotbuilder:['connectors'],
+   xyplotbuilder:['tiles','xyLabels','ellipse','contours','rug','marginal','xyOut','xyStats'],
+   distplotbuilder:['histogram','density','normal','distRug','ecdf','qq','reference','qqBand'],
+   corrplotbuilder:['cells','numbers','variables','scale'],
+   likertplotbuilder:['segments','surveyValues','surveyItems','surveyLegend','surveyAxis','surveyGrid','zero','means','topBox']
+ }
+ const type=()=>read('graphType')
+ let groupHint=null,part='',partType='',target='',advanced='',layout='',key='',members=[],scope='',textID='',styleStore=''
+ const bindings=new Map(),widths=new Map()
+ const orderKeys={slices:'groupOrder',cells:'corrVarOrder',segments:'likertItemOrder',means:'likertItemOrder',histogram:'groupOrder',density:'groupOrder',ecdf:'groupOrder',qq:'groupOrder'}
+ const styles={solid:'Solid',dashed:'Dashed',longdash:'Long dash',dotted:'Dotted'}
+ const shapes={circle:'Circle',square:'Square',triangle:'Triangle',diamond:'Diamond',circleOpen:'Open circle',squareOpen:'Open square',triangleOpen:'Open triangle',diamondOpen:'Open diamond'}
+ const significance={'0.9':'90%','0.95':'95%','0.99':'99%'}
+ const presets=[['#b2182b','#2166ac','Red and blue'],['#e66101','#7b3294','Orange and purple'],['#8c510a','#01665e','Brown and teal'],['#d73027','#1a9850','Red and green']]
+ const visible=k=>!list('hiddenElements').includes(k)
+ const hidden=(k,show)=>({hiddenElements:list('hiddenElements').filter(x=>x!==k).concat(show?[]:[k])})
+ const head=(title,body,side='')=>'<section><h3>'+title+side+'</h3><div class="bf-card">'+body+'</div></section>'
+ const card=body=>'<section class="bf-card">'+body+'</section>'
+ const line=body=>'<div class="bf-line">'+body+'</div>'
+ const note=s=>'<p class="fd-note">'+s+'</p>'
+ const when=(k,body)=>'<div data-fd-if="'+k+'">'+body+'</div>'
+ const reset=(k,name='Auto',label=name)=>button('fd-reset-'+k,name,label,'bf-link')
+ const drawer=(k,title,body,glyph='space')=>'<button class="bf-disclose" type="button" data-act="fd-fold" aria-expanded="false" aria-controls="fd-'+k+'">'+icon(glyph)+'<span>'+title+'</span><small></small>'+icon('down')+'</button>'+
+   '<div class="bf-details" id="fd-'+k+'" hidden>'+body+'</div>'
+ const related=(k,name,switchKey)=>line('<button type="button" class="bf-link fd-related" data-fd-next="'+k+'">'+name+icon('down')+'</button>'+(switchKey?check(switchKey,'Show '+name.toLowerCase()):''))
+ function bind(k,spec={}){
+   bindings.set(k,{...bindings.get(k),...spec})
+   return 'fd-'+k
+ }
+ function range(k,label,lo,hi,step,unit='',max=hi){
+   return field(bind(k,{number:true,unit}),label,lo,hi,step,unit,max)
+ }
+ const opacity=k=>range(k,'Opacity',0,100,1,'%')
+ const check=(k,label)=>'<input type="checkbox" role="switch" data-bf="'+bind(k)+'" aria-label="'+label+'"'+(k==='reverse'?' data-field="tx-lk-reverse"':'')+'>'
+ const toggle=(k,label)=>'<label class="bf-line"><span>'+label+'</span>'+check(k,label)+'</label>'
+ const ink=(k,label,fallback='',canReset=true)=>'<div class="bf-inline"><span>'+label+'</span>'+
+   (canReset?reset(k,'Auto','Restore automatic '+label.toLowerCase()):'')+swatch(bind(k,{color:true,fallback}),label+' color')+'</div>'
+ const select=(k,label,options,number=false,art='')=>line('<span>'+label+'</span><select aria-label="'+label+'" data-bf="'+bind(k,{number,art})+'"'+(art?' hidden':'')+'>'+
+   Object.entries(options).map(([v,name])=>'<option value="'+v+'">'+name+'</option>').join('')+'</select>')
+ const valueInput=(k,label,min,max,step,placeholder='Auto')=>line('<span>'+label+'</span><input aria-label="'+label+'" type="number" data-bf="'+bind(k,{number:true})+'" min="'+min+'" max="'+max+'" step="'+step+'" placeholder="'+placeholder+'">')
+ const style=k=>select(k,'Style',styles,false,'style')
+ const shape=k=>select(k,'Shape',shapes,false,'shape')
+ const colorBar=()=>'<div class="bf-palette"><button data-act="custom" data-paint="'+bind('fill',{color:true})+'" type="button" aria-label="Custom fill color" aria-expanded="false" aria-controls="fd-custom"><i></i>'+icon('down')+'</button><div class="bf-colors"></div></div><div id="fd-custom" hidden></div>'
+ const border=(prefix,max=6,label='Border',plain=false)=>{
+   const k=prefix+'Width'
+   return card('<label class="bf-line">'+icon('border')+'<strong>'+label+'</strong>'+check('border','Show '+label.toLowerCase())+'</label>'+
+     when('border',(plain?'':style(prefix+'Style'))+range(k,'Width',0,max,.25,'px')+
+       ink(prefix+'Color','Color',['qqPointOutline','barBorder'].includes(prefix)?'#000000':'#ffffff')+(plain?'':opacity(prefix+'Opacity'))))
+ }
+ const arrangement=body=>head('Chart arrangement',body,'<small>Entire chart</small>')
+ const order=()=>drawer('order','Order',(orderKeys[part]==='likertItemOrder'?select('likertSort','Sort by',{original:'Original order',desc:'Highest net agreement',asc:'Lowest net agreement',meandesc:'Highest mean first',meanasc:'Lowest mean first',custom:'Custom order'}):'')+
+    '<div class="fd-order"></div>'+line(reset('order','Reset order')),'order')
+ const fillHeading=()=>reset('fill','Reset color','Restore the inherited fill color')
+ function patternedFill(opacityKey){
+   return head('Fill',colorBar()+
+     select('barPattern','Pattern',Object.fromEntries(patternNames.map((p,i)=>[p,patternLabels[i]])),false,'pattern')+
+     when('pattern',range('barPatternDensity','Density',.25,4,.05,'×',20)+range('barPatternAngle','Angle',0,180,1,'°')+
+       range('barPatternThickness','Weight',.25,4,.05,'×',20)+ink('barPatternColor','Ink'))+opacity(opacityKey),fillHeading())
+ }
+ // Controls shared by the remaining analysis families. The renderer stores
+// group overrides for scatter overlays separately from point overrides.
+const overlays={ellipse:'xyEllipse',contours:'xyDensity2D',rug:'xyRug',marginal:'xyMarginal'}
+const switches={
+ connectSubjects:'subjectConnectors',showBarOutliers:'barOutliers',
+ xyShowEllipse:'xyEllipse',xyShowDensity2D:'xyDensity2D',xyShowStats:'xyStats',xyShowOutliers:'xyOutliers'
+}
+const modes={pieLabels:'pieSliceLabel',xyRug:'xyRug',xyMarginal:'xyMarginal',chartGrid:'grid'}
+const conditions={
+ gridOn:()=>value('chartGrid')!=='none',rugOn:()=>value('xyRug')!=='none',
+ hist:()=>value('xyMarginal')==='histogram',marginalOn:()=>value('xyMarginal')!=='none',single:()=>read('xyBinPalette')==='single',
+ custom:()=>read('xyBinPalette')==='custom',iqr:()=>read('barOutlierMethod')!=='sd',
+ sd:()=>read('barOutlierMethod')==='sd',background:()=>read('facetStripBackground')==='fill',
+ shaded:()=>read('facetShading')==='alternate'
+}
+const paretoDefaults={
+ paretoAxisThickness:['yAxisThickness',1.5],paretoAxisStyle:['yAxisStyle','solid'],
+ paretoAxisColor:['yAxisColor','#222222'],paretoTickThickness:['yTickThickness',1],
+ paretoTickColor:['yTickColor',null],paretoTickLength:['yTickLength',6],paretoTickDirection:['yTickDirection','out']
+}
+const offsets=()=>({xyStatsOffsetX:0,xyStatsOffsetY:0})
+const matchedColor=k=>k==='connectSubjectsColor'||overlays[part]&&k===overlays[part]+'Color'
+function overlayField(k){
+ const prefix=overlays[part]
+ if(!prefix||!k.startsWith(prefix))return ''
+ const suffix=k.slice(prefix.length)
+ return ['Color','Width','Style','Fill','Length','Opacity'].includes(suffix)?suffix[0].toLowerCase()+suffix.slice(1):''
+}
+function overlayStyles(){
+ try{
+   const record=JSON.parse(read(overlays[part]+'GroupStyles')||'{}')
+   if(record&&typeof record==='object'&&!Array.isArray(record))return record
+ }catch{}
+ return {}
+}
+function override(k,name){
+ if(!scope||!overlayField(k))return
+ const rows=overlayStyles()
+ if(Object.hasOwn(rows,name))return rows[name]?.[overlayField(k)]
+}
+function elementValue(k,name){
+ if(k==='xyMarginalBins'&&!(read(k)>1))return 30
+ if(k==='pieHole'&&!(read(k)>=0))return type()==='donut' ? .55 : 0
+ if(k==='pointLabels')return visible('xyPointLabels')
+ if(k==='connectSubjects'&&!points.showing())return false
+ if(switches[k])return !!read(k)&&visible(switches[k])
+ if(modes[k]&&!visible(modes[k]))return 'none'
+ if(k==='paretoTickLabelSize'&&!(read(k)>0))return widget().textStyle('yTickLabel').fontSize||11
+ if(k==='paretoTickLabelColor'&&!read(k))return widget().textStyle('yTickLabel').color||'#222222'
+ if(paretoDefaults[k]&&!has(read(k))){
+   const [field,fallback]=paretoDefaults[k]
+   return has(read(field))?read(field):fallback||read('yAxisColor')||'#222222'
+ }
+ if(k==='paretoMarkerColor'&&!read(k))return value('paretoLineColor')
+ const v=override(k,name)
+ if(has(v))return v
+ if(matchedColor(k)&&read(k+'Match')!==false)return widget().color(name)||read(k)
+}
+function elementPatch(k,v){
+ if(k==='pointLabels')return hidden('xyPointLabels',v)
+ if(k==='connectSubjects'&&v){
+   const ids=['dataPoints','subjectConnectors']
+   return {connectSubjects:true,showDataPoints:true,hiddenElements:list('hiddenElements').filter(x=>!ids.includes(x)),
+     ...(read('pointScatter')==='none'?{pointScatter:'jitter'}:{})}
+ }
+ if(switches[k]){
+   const data={...hidden(switches[k],true),[k]:v}
+   const exclusions=k==='xyShowEllipse'?'xyHiddenEllipseGroups':k==='xyShowDensity2D'?'xyHiddenDensity2DGroups':''
+   if(v&&exclusions&&members.length&&members.every(n=>list(exclusions).includes(n)))data[exclusions]=[]
+   return data
+ }
+ if(modes[k])return {...hidden(modes[k],true),[k]:v}
+ if(k==='xyStatsPosition')return {[k]:v,...offsets()}
+ const field=overlayField(k)
+ if(!field&&!matchedColor(k))return
+ const data=matchedColor(k)?{[k+'Match']:!v,...(v?{[k]:v}:{})}:{[k]:v}
+ if(!scope||!field)return data
+ const rows=overlayStyles(),store=overlays[part]+'GroupStyles'
+ if(!scopeAll&&v!==''){
+   const row=Object.hasOwn(rows,key)?rows[key]:{}
+   return {[store]:JSON.stringify({...rows,[key]:{...row,[field]:v}})}
+ }
+ // Revert only the selected property. In particular keep style and
+ // opacity intact when a user switches back to the chart colors.
+ for(const name of Object.keys(rows)){
+   if(!scopeAll&&name!==key)continue
+   if(!rows[name]||typeof rows[name]!=='object')continue
+   delete rows[name][field]
+   if(!Object.keys(rows[name]).length)delete rows[name]
+ }
+ return {...(scopeAll?data:{}),[store]:JSON.stringify(rows)}
+}
+
+const entire='<small>Entire chart</small>'
+const axesChoice={both:'Both axes',x:'X only',y:'Y only'}
+function lineLook(prefix,fallback='',thickness='Width'){
+ return ink(prefix+'Color','Color',fallback)+style(prefix+'Style')+range(prefix+thickness,'Width',.25,8,.25,'px')
+}
+function statsPosition(){
+ return head('Appearance',select('xyStatsPosition','Position',{topleft:'Top left',topright:'Top right',bottomleft:'Bottom left',bottomright:'Bottom right'})+
+   range('xyStatsFontSize','Text size',7,28,1,'px')+toggle('xyStatsPlate','Background')+line(reset('platePos','Reset position')))
+}
+function frequencies(){
+ switch(part){
+   case 'slices':return patternedFill('barOpacity')+border('sliceBorder',10)+card(related('sliceText','Slice labels'))+
+     arrangement(range('pieHole','Hole',0,90,1,'%')+range('pieStartAngle','Rotation',0,360,1,'°')+order())
+   case 'sliceText':return head('Slice labels',select('pieLabels','Show',{none:'None',percent:'Percentage',value:'Count',both:'Both'}))+textPanel()
+   case 'pareto':return head('Line',lineLook('paretoLine','#555555')+opacity('paretoLineOpacity'))+
+     head('Markers',toggle('paretoShowMarkers','Show markers')+when('paretoShowMarkers',
+       shape('paretoMarkerShape')+ink('paretoMarkerColor','Color')+range('paretoMarkerSize','Size',1,24,.5,'px')+
+       opacity('paretoMarkerOpacity')+drawer('marker','Outline',ink('paretoMarkerOutlineColor','Color','#ffffff')+
+         range('paretoMarkerOutlineWidth','Width',0,6,.25,'px'),'border')))+card(related('percent','Percentage axis'))
+   case 'percent':return head('Axis line',lineLook('paretoAxis','#222222','Thickness'),reset('paretoAxis','Reset axis'))+
+     head('Tick marks',range('paretoTickStep','Interval',1,100,1)+
+       select('paretoTickDirection','Direction',{out:'Outside',in:'Inside',both:'Both'})+
+       range('paretoTickLength','Length',0,20,1,'px')+range('paretoTickThickness','Width',0,6,.25,'px')+
+       ink('paretoTickColor','Color'))+head('Labels',ink('paretoTickLabelColor','Color')+range('paretoTickLabelSize','Size',6,32,.5,'px'))
+ }
+}
+function heatmap(){
+ return head('Tiles',select('xyBinPalette','Palette',{single:'One color',viridis:'Viridis',magma:'Magma',inferno:'Inferno',plasma:'Plasma',
+     cividis:'Cividis',heat:'Heat',blues:'Blues',greens:'Greens',reds:'Reds',greys:'Grays',custom:'Custom'})+
+   when('single',ink('xyBinColor','Color','#1f77b4',false))+
+   when('custom',ink('xyBinCustomLow','Low','#ffffff',false)+ink('xyBinCustomMid','Middle','#76b7e8',false)+ink('xyBinCustomHigh','High','#1f77b4',false))+
+   opacity('xyBinMaxOpacity')+range('xyBinCount','Bins',2,100,1,'',200)+toggle('xyBinShowPoints','Show points'))+
+   head('Color scale',toggle('xyBinLegendShow','Show scale')+when('xyBinLegendShow',
+     line('<span>Title</span><input type="text" aria-label="Scale title" data-bf="'+bind('xyBinLegendTitle')+'">')+
+     select('xyBinLegendOrient','Orientation',{vertical:'Vertical',horizontal:'Horizontal'})+
+     range('xyBinLegendScale','Size',.4,3,.1,'×')+range('xyBinLegendTicks','Ticks',2,8,1)+
+     ink('xyBinLegendColor','Text','#666666')+line(reset('tilePos','Reset position'))))
+}
+function overlayPanel(){
+ const base=overlays[part]
+ const color=ink(base+'Color','Color')
+ const width=part==='marginal'?'':range(base+'Width','Width',.25,8,.25,'px')
+ const alpha=part==='ellipse'?'':opacity(base+'Opacity')
+ switch(part){
+   case 'ellipse':return head('Data ellipses',toggle('xyShowEllipse','Show ellipses')+
+     when('xyShowEllipse',select('xyEllipseLevel','Level',significance,true)),entire)+
+     when('xyShowEllipse',head('Appearance',color+style('xyEllipseStyle')+width+toggle('xyEllipseFill','Fill')+
+       when('xyEllipseFill',range('xyEllipseOpacity','Fill opacity',0,100,1,'%'))))
+   case 'contours':return head('Density contours',toggle('xyShowDensity2D','Show contours')+
+     when('xyShowDensity2D',range('xyDensity2DLevels','Levels',1,20,1)),entire)+
+     when('xyShowDensity2D',head('Appearance',color+width+alpha+toggle('xyDensity2DFill','Shade contours')))
+   case 'rug':return head('Rug marks',select('xyRug','Show',{none:'None',...axesChoice}),entire)+
+     when('rugOn',head('Appearance',color+range('xyRugLength','Length',1,24,1,'px')+width+alpha))+card(related('marginal','Marginal plots'))
+   case 'marginal':return head('Marginal plots',select('xyMarginal','Show',{none:'None',histogram:'Histogram',density:'Density'})+
+     when('marginalOn',select('xyMarginalAxes','Position',axesChoice)+when('hist',range('xyMarginalBins','Target bins',2,100,1,'',200))+range('xyMarginalSize','Size',10,120,1,'px')),entire)+
+     when('marginalOn',head('Appearance',color+alpha))+card(related('rug','Rug marks'))
+ }
+}
+function outliers(xy){
+ const prefix=xy?'xyOutlier':'barOutlier',show=xy?'xyShowOutliers':'showBarOutliers'
+ return card(toggle(show,'Show outliers'))+when(show,head('Detection',xy?
+   range('xyOutlierThreshold','Threshold',.5,6,.1,'',12)+note('Flag points whose standardized residual is at least this far from zero.'):
+   select('barOutlierMethod','Rule',{iqr:'Interquartile range',sd:'Standard deviation'})+
+   when('iqr',range('barOutlierIqrK','IQR multiple',.1,5,.1,'',20))+when('sd',range('barOutlierSdK','SD multiple',.1,6,.1,'',20)))+
+   head('Highlight',ink(prefix+'Color','Color','#d62728',false)+(xy?'':style('barOutlierStyle'))+
+     range(prefix+'Width','Width',.25,6,.25,'px')+range(prefix+'Size','Size',.5,3,.1,'×')+toggle(prefix+'Label','Show labels'))+
+     note('Highlighting outliers keeps every observation in the analysis.'))
+}
+function extraPanel(){
+ if(overlays[part])return overlayPanel()
+ if(definitions.freqplotbuilder.includes(part))return frequencies()
+ switch(part){
+   case 'connectors':return card(toggle('connectSubjects','Show subject lines'))+
+     note('Each line connects one participant’s points across measurements. Turning lines on also shows the points.')+
+     when('connectSubjects',head('Line',lineLook('connectSubjects')+opacity('connectSubjectsOpacity')))
+   case 'tiles':return heatmap()
+   case 'xyLabels':return card(toggle('pointLabels','Show point labels'))+textPanel()
+   case 'xyOut':case 'flags':return outliers(part==='xyOut')
+   case 'xyStats':return card(toggle('xyShowStats','Show statistics'))+when('xyShowStats',
+     head('Statistics',select('xyStatsCorrType','Method',{pearson:'Pearson',spearman:'Spearman'})+
+     toggle('xyStatsShowR','Correlation')+toggle('xyStatsShowR2','R²')+toggle('xyStatsShowP','p-value')+
+     toggle('xyStatsShowN','Sample size')+toggle('xyStatsShowEqn','Equation')+range('xyStatsDecimals','Decimals',1,6,1))+
+     statsPosition())
+   case 'grid':return card(select('chartGrid','Gridlines',{none:'None',horizontal:'Horizontal',vertical:'Vertical',both:'Both'}))+
+     when('gridOn',head('Major lines',lineLook('chartGridMajor','#d0d0d0','Thickness'))+
+       head('Minor lines',toggle('chartGridMinorEnabled','Show minor lines')+when('chartGridMinorEnabled',lineLook('chartGridMinor','#ececec','Thickness')))+
+       arrangement(select('chartGridLayer','Position',{behind:'Behind data',front:'In front of data'})))
+   case 'accent':return accentLine()
+   case 'facets':return head('Panel titles',toggle('facetStripShow','Show titles')+when('facetStripShow',
+     select('facetStripPosition','Position',{top:'Top',bottom:'Bottom'})+range('facetStripRotation','Rotation',-90,90,1,'°')+
+     select('facetStripBackground','Background',{none:'None',fill:'Color'})+
+     when('background',ink('facetStripBackgroundColor','Color','#eeeeee',false)+opacity('facetStripBackgroundOpacity'))+
+     related('accent','Accent line','facetStripUnderline')))+head('Panels',range('facetGap','Spacing',0,100,1,'px',200)+toggle('facetBorder','Border')+
+     when('facetBorder',ink('facetBorderColor','Color','#dddddd',false)+range('facetBorderWidth','Width',.25,6,.25,'px'))+
+     select('facetShading','Shading',{none:'None',alternate:'Alternate'})+
+     when('shaded',ink('facetShadingColor','Shade','#f0f0f0',false)+opacity('facetShadingOpacity')),entire)
+ }
+}
+function accentLine(){
+ return card(toggle('facetStripUnderline','Show accent line'))+
+   when('facetStripUnderline',head('Line',lineLook('facetStripUnderline','#888888')+range('facetStripUnderlineLength','Length',0,100,1)))
+}
+
+ function histogram(){
+   return patternedFill('histOpacity')+
+     border('histOutline',10)+card(range('barCornerRadius','Corners',0,50,1,'%'))+
+     head('Bins and display',line('<span>Bins</span><small data-fd-auto></small>'+reset('histBins','Auto','Choose bins from the data'))+
+       range('histBins','Number',1,100,1,'',500)+select('histStat','Height',{count:'Count',density:'Density',proportion:'Proportion'})+
+       (grouped()?select('histPosition','Position',{overlay:'Overlay',stack:'Stack',dodge:'Side by side'})+order():''),
+       '<small>Entire chart</small>')+
+     note('Changing the bins regroups the observations. It leaves the original values intact.')+
+     card((type()==='histdensity'?related('density','Density curve'):'')+related('normal','Normal curve','distNormalCurve')+related('distRug','Rug marks','distRug'))
+ }
+ function curves(){
+   const drawLine=(k,min=0,max=10)=>ink(k+'Color','Color')+style(k+'Style')+range(k+'Width','Width',min,max,.25,'px')+opacity(k+'Opacity')
+   switch(part){
+     case 'density':return head('Line',drawLine('densLine'))+
+       head('Fill',toggle('densFill','Shade under curve')+when('densFill',colorBar()+opacity('densOpacity')),fillHeading())+
+       arrangement(drawer('smoothing','Smoothing',range('densBandwidthAdjust','Bandwidth',.1,5,.05,'×')+select('densKernel','Kernel',{gaussian:'Gaussian',epanechnikov:'Epanechnikov',rectangular:'Rectangular'})+line(reset('smoothing','Reset smoothing'))+note('Higher bandwidth smooths out small peaks.'))+(grouped()?order():''))+
+       card(related('normal','Normal curve','distNormalCurve')+related('distRug','Rug marks','distRug'))
+     case 'ecdf':return head('Line',ink('fill','Color')+style('ecdfLineStyle')+range('ecdfLineWidth','Width',.25,10,.25,'px')+opacity('ecdfLineOpacity'))+
+       arrangement(select('ecdfStep','Step',{hv:'Flat, then rise',vh:'Rise, then flat'})+toggle('ecdfComplement','Show fraction above')+toggle('ecdfPad','Extend to plot edges')+(grouped()?order():''))+
+       card(related('distRug','Rug marks','distRug'))
+     case 'normal':return head('Line',toggle('distNormalCurve','Show normal curve')+when('distNormalCurve',drawLine('distNormal',0,8)))
+     case 'distRug':return head('Marks',toggle('distRug','Show rug marks')+when('distRug',ink('distRugColor','Color')+range('distRugLength','Length',1,30,.5,'px',40)+range('distRugWidth','Width',0,5,.25,'px')+opacity('distRugOpacity')))
+     case 'qq':return head('Appearance',shape('qqPointShape')+ink('fill','Color')+range('qqPointSize','Size',1,20,.5,'px')+opacity('qqPointOpacity'))+
+       border('qqPointOutline',10,'Outline',true)+card(related('reference','Reference line','qqShowLine')+related('qqBand','Confidence band','qqBand'))+(grouped()?arrangement(order()):'')
+     case 'reference':return head('Line',toggle('qqShowLine','Show reference line')+when('qqShowLine',drawLine('qqLine')))+card(related('qqBand','Confidence band','qqBand'))
+     case 'qqBand':return head('Band',toggle('qqBand','Show confidence band')+when('qqBand',select('qqBandLevel','Confidence',significance,true)+ink('qqBandColor','Color')+opacity('qqBandOpacity')))+note('Each interval shows where that point could fall under a normal distribution.')
+   }
+ }
+ function scaleColors(){
+   return ink('corrNegColor','Negative (−1)','#b2182b')+
+     '<div class="fd-gradient" aria-hidden="true"></div>'+ink('corrPosColor','Positive (+1)','#2166ac')+
+     drawer('presets','Color pairs','<div class="fd-presets">'+presets.map(([lo,hi,name],i)=>
+       '<button type="button" aria-label="'+name+'" title="'+name+'" data-act="fd-preset" data-index="'+i+'" style="background:linear-gradient(90deg,'+lo+',white,'+hi+')"></button>').join('')+'</div>','drop')
+ }
+ function coefficients(){
+   return (type()==='corrnumbers'?'':toggle('corrShowValues',type()==='corrmixed'?'Values on circles':'Show values'))+
+     select('corrValueContent','Show',{r:'Coefficient',rp:'Coefficient and p',p:'p only'})+
+     select('corrDecimals','Decimals',{1:'1',2:'2',3:'3'},true)+toggle('corrSigStars','Significance stars')
+ }
+ function matrix(){
+   if(part==='scale')return head('Colors',scaleColors(),reset('scale','Reset colors'))+
+     head('Color scale',toggle('corrLegendShow','Show scale')+when('corrLegendShow',
+       line('<span>Title</span><input type="text" aria-label="Scale title" data-bf="'+bind('corrLegendTitle')+'" placeholder="Automatic">')+
+       select('corrLegendOrient','Orientation',{vertical:'Vertical',horizontal:'Horizontal'})+
+       range('corrLegendScale','Size',.4,3,.1,'×')+range('corrLegendBarWidth','Width',6,48,1,'px')+
+       range('corrLegendTicks','Ticks',2,8,1)+ink('corrLegendColor','Text','#666666')+line(reset('scalePos','Reset position'))))
+   const heat=type()==='corrheatmap',numbers=type()==='corrnumbers'
+   return when('hasScale',head('Colors',scaleColors(),reset('scale','Reset colors')))+
+     head('Cells',(heat?range('corrCellGap','Gap',0,10,.5,'px')+range('corrCellCorner','Corners',0,12,.5,'px'):
+        (numbers?'':range('corrCircleScale','Size',40,100,1,'%'))+toggle('corrNumberGrid','Gridlines')+toggle('corrColorNumbers','Color numbers by value'))+
+        (numbers?'':opacity('corrCellOpacity')))+(numbers?'':border('corrCellBorder',6,'Border',true))+
+     head('Values',coefficients()+
+       related('numbers','Coefficient text')+when('hasScale',related('scale','Color scale','corrLegendShow')))+
+     arrangement((type()==='corrmixed'?note('Mixed matrices use both halves, with circles above and numbers below.'):select('corrTriangle','Matrix',{full:'Full',lower:'Lower half',upper:'Upper half'}))+
+       select('corrDiagonal','Diagonal',{one:'Show 1s',blank:'Blank'})+order())+
+     head('Analysis',drawer('tests','Method and significance',
+       note('These choices affect the reported results across the matrix.')+
+       select('corrMethod','Method',{pearson:'Pearson',spearman:'Spearman',kendall:'Kendall τ-b'})+
+       valueInput('corrSigLevel','Alpha',.0001,.5,.0001)+select('corrPAdjust','Adjust p',{none:'None',bonferroni:'Bonferroni',holm:'Holm',fdrBH:'FDR'})+
+       select('corrSigTreat','If p ≥ α',{none:'Show',fade:'Fade',blank:'Blank',cross:'Cross out'})))
+ }
+ function surveyLabels(){
+   return toggle('likertShowValues','Show labels')+when('likertShowValues',
+     select('likertValueContent','Content',{percent:'Percent',count:'Count'})+
+     when('percent',select('likertValueDecimals','Decimals',{0:'0',1:'1',2:'2'},true)))
+ }
+ const topBox=()=>select('top','Top box',{off:'Off',agree:'% agree',disagree:'% disagree',both:'Both'})
+ function survey(){
+   if(part==='segments'){
+     const n=list('likertLevels').length,boundaries={'-1':'Automatic'}
+     for(let i=1;i<n;i++)boundaries[i]=i+' left, '+(n-i)+' right'
+     return head('Fill',colorBar()+opacity('barOpacity'),fillHeading())+border('barBorder')+
+       head('Value labels',surveyLabels()+when('likertShowValues',related('surveyValues','Label text'))+topBox()+when('likertShowTopBox',related('topBox','Top box text')))+
+       arrangement(range('barCornerRadius','Corners',0,50,1,'%')+range('likertRowGap','Row gap',0,70,1,'%')+
+         (type()==='likertdiverging'?select('likertCenterBoundary','Center',boundaries,true):'')+order())+
+       card(related('surveyLegend','Legend','likertLegendShow')+related('surveyItems','Item labels'))
+   }
+   if(part==='surveyLegend')return head('Legend',toggle('likertLegendShow','Show legend')+
+     when('likertLegendShow',select('likertLegendOrient','Orientation',{horizontal:'Horizontal',vertical:'Vertical'})+
+     range('likertLegendSwatchSize','Swatches',6,28,1,'px')+range('likertLegendFontSize','Text size',7,22,1,'px')+
+     ink('likertLegendTextColor','Text','#444444')+line(reset('legendPos','Reset position'))))
+   if(part==='means')return head('Markers',shape('likertDotShape')+ink('likertDotColor','Color')+range('likertDotSize','Size',1,20,.5,'px'))+
+     border('likertDotOutline',4,'Outline',true)+
+     head('Error bars',select('likertMeanErrorType','Show',{ci:'Confidence interval',se:'Standard error',sd:'Standard deviation',none:'None'})+
+       when('ci',select('likertCiLevel','Confidence',significance,true))+
+       when('interval',ink('likertCiColor','Color')+style('likertCiStyle')+range('likertCiWidth','Width',.5,8,.25,'px')))+
+     arrangement(range('likertRowGap','Row gap',0,70,1,'%')+order())
+   const k={zero:'likertZeroLine',surveyGrid:'likertGrid',surveyAxis:'likertXAxis'}[part]
+   return head('Line',ink(k+'Color','Color',{zero:'#8a8a8a',surveyGrid:'#ededed',surveyAxis:'#999999'}[part])+style(k+'Style')+range(k+'Width','Width',0,6,.25,'px'))+
+     (part==='surveyAxis'?head('Scale',(type()==='likertdiverging'?
+       valueInput('likertXMin','Minimum',-100,100,1)+valueInput('likertXMax','Maximum',-100,100,1):'')+
+       valueInput('likertXInterval','Interval',.01,200,.01)+line(reset('range','Reset range'))):'')
+ }
+ function textPanel(){
+   const editable=!!styleStore
+   const label=part==='variables'?'Variable':'Item'
+   return (editable?when('individual',head(label+' label','<textarea rows="2" aria-label="'+label+' label" data-bf="'+bind('label')+'"></textarea>',reset('label','Reset label'))):'')+
+     (part==='numbers'?head('Values',coefficients()):part==='surveyValues'?head('Value labels',surveyLabels()):part==='topBox'?head('Summary',topBox()):'')+
+     head('Text','<div class="bf-inline">'+button('fd-bold','<b>B</b>','Bold','ax-type')+(!editable?button('fd-italic','<i>I</i>','Italic','ax-type'):'')+
+       '<span class="fd-space"></span>'+reset('fontColor','Auto','Automatic text color')+swatch(bind('fontColor',{color:true}),'Text color')+'</div>'+
+       range('fontSize','Size',4,48,.25,'pt',200),reset('text','Reset style'))+
+     (part==='surveyItems'?when('individual',head('Scoring',toggle('reverse','Reverse-score this item')+note('Reversing this item changes survey scores. The original responses stay in Data.'))):'')
+ }
+
+ // Style tables are keyed by the renderer's original series names. A bulk
+ // change clears just the matching override. It leaves other fields alone.
+ const tables={
+   histOpacity:['groupOpacities','opacity'],barOpacity:['groupOpacities','opacity'],
+   ecdfLineOpacity:['groupOpacities','opacity'],ecdfLineStyle:['groupBorders','style'],ecdfLineWidth:['groupBorders','width'],
+   barCornerRadius:['groupCornerRadii','cornerRadius'],densOpacity:['densGroupStyles','fillOpacity'],
+   qqBandOpacity:['groupQQStyles','bandOpacity'],qqBandColor:['groupQQStyles','bandColor']
+ }
+ for(const [prefix,table,stem,props] of [
+   ['sliceBorder','groupBorders','','Color Width Opacity Style'],
+   ['histOutline','groupBorders','','Color Width Opacity Style'],['barBorder','groupBorders','','Color Width Opacity Style'],
+   ['distNormal','distNormalGroupStyles','','Color Width Opacity Style'],['densLine','densGroupStyles','line','Color Width Opacity Style'],
+   ['qqPoint','groupQQStyles','','Shape Size Opacity OutlineWidth OutlineColor'],['qqLine','groupQQStyles','line','Color Width Opacity Style']
+ ])for(const prop of props.split(' '))tables[prefix+prop]=[table,stem?stem+prop:prop[0].toLowerCase()+prop.slice(1)]
+ const pattern={barPattern:'pattern',barPatternDensity:'density',barPatternColor:'patternColor',barPatternThickness:'thickness',barPatternAngle:'angle'}
+ const table=k=>part==='segments'&&k==='barCornerRadius'?null:pattern[k]?['groupPatterns',pattern[k]]:tables[k]
+ const has=v=>v!==undefined&&v!==null&&v!==''&&v!==-1
+ const selectedRows=()=>scopeAll&&members.length?members:[key]
+ function rowPatch(store,name,changes){
+   const rows=list(store).filter(r=>r.original!==name)
+   const item={original:name,...row(store,name),...changes}
+   for(const k of Object.keys(changes))if(changes[k]==null)delete item[k]
+   if(Object.keys(item).length>1)rows.push(item)
+   return {[store]:rows}
+ }
+ function removeField(store,prop){
+   return list(store).map(item=>{const copy={...item};delete copy[prop];return copy}).filter(item=>Object.keys(item).length>1)
+ }
+ function fillOf(name){
+   if(part==='segments'){
+     const mark=manyMarks('likert-seg').find(n=>n.dataset.level===name)
+     return row('groupColors',name).color||mark?.getAttribute('fill')||'#9d9d9d'
+   }
+   return row('groupColors',name).color||widget().color(name)||'#31639b'
+ }
+ function scoped(k,name){
+   const spec=scope&&table(k)
+   if(spec){
+     const v=row(spec[0],name)[spec[1]]
+     if(has(v))return v
+   }
+   if(k==='barPattern')return read(k)||'none'
+   return read(k)
+ }
+ function raw(k,name){
+   const extra=elementValue(k,name)
+   if(extra!==undefined)return extra
+   if(k==='fill')return part==='ecdf'&&read('ecdfLineColor')||fillOf(name)
+   if(k==='border')return scoped(borderWidth(),name)>0
+   if(k==='top')return read('likertShowTopBox')?read('likertTopBoxMode'):'off'
+   if(k==='histBins')return read(k)>0?read(k):window.__gb2_distBinsDrawn||manyMarks('dist-hist-bar').length||1
+   if(k==='corrLegendBarWidth'&&!(read(k)>0))return Math.round(13*read('corrLegendScale'))
+   if(k==='corrLegendShow')return visible('corrLegend')
+   if(k==='distNormalCurve'||k==='distRug'||k==='qqBand')return read(k)&&visible(k==='distNormalCurve'?'distNormal':k)
+   if(['likertXMin','likertXMax','likertXInterval'].includes(k)&&!read(k+'Override'))return ''
+   if(k==='label')return row(styleStore+'Relabels',key).label||key
+   if(k==='reverse')return list('likertReverseItems').includes(key)
+   if(textID&&['fontSize','fontColor','bold','italic'].includes(k)){
+     const item=styleStore&&!scopeAll?row(styleStore+'Styles',name):{}
+     const base=widget().textStyle(textID)
+     if(k==='fontSize')return rounded((item.size>0?item.size:base.baseFontSize??base.fontSize)*.75)
+     if(k==='fontColor')return item.color||base.color||'#444444'
+     return !!(item[k]||base[k])
+   }
+   const value=scoped(k,name)
+   if(!bindings.get(k)?.color||value&&value!=='match')return value
+   if(k==='barPatternColor')return widget().colorTools.inkForFill(fillOf(name))
+   if(k==='qqBandColor'&&scoped('qqLineColor',name))return scoped('qqLineColor',name)
+   if(k==='likertDotColor'||k==='likertCiColor')return manyMarks(k==='likertDotColor'?'likert-dot':'likert-ci')[0]?.getAttribute(k==='likertDotColor'?'fill':'stroke')||'#31639b'
+   return bindings.get(k).fallback||fillOf(name)
+ }
+ function value(k){
+   const first=raw(k,key)
+   if(scope&&scopeAll&&(table(k)||overlayField(k)||['fill','border','fontSize','fontColor','bold'].includes(k))&&members.some(name=>raw(k,name)!==first))return 'mixed'
+   return first
+ }
+ const borderWidth=()=>({slices:'sliceBorderWidth',histogram:'histOutlineWidth',segments:'barBorderWidth',cells:'corrCellBorderWidth',qq:'qqPointOutlineWidth',means:'likertDotOutlineWidth'})[part]
+ const widthKey=()=>JSON.stringify([api.card()?.id,part,scopeAll?'':key])
+ function textPatch(k,v){
+   const prop=k==='fontColor'?'color':k
+   const val=k==='fontSize'?v*4/3:v
+   if(styleStore&&!scopeAll){
+     const fields=k==='text'?{color:null,size:null,bold:null}:{[k==='fontSize'?'size':prop]:val||null}
+     return rowPatch(styleStore+'Styles',key,fields)
+   }
+   const styles=list('textStyles'),current=styles.find(r=>r.id===textID)
+   const patch={textStyles:styles.filter(r=>r.id!==textID)}
+   if(k!=='text')patch.textStyles.push({...current,id:textID,[prop]:val})
+   if(styleStore){
+     const t=styleStore+'Styles'
+     patch[t]=k==='text'?[]:removeField(t,k==='fontSize'?'size':prop)
+   }
+   return patch
+ }
+ function patch(k,v){
+   const extra=elementPatch(k,v)
+   if(extra)return extra
+   if(k==='fill'){
+     if(part==='density'&&v==='transparent')return {densFill:false}
+     if(part!=='segments'&&!grouped())return {barColor:v,...(part==='ecdf'?{ecdfLineColor:''}:{})}
+     const result=scopeAll?{groupColors:v?members.map(original=>({original,color:v})):[]}:rowPatch('groupColors',key,{color:v||null})
+     if(part==='ecdf')result.ecdfLineColor=''
+     return result
+   }
+   if(k==='border'){
+     const current=value(borderWidth())
+     if(!v&&current>0)widths.set(widthKey(),current)
+     return patch(borderWidth(),v?widths.get(widthKey())||1:0)
+   }
+   if(k==='histBins')return {histBins:Math.round(v),histBinWidth:-1}
+   if(k==='top')return v==='off'?{likertShowTopBox:false}:{likertShowTopBox:true,likertTopBoxMode:v}
+   if(k==='reverse')return {likertReverseItems:list('likertReverseItems').filter(name=>name!==key).concat(v?[key]:[])}
+   if(k==='label')return rowPatch(styleStore+'Relabels',key,{label:v.trim()&&v.trim()!==key?v.trim():null})
+   if(['fontSize','fontColor','bold','italic','text'].includes(k))return textPatch(k,v)
+   if(['likertXMin','likertXMax','likertXInterval'].includes(k))return v===''?{[k+'Override']:false}:{[k+'Override']:true,[k]:v}
+   if(k==='corrValueContent'&&['corrcircles','corrheatmap'].includes(type()))return {[k]:v,corrShowValues:true}
+   if(k==='corrLegendShow')return {...hidden('corrLegend',v),[k]:v}
+   if(['qqBand','distRug','distNormalCurve'].includes(k))return {...hidden(k==='distNormalCurve'?'distNormal':k,true),[k]:v}
+   const pair=scope&&table(k)
+   if(!pair)return {[k]:v}
+   const [store,field]=pair
+   if(!scopeAll){
+     // Pattern records resolve as a unit. Preserve inherited ink, angle
+     // and density when defining a group's first override.
+     const seed={}
+     if(pattern[k])for(const [p,f] of Object.entries(pattern))seed[f]=scoped(p,key)
+     return rowPatch(store,key,{...seed,[field]:k==='densLineColor'&&!v?'match':v})
+   }
+   const next={[k]:v}
+   if(list(store).length)next[store]=k==='barPattern'?[]:removeField(store,field)
+   return next
+ }
+ function auto(id){
+   const k=id.slice(3)
+   if(matchedColor(k))return read(k+'Match')!==false&&selectedRows().every(n=>!override(k,n))
+   if(k==='fill')return part!=='segments'&&!grouped()?!read('barColor')&&!(part==='ecdf'&&read('ecdfLineColor')):
+     selectedRows().every(n=>!row('groupColors',n).color)
+   if(k==='fontColor')return !list('textStyles').find(r=>r.id===textID)?.color&&
+     (!styleStore||selectedRows().every(n=>!row(styleStore+'Styles',n).color))
+   return selectedRows().every(n=>!scoped(k,n)||scoped(k,n)==='match')
+ }
+ const manyMarks=role=>Array.from(doc.querySelectorAll('#psroot svg[data-role=gb2-chart-svg] [data-role="'+role+'"]'))
+ function resolve(id,changed){
+   if(changed||advanced!==id)advanced=''
+   if(changed)widths.clear()
+   const parts=definitions[api.card()?.module]||[]
+   if(!id||advanced)return ''
+   const k=elementPicker.activeKey('',id,true)
+   return parts.includes(k)||['grid','facets','accent','flags'].includes(k)?k:''
+ }
+ function start(k,id){
+   part=k;partType=type();target=id;root.dataset.section=k
+   key=id.includes(':')?id.slice(id.indexOf(':')+1):''
+   textID=({sliceText:'pieSliceLabel',xyLabels:'xyPointLabel',surveyItems:'likertItemLabel',variables:'corrVarLabel',surveyValues:'likertValueLabel',topBox:'likertTopBoxLabel',numbers:'corrValueLabel'})[part]||''
+   styleStore=part==='surveyItems'?'likertItem':part==='variables'?'corrVar':''
+   scope='';members=[]
+   if(part==='segments'){scope='responses';members=list('likertLevels').map(String)}
+   else if(styleStore){scope=part==='surveyItems'?'items':'variables';members=list(part==='surveyItems'?'likertItems':'corrVars').map(String)}
+   else if(part==='slices'||grouped()&&overlays[part]){
+     scope=part==='slices'?'slices':'groups'
+     members=widget().order().groups.map(String)
+     if(!target.includes(':')){
+       const hint=part==='rug'?'__gb2_xyRugClickedGroup':'__gb2_xyMarginalClickedGroup'
+       key=groupHint??window[hint]??''
+       window[hint]=''
+     }
+     groupHint=null
+   }
+   else if(grouped()&&['histogram','density','normal','ecdf','qq','reference','qqBand'].includes(part)){
+     scope='groups';members=widget().order().groups.map(String)
+     if(part==='normal')key=window.__gb2_distNormalClickedGroup||''
+     if(part==='qqBand')key=window.__gb2_qqBandClickedGroup||''
+   }
+   scopeAll=!scope||!key||!members.includes(key)
+   if(scopeAll&&scope)key=members[0]||''
+   if(!members.length)scope=''
+   const sig=JSON.stringify([part,type(),scope,members,read('xyBin'),read('xyHasLabels')])
+   if(layout===sig){
+     for(const b of many('.bf-disclose'))navigation.fold(b,false,false)
+     return
+   }
+   layout=sig
+   bindings.clear()
+   visuals.clearFamily()
+   const body=extraPanel()||(textID?textPanel():part==='histogram'?histogram():definitions.distplotbuilder.includes(k)?curves():
+     definitions.corrplotbuilder.includes(k)?matrix():survey())
+   const scopeRow=scope&&members.length>1?'<div class="bf-scope"><span>Apply to</span><div class="bf-seg"><select aria-label="Choose '+scope+'" data-fd-scope></select>'+button('fd-all','All '+scope,'All '+scope)+'</div></div>':''
+   root.innerHTML=scopeRow+body+button('fd-advanced','Advanced settings'+icon('down'),'Advanced settings','fd-more')
+   find('.fd-more').dataset.fdNext='advanced'
+   // The switch and calculation above affect the whole chart. Only the
+   // appearance beneath them can be scoped to one group.
+   if(overlays[part]&&scopeRow)find('section + [data-fd-if]').prepend(find('.bf-scope'))
+   const chooser=find('[data-fd-scope]')
+   if(chooser){
+     const hint=new Option('One '+scope.slice(0,-1),'');hint.disabled=true;chooser.add(hint)
+   }
+   if(chooser)for(const name of members)chooser.add(new Option(part==='segments'?'Response '+name:styleStore?row(styleStore+'Relabels',name).label||name:name,name))
+   for(const [k,spec] of bindings){
+     if(!spec.art)continue
+     const draw=spec.art==='style'?v=>v&&v!=='mixed'?visuals.stroke(v,1.8):'':spec.art==='shape'?points.sample:null
+     visuals.picker('fd-'+k,find('select[data-bf="fd-'+k+'"]').getAttribute('aria-label'),draw)
+   }
+ }
+ function visibleWhen(k){
+   if(Object.hasOwn(conditions,k))return conditions[k]()
+   if(k==='hasScale')return type()!=='corrnumbers'||read('corrColorNumbers')!==false
+   if(k==='individual')return !scopeAll||members.length<=1
+   if(k==='border')return value(k)===true
+   if(k==='pattern')return !['none','mixed',''].includes(value('barPattern'))
+   if(k==='percent')return read('likertValueContent')!=='count'
+   if(k==='interval')return read('likertMeanErrorType')!=='none'
+   if(k==='ci')return read('likertMeanErrorType')==='ci'
+   return !!value(k)
+ }
+ function orderList(){
+   const field=orderKeys[part]
+   const source=field==='corrVarOrder'?list('corrVars'):field==='likertItemOrder'?list('likertItems'):members
+   const full=list(field).filter(n=>source.includes(n))
+   return full.concat(source.filter(n=>!full.includes(n)))
+ }
+ function syncOrder(){
+   const box=find('.fd-order')
+   if(!box)return
+   const field=orderKeys[part],sort=read('likertSort')
+   const custom=field!=='likertItemOrder'||!sort||['original','custom'].includes(sort)
+   box.hidden=!custom
+   const names=orderList()
+   same(box.parentElement.previousElementSibling.querySelector('small'),names.length+' '+(field==='corrVarOrder'?'variables':field==='groupOrder'?scope:'items'))
+   const labels=names.map(n=>row(field==='corrVarOrder'?'corrVarRelabels':field==='likertItemOrder'?'likertItemRelabels':'groupItemRelabels',n).label||n)
+   const sig=JSON.stringify([names,labels])
+   if(sig===box.dataset.order)return
+   box.dataset.order=sig
+   box.replaceChildren()
+   labels.forEach((label,i)=>{
+     const row=div('bf-move')
+     const caption=doc.createElement('span')
+     caption.textContent=caption.title=label
+     row.append(caption)
+     for(const d of [-1,1]){
+       const b=doc.createElement('button')
+       row.append(b)
+       b.type='button';b.dataset.act='fd-move';b.dataset.index=i;b.dataset.step=d
+       b.setAttribute('aria-label','Move '+label+(d>0?' down':' up'))
+       b.innerHTML=icon(d>0?'down':'up')
+       b.disabled=i+d<0||i+d>=names.length
+     }
+     box.append(row)
+   })
+ }
+
+ function sync(force){
+   widget().familyScope(scope?target:'',scopeAll)
+   const chooser=find('[data-fd-scope]')
+   if(chooser){
+     if(styleStore)for(const opt of chooser.options)if(opt.value)same(opt,row(styleStore+'Relabels',opt.value).label||opt.value)
+     chooser.value=scopeAll?'':key
+     chooser.parentElement.classList.toggle('fd-entire',scopeAll)
+     chooser.nextElementSibling.setAttribute('aria-pressed',String(scopeAll))
+     chooser.title=scopeAll?'Choose one '+scope.slice(0,-1):key
+   }
+   for(const [k,spec] of bindings){
+     let v=value(k)
+     const varies=v==='mixed'
+     if(spec.color){
+       const chip=find('[data-paint="fd-'+k+'"]')
+       chip.value=v||''
+       if(k==='fill'&&chip.closest('.bf-palette'))colors.shortcuts(find('.bf-colors'),v,false,[v])
+       const b=find('[data-act="fd-reset-'+k+'"]')
+       if(b&&k!=='fill')b.setAttribute('aria-pressed',String(auto('fd-'+k)))
+       continue
+     }
+     if(!varies&&spec.unit==='%')v=rounded(v*100)
+     for(const input of many('[data-bf="fd-'+k+'"]')){
+       if(input.type==='checkbox'){
+         input.checked=v===true;input.indeterminate=varies
+         continue
+       }
+       if(doc.activeElement===input&&!force&&input.type!=='range')continue
+       if(input.tagName==='SELECT'){
+         const hint=el('option[value=mixed]',input)
+         if(varies&&!hint){const opt=new Option('Varies','mixed');opt.disabled=true;input.add(opt,0)}
+         if(!varies&&hint)hint.remove()
+       }
+       input.classList.toggle('bf-varies',varies)
+       if(input.type==='number'&&input.previousElementSibling==null&&input.closest('.bf-value'))input.placeholder=varies?'Varies':''
+       const display=varies&&input.tagName!=='SELECT'?'':String(v??'')
+       if(input.value!==display)input.value=display
+       if(input.type==='range')setMeter(input)
+     }
+   }
+   for(const b of many('[data-fd-if]'))b.hidden=!visibleWhen(b.dataset.fdIf)
+   for(const prop of ['bold','italic']){
+     const b=find('[data-act=fd-'+prop+']')
+     if(b)b.setAttribute('aria-pressed',String(value(prop)))
+   }
+   if(part==='histogram'){
+     const auto=!(read('histBins')>0)
+     same(find('[data-fd-auto]'),auto?'Automatic': 'Custom')
+     find('[data-act=fd-reset-histBins]').hidden=auto
+   }
+   if(bindings.has('barPattern')){
+     const fill=value('fill'),pat=value('barPattern')
+     visuals.patternOptions(fill,'fd-barPattern')
+     const tile=find('.vs-pattern .vs-trigger i')
+     tile.className=pat==='mixed'||fill==='mixed'?'bf-mixed':fill==='transparent'?'bf-clear':''
+     tile.style.backgroundColor=fill==='mixed'?'':fill
+     const svg=el('svg',tile)
+     svg.style.display=visibleWhen('pattern')?'block':'none'
+     if(visibleWhen('pattern')){
+       const sample=widget().patternSample('fd-current',pat,fill==='mixed'?'#536e8b':fill)
+       el('defs',svg).replaceChildren(sample)
+       el('rect',svg).setAttribute('fill','url(#fd-current)')
+     }
+   }
+   const gradient=find('.fd-gradient')
+   if(gradient){
+     gradient.style.background='linear-gradient(90deg,'+value('corrNegColor')+',white,'+value('corrPosColor')+')'
+     for(const b of many('[data-act=fd-preset]')){
+       const [lo,hi]=presets[b.dataset.index]
+       b.setAttribute('aria-pressed',String(lo===value('corrNegColor')&&hi===value('corrPosColor')))
+     }
+   }
+   syncOrder()
+ }
+ function change(input){
+   const k=input.dataset.bf.slice(3),spec=bindings.get(k)
+   if(!spec)return
+   let v=input.type==='checkbox'?input.checked:input.value
+   if(spec.number){
+     if(v===''){
+       if(!['likertXMin','likertXMax','likertXInterval'].includes(k))return sync(true)
+     }else{
+       v=Number(v)
+       if(!Number.isFinite(v))return sync(true)
+       if(input.type==='number'){
+         v=Math.min(+input.max,Math.max(+input.min,v))
+         if(input.step==='1')v=Math.round(v)
+         input.value=String(v)
+       }
+       if(spec.unit==='%')v/=100
+     }
+   }
+   const rows=many('[data-fd-if]'),before=navigation.measure(rows)
+   commit(patch(k,v))
+   if(before.rows.some(r=>r.from!==r.node.getBoundingClientRect().height)){
+     const shown=before.rows.find(r=>!r.from&&!r.node.hidden)
+     navigation.move(before,shown&&input,shown?.node)
+   }
+ }
+ function resetField(k){
+   const orderField=orderKeys[part]
+   switch(k){
+     case 'order':return commit({[orderField]:[],...(orderField==='likertItemOrder'?{likertSort:'original'}:{})})
+     case 'scale':return commit({corrPosColor:'',corrNegColor:''})
+     case 'scalePos':return commit({corrLegendDX:0,corrLegendDY:0})
+     case 'tilePos':return commit({xyBinLegendDX:0,xyBinLegendDY:0})
+     case 'platePos':return commit(offsets())
+     case 'paretoAxis':return commit({paretoAxisColor:'',paretoAxisStyle:'',paretoAxisThickness:-1,paretoTickColor:'',paretoTickLabelColor:'',paretoTickLabelSize:-1,paretoTickLength:-1,paretoTickThickness:-1,paretoTickDirection:'',paretoTickStep:20})
+     case 'legendPos':return commit({likertLegendDX:0,likertLegendDY:0})
+     case 'range':return commit({likertXMinOverride:false,likertXMaxOverride:false,likertXIntervalOverride:false})
+     case 'smoothing':return commit({densBandwidthAdjust:1,densKernel:'gaussian'})
+     case 'histBins':return commit(patch(k,-1))
+     default:return commit(patch(k,''))
+   }
+ }
+ function moveRow(b){
+   const field=orderKeys[part],rows=orderList(),from=+b.dataset.index,to=from+Number(b.dataset.step)
+   if(to<0||to>=rows.length)return
+   rows.splice(to,0,...rows.splice(from,1))
+   commit({[field]:rows,...(field==='likertItemOrder'?{likertSort:'custom'}:{})})
+   find('.fd-order [data-index="'+to+'"]:enabled')?.focus({preventScroll:true})
+ }
+ function click(b){
+   const action=b.dataset.act||''
+   if(b.dataset.fill)return colors.quick('fd-fill',b.dataset.fill)
+   if(action==='fd-fold')return navigation.fold(b)
+   if(action==='fd-all'){
+     colors.close();visuals.close()
+     scopeAll=true
+     syncValues(true)
+     return
+   }
+   if(action==='fd-move')return moveRow(b)
+   if(action==='fd-preset'){
+     const [corrNegColor,corrPosColor]=presets[b.dataset.index]
+     return commit({corrNegColor,corrPosColor})
+   }
+   if(action==='fd-advanced'){
+     advanced=target
+     studioFormat.updateDetail()
+     pane.scrollTop=0
+     return
+   }
+   if(action.startsWith('fd-reset-'))return resetField(action.slice(9))
+   if(action==='fd-bold'||action==='fd-italic'){
+     const k=action.slice(3)
+     return commit(patch(k,value(k)!==true))
+   }
+   if(b.dataset.fdNext){
+     first=true;gapPicked=false
+     elementPicker.openLayer(b.dataset.fdNext,scope==='groups'&&!scopeAll?key:'',false)
+   }
+ }
+ function choose(name){
+   colors.close();visuals.close()
+   if(overlays[part]&&!target.includes(':')){
+     scopeAll=false;key=name;syncValues(true);return
+   }
+   if(part==='normal')window.__gb2_distNormalClickedGroup=name
+   if(part==='qqBand')window.__gb2_qqBandClickedGroup=name
+   if(part==='reference'||part==='qq')window.__gb2_distQQClickedPart=part==='reference'?'line':'points'
+   first=true;gapPicked=false
+   const next=target.includes(':')?target.slice(0,target.indexOf(':')+1)+name:target
+   widget().openElement(next)
+   studioFormat.updateDetail()
+ }
+ root.addEventListener('change',e=>{
+   if(e.target.hasAttribute('data-fd-scope'))choose(e.target.value)
+ })
+ function snapshot(){
+   return {part,target,key,open:many('.bf-disclose[aria-expanded=true]').map(b=>b.getAttribute('aria-controls'))}
+ }
+ function back(view){
+   advanced=''
+   if(view.part==='reference'||view.part==='qq')window.__gb2_distQQClickedPart=view.part==='reference'?'line':'points'
+   widget().openElement(view.target)
+   studioFormat.updateDetail()
+ }
+ function restore(view){
+   key=view.family.key
+   if(overlays[part])sync(true)
+   for(const b of many('.bf-disclose'))navigation.fold(b,view.family.open.includes(b.getAttribute('aria-controls')),false)
+   view.trigger=find('[data-fd-next="'+view.next+'"]')||view.trigger
+ }
+ return {root,hint:name=>{groupHint=name},changed:()=>partType!==type(),owns:node=>root.contains(node),start,sync,click,resolve,change,snapshot,back,restore,resume:()=>{advanced=''},
+   paint:(id,v)=>commit(patch(id.slice(3),v)),auto,
+   preview(id){
+     const k=id.slice(3),percent=bindings.get(k)?.unit==='%'
+     return widget().seriesPreview(v=>patch(k,percent?v/100:v),true)
+   }}
+})()
+
  let savedWidths=new Map(),orderSig=''
  const stateKey=()=>JSON.stringify([grouped(),scopeAll,selected,barScope.single()])
  function patchStyle(changes,reset=false,property){
@@ -7172,6 +8027,8 @@ const lines=(()=>{
    scatter.mount()
    distribution.mount()
    arr.innerHTML='<h3>Chart arrangement<small>Entire chart</small></h3><div class="bf-card">'+
+    '<label class="bf-line" hidden>Show<select data-bf="freqStat" aria-label="Frequency measure"><option value="count">Count</option><option value="percent">Percent</option><option value="proportion">Proportion</option></select></label>'+
+    '<label class="bf-line" hidden>Grouping<select data-bf="freqPosition" aria-label="Group layout"><option value="dodge">Side by side</option><option value="stack">Stacked</option><option value="fill">100% stacked</option></select></label>'+
     btnHeader('space','Spacing and gaps')+'<div id="bf-space" class="bf-details" hidden>'+
     field('categoryGap','Categories',0,50,1,'%',94)+field('barGap','Within group',0,15,.5,'%')+field('facetGap','Panels',0,100,2,'px',200)+
     '<details><summary>Extra spacing'+icon('down')+'</summary><div class="bf-extras"></div></details></div>'+
@@ -7185,6 +8042,7 @@ const lines=(()=>{
    studioTools.mount()
    annotationPanel.mount()
    mountRelated()
+   edit.append(family.root)
    visuals.mount()
    colors.mount()
    for(const root of [edit,arr]){
@@ -7210,7 +8068,7 @@ const lines=(()=>{
    window.addEventListener('keydown',e=>{
      // Escape dismisses an open dropdown before the inline color editor.
      if(elementPicker.keydown(e)||visuals.keydown(e)||colors.keydown(e)||linkedFormat.dismiss(e))return
-     if(e.key==='Escape'&&((distributionActive&&distribution.root.contains(e.target))||(scatterActive&&scatter.root.contains(e.target))||(pointsActive&&points.root.contains(e.target))||(axisActive&&axes.root.contains(e.target))||(legendActive&&legend.root.contains(e.target)))&&e.target.matches('input[type=text],input[type=number]')){
+     if(e.key==='Escape'&&(family.owns(e.target)||(distributionActive&&distribution.root.contains(e.target))||(scatterActive&&scatter.root.contains(e.target))||(pointsActive&&points.root.contains(e.target))||(axisActive&&axes.root.contains(e.target))||(legendActive&&legend.root.contains(e.target)))&&e.target.matches('input[type=text],input[type=number],textarea')){
        e.preventDefault();e.stopPropagation();syncValues(true);e.target.blur()
        return
      }
@@ -7230,6 +8088,7 @@ const lines=(()=>{
      $('ps-dock-done').click()
    },true)
    $('psroot').addEventListener('pointerdown',e=>{
+     if(e.target.closest?.('svg[data-role=gb2-chart-svg]'))family.resume()
      if(e.target.closest?.('[data-role=error-bar]')){first=true;gapPicked=false}
    },true)
    $('psroot').addEventListener('studio-bar-pick',()=>{first=true;gapPicked=false})
@@ -7255,9 +8114,11 @@ const lines=(()=>{
    e.stopPropagation()
    if(colors.click(btn)||visuals.click(btn))return
    navigation.beforeLink(btn)
+   if(btn.dataset.fdNext==='connectors')return elementPicker.openLayer('connectors','',false)
    if(btn.dataset.act==='errors')return errors.open(scopeAll?'':selected)
    if(btn.dataset.act==='related-points')return points.open(scopeAll?'':selected)
    if(btn.dataset.act==='related-values')return values.open()
+   if(family.owns(btn))return family.click(btn)
    if(distributionActive&&!arr.contains(btn))return distribution.click(btn)
    if(scatterActive)return scatter.click(btn)
    if(lineActive)return lines.click(btn)
@@ -7292,6 +8153,8 @@ const lines=(()=>{
      endPreview(false)
    }
    let v=input.value
+   if(k==='freqStat'||k==='freqPosition')return commit({[k]:v})
+   if(family.owns(input))return family.change(input)
    if(legendActive&&input.type==='text')return legend.change(k,v,input)
    if(axisActive&&input.type==='text'&&!k.endsWith('Color'))return axes.change(k,v)
    if(input.type==='text'){
@@ -7352,7 +8215,7 @@ const lines=(()=>{
      session.frame=0
      if(session!==preview||session.card!==api.card()||session.engine!==widget())return
      const k=session.input.dataset.bf
-     session.renderer??=distributionActive?distribution.preview(k):scatterActive?scatter.preview(k):lineActive?lines.preview(k):pointsActive?points.preview(k):valuesActive?values.preview(k):legendActive?legend.preview(k):axisActive?axes.preview(k):barScope.preview(k,session.scope)
+     session.renderer??=family.owns(session.input)?family.preview(k):distributionActive?distribution.preview(k):scatterActive?scatter.preview(k):lineActive?lines.preview(k):pointsActive?points.preview(k):valuesActive?values.preview(k):legendActive?legend.preview(k):axisActive?axes.preview(k):barScope.preview(k,session.scope)
      session.renderer?.paint(units(k,+session.value))
      visuals.live(k,session.value)
      if(k==='categoryGap')same(el('[data-act=space] small',arr),session.value+'%')
@@ -7437,7 +8300,7 @@ const lines=(()=>{
        }
      }
      more.parentElement.hidden=!more.childElementCount
-     el('[data-act=order]',arr).hidden=!root.childElementCount
+     el('[data-act=order]',arr).hidden=!root.childElementCount||read('graphType')==='pareto'
    }
    for(const input of all('input',more)){
      const {kind,name}=input.dataset
@@ -7465,6 +8328,7 @@ const lines=(()=>{
    if(active){if(!legendActive&&!valuesActive)visuals.sync();colors.sync()}
  }
  function syncFields(force){
+   if(!family.root.hidden)return family.sync(force)
    if(scatterActive)return scatter.sync()
    if(lineActive)return lines.sync(force)
    if(pointsActive)return points.sync(force)
@@ -7473,7 +8337,14 @@ const lines=(()=>{
    if(axisActive)return axes.sync(force)
    if(errorActive)return errors.sync(force)
    if(distributionActive)distribution.sync()
-   if(read('graphType')!=='bar'&&!distribution.supported())return
+   if(!['bar','pareto'].includes(read('graphType'))&&!distribution.supported())return
+   const freq=api.card()?.module==='freqplotbuilder',pareto=read('graphType')==='pareto'
+   const stat=el('[data-bf=freqStat]',arr),position=el('[data-bf=freqPosition]',arr)
+   position.parentElement.hidden=!freq||!grouped()||pareto
+   position.value=read('freqPosition')||'dodge'
+   stat.parentElement.hidden=!freq
+   stat.disabled=!position.parentElement.hidden&&position.value==='fill'
+   stat.value=stat.disabled?'percent':read('freqStat')||'count'
    const order=widget().order()
    if(active&&!distributionActive){
      const names=grouped()?order.groups:order.categories
@@ -7506,7 +8377,7 @@ const lines=(()=>{
      const vals={}
      const borders=cells.length?cells.map(c=>barScope.readCell(c,'borderWidth')>0):names.map(n=>get('borderWidth',n)>0)
      for(const input of all('input[data-bf],select[data-bf]',edit)){
-       if(related.contains(input)||distribution.root.contains(input)||scatter.root.contains(input)||lines.root.contains(input)||points.root.contains(input)||values.root.contains(input)||arr.contains(input)||errors.root.contains(input)||axes.root.contains(input)||legend.root.contains(input)||input.closest('.cp'))continue
+       if(family.owns(input)||related.contains(input)||distribution.root.contains(input)||scatter.root.contains(input)||lines.root.contains(input)||points.root.contains(input)||values.root.contains(input)||arr.contains(input)||errors.root.contains(input)||axes.root.contains(input)||legend.root.contains(input)||input.closest('.cp'))continue
        const k=input.dataset.bf
        if(k==='border'){
          input.checked=scopeAll||cells.length?borders.length>0&&borders.every(Boolean):value('borderWidth')>0
@@ -7571,7 +8442,7 @@ const lines=(()=>{
  }
  function sync(card,editing,whole){
    if(!home)return
-   const bar=widget()&&read('graphType')==='bar'
+   const bar=widget()&&['bar','pareto'].includes(read('graphType'))
    if(whole&&window.startDistributionFormatting&&card?.firstChart&&distribution.supported()){
      delete window.startDistributionFormatting
      distribution.open(true)
@@ -7610,15 +8481,16 @@ const lines=(()=>{
    const lineLive=lines.resolve(editing?id:'',changed)
    const xyLive=scatter.resolve(editing?id:'',changed)
    const distributionLive=distribution.resolve(editing?id:'',changed)
-   const live=distributionLive||xyLive||lineLive||pointsLive||valuesLive||legendLive||axisLive||errorLive||!!(bar&&editing&&id.startsWith('bars:')&&tab!=='errorbars'&&tab!=='labels')
-   const name=xyLive?id.slice(id.indexOf(':')+1):pointsLive?points.target():valuesLive?id:legendLive?legend.selection(id):axisLive?id:errorLive?id.slice(10):live?id.slice(5):''
-   const panel=distributionLive?read('graphType'):xyLive?'scatter':lineLive?'lines':pointsLive?'points':valuesLive?'values':legendLive?'legend':axisLive?'axis':errorLive?'error':live?'bar':whole&&(bar||distribution.supported())?'home':''
+   const familyPanel=family.resolve(editing?id:'',changed)
+   const live=!!familyPanel||distributionLive||xyLive||lineLive||pointsLive||valuesLive||legendLive||axisLive||errorLive||!!(bar&&editing&&id.startsWith('bars:')&&tab!=='errorbars'&&tab!=='labels')
+   const name=familyPanel?id:xyLive?id.slice(id.indexOf(':')+1):pointsLive?points.target():valuesLive?id:legendLive?legend.selection(id):axisLive?id:errorLive?id.slice(10):live?id.slice(5):''
+   const panel=familyPanel?familyPanel:distributionLive?read('graphType'):xyLive?'scatter':lineLive?'lines':pointsLive?'points':valuesLive?'values':legendLive?'legend':axisLive?'axis':errorLive?'error':live?'bar':whole&&(bar||distribution.supported())?'home':''
    navigation.sync(editing?id:'',panel,editing,whole,changed)
    elementPicker.sync(whole?"home":panel,id,changed,editing)
    chartSettings.sync(card,id,editing)
    studioTools.sync(card,id,editing)
    annotationPanel.sync()
-   const newPick=live&&(first||gapPicked||changed||!active||selected!==name||panel!==priorPanel)
+   const newPick=live&&(first||gapPicked||changed||!active||selected!==name||panel!==priorPanel||familyPanel&&family.changed())
    const dirty=changed||newPick||panel!==priorPanel||lastWidget!==widget()
    if(!dirty)return
    if(!elementPicker.refresh())linkedFormat.clear()
@@ -7650,7 +8522,9 @@ const lines=(()=>{
    values.root.hidden=!valuesLive
    legendActive=legendLive
    legend.root.hidden=!legendLive
-   appearance.hidden=distributionLive||xyLive||lineLive||pointsLive||valuesLive||errorLive||axisLive||legendLive
+   if(!familyPanel)widget()?.familyScope('',false)
+   family.root.hidden=!familyPanel
+   appearance.hidden=!!familyPanel||distributionLive||xyLive||lineLive||pointsLive||valuesLive||errorLive||axisLive||legendLive
    errors.root.hidden=!errorLive
    $('ps-engine-dock').classList.toggle('bf-live',live)
    const title=q('.ps-dock-bar-label',$('ps-engine-dock'))
@@ -7662,12 +8536,13 @@ const lines=(()=>{
      activeTitle=live
    }
    edit.hidden=!live
-   arr.hidden=!panel||xyLive||lineLive||pointsLive||valuesLive||errorLive||axisLive||legendLive
+   arr.hidden=!!familyPanel||!panel||xyLive||lineLive||pointsLive||valuesLive||errorLive||axisLive||legendLive
    if(live&&arr.parentElement!==edit)edit.append(arr)
    distribution.arrangement(arr,distributionLive)
    if(panel==='home'&&arr.parentElement!==home)home.append(arr)
    if(newPick||changed){
      scopeAll=!name
+     if(familyPanel)family.start(panel,id)
      if(distributionLive)distribution.start()
      if(xyLive)scatter.start(id)
      if(lineLive)lines.start()
@@ -7882,6 +8757,13 @@ function initVariation(){
      api.narrowSet('inspector');usePanel(true);action.focus()
    },modeLabel)
    extras.prepend(quick)
+   const readChart=button('read-chart','lesson','Explain this chart',e=>{
+     e.stopPropagation()
+     if(!quick.hidden)quick.click()
+   })
+   readChart.hidden=true
+   readChart.setAttribute('aria-controls','cv-panel')
+   $('psroot').after(readChart)
    tools.setAttribute('role','group');tools.setAttribute('aria-label','Chart panel')
    chartPane.prepend(tools);chartPane.append(panel)
    panel.hidden=true
@@ -7957,6 +8839,7 @@ function updateVariation(w,card,graph,live,desktop){
  if(!isR){
    const valid=chart&&!!graph&&!live
    $('pd-quick').hidden=desktop||!valid
+   $('pd-read-chart').hidden=!valid||!document.body.classList.contains('ps-phone')
    if(!valid)mode=false
    action.disabled=!valid
    action.setAttribute('aria-pressed',String(mode===true))
