@@ -11,8 +11,11 @@ stale dist ships stale bytes.
 
 ## Develop
 
-Use Node 22 (22.12 or later). Install from the lockfile so local desktop
-tests use the same Electron version as release packaging.
+Use the latest Node 22 LTS patch (at least 22.22.2) or Node 24.15.0 or later
+on the 24 line. The locked node-gyp requires a recent patch release.
+Use the lockfile for both local tests and packaging. See
+[Dependency checks](../DEPENDENCIES.md) for the temporary overrides and
+the offline update and packaging tests.
 
 ```
 cd standalone/electron

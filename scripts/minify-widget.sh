@@ -14,7 +14,7 @@ cd "$repo_root"
 
 SRC="inst/widget/graphbuilder2.js"
 DST="inst/widget/graphbuilder2.min.js"
-TERSER_VERSION="5.49.0"
+TERSER_VERSION="5.51.4"
 HASH_FILE="${DST}.hash"
 mode="build"
 if [[ $# -gt 1 ]]; then
