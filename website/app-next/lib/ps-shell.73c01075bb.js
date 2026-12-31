@@ -520,7 +520,7 @@
   function pageSizeText(page) {
     return pxToUnit(page.w) + " \u00d7 " + pxToUnit(page.h) + " " + unitLabel();
   }
-  var APP_VERSION = "3.3.0-studio.rc8";
+  var APP_VERSION = "3.3.0-studio.rc9";
   // The build stamp. The version alone cannot identify the code that
   // drew a figure: the hosted app deploys from main ahead of tagged
   // releases, so one version number covers weeks of builds, and a
@@ -6484,7 +6484,7 @@
       return;
     }
     var modal = rescueDialog("Check your download");
-    modal.note.textContent = "Choose the .pand file from Downloads. Pandion will compare it with this project on your device without opening it.";
+    modal.note.textContent = "Choose the .pand file from Downloads. Pandion will compare it with this project on your device without opening it. Project files include the full table and My notes.";
     var input = mkEl("input");
     input.type = "file";
     input.accept = ".pand,application/json";
@@ -10859,7 +10859,6 @@
   // "notes about the current page", the kept time, and "whether the chart
   // it was pulled from has changed") ----
   var PIN_SEL = null;        // selected page id, session-only
-  var PIN_NOTE_T = null;
   function pinKeptFmt(at) {
     try {
       return new Date(at).toLocaleString(undefined,
@@ -12292,24 +12291,68 @@
     try { var a = JSON.parse(str); return Array.isArray(a) ? a : []; }
     catch (e) { return []; }
   }
-  // Does any column this chart READS carry a hand exclusion? Role-scoped on
-  // purpose: an exclusion in a column the chart never touches has nothing to
-  // do with what its note says.
-  function chartConsumesExclusions(mod, rr) {
-    var t = activeDataTable();
-    if (!t || !t.excluded) return false;
-    var defs = (MODULES[mod] && MODULES[mod].roles) || [];
-    for (var i = 0; i < defs.length; i++) {
-      var v = rr[defs[i].key];
-      var cols = Array.isArray(v) ? v : (v ? [v] : []);
-      for (var c = 0; c < cols.length; c++) {
-        var ex = t.excluded[cols[c]];
-        if (ex && Object.keys(ex).length) return true;
+  // Report the data actually consumed by the current chart. The active
+  // view has already removed filtered rows and reindexed cell exclusions.
+  // A filter's own omissions are accounted for separately in the Rows fact.
+  function studioSampleScope(t, mod, rr, graphType, note) {
+    const pie = mod === 'freqplotbuilder' && ['pie','donut'].includes(graphType)
+    const pooled = pie || (mod === 'freqplotbuilder' && graphType === 'pareto')
+    const columns = new Set()
+    for (const {key} of MODULES[mod].roles) {
+      if (key === 'markVar' || (pie && key === 'facetVar') || (pooled && key === 'groupVar')) continue
+      for (const col of [rr[key]].flat()) if (col && t.columns[col]) columns.add(col)
+    }
+    if (mod === 'likertplotbuilder' && note)
+      note = note.replace('respondents skipped at least one item (item ns vary)', 'rows with missing values. Item counts can vary.')
+    const result = {columns:[...columns], excluded:'', filtered:t !== PROJECT.table, note, missing:note}
+    if (!rowExclCount(t) && !tableHasExclusions(t)) return result
+    const indices = new Set(), rows = nRows(t)
+    let whole = 0, cells = 0
+    if (rowExclCount(t)) for (let i = 0; i < rows; i++) if (isRowExcluded(t, i)) whole++
+    for (const col of columns) {
+      const flags = t.excluded?.[col]
+      for (const key of Object.keys(flags || {})) {
+        const i = Number(key)
+        if (!(i >= 0 && i < rows) || !flags[key] || isRowExcluded(t, i)) continue
+        indices.add(i)
+        cells++
       }
     }
-    if (t.excludedRows && Object.keys(t.excludedRows).length) return true;
-    return false;
+    if (!whole && !cells) return result
+    result.excluded = [whole ? whole + (whole === 1 ? ' row' : ' rows') : '',
+                       cells ? cells + (cells === 1 ? ' cell' : ' cells') : ''].filter(Boolean).join(' and ')
+    // The builder's count includes unavailable values. Remove rows that
+    // were unavailable solely because of manual exclusions. For plots of
+    // individual values, the separate point view already restored masked
+    // measure cells, so those alone never raised the builder's count.
+    if (!note) return result
+    const restored = pointSourceColumns(mod, rr)
+    let manual = whole
+    for (const i of indices) {
+      let masked = false, missing = false
+      for (const col of columns) {
+        if (isExcluded(t, col, i)) {
+          if (!restored.includes(col)) masked = true
+          else if (rawTypedValue(t,col,i) == null) missing = true
+        } else if (t.columns[col][i] == null || Number.isNaN(t.columns[col][i])) missing = true
+      }
+      if (masked && !missing) manual++
+    }
+    const match = /^(\d+) of (\d+) (?:cases |rows with missing values)/.exec(note)
+    if (match) {
+      const missing = Math.max(0, Number(match[1]) - manual)
+      const extra = mod === 'likertplotbuilder' ? ' Item counts can vary.' :
+                    mod === 'corrplotbuilder' ? ' Each correlation uses its available pairs.' :
+                    mod === 'rmplotbuilder' ? ' Available measurements are shown.' : ''
+      // A scatterplot may also have a separate fit warning after the count.
+      const rest = note.split(' · ').slice(1)
+      const detail = missing ? missing + ' of ' + match[2] + ' rows with missing values.' + extra : ''
+      result.missing = [detail, ...rest].filter(Boolean).join(' · ')
+      result.note = [result.missing, result.excluded + ' excluded by hand.'].filter(Boolean).join(' ')
+    }
+    return result
   }
+
   function pointSourceColumns(mod, rr) {
     if (mod === "plotbuilder") return rr.yvar ? [rr.yvar] : [];
     if (mod === "distplotbuilder") return rr.var ? [rr.var] : [];
@@ -12657,27 +12700,9 @@
           Array.isArray(payload.bars))
         payload.distNormality = normalityWithoutHidden(payload.bars, derivedHidden);
     }
-    // t4-19. An excluded cell reads as null everywhere downstream, which is
-    // the whole point of the feature - but it means the builders count it into
-    // "N of M cases not shown (missing values)", and THAT wording is the one
-    // thing a reader takes as reassurance: it says the data was incomplete
-    // when in fact the author removed something. Compare Groups, Repeated
-    // Measures and Distribution paint slashed ghost markers, so the removal is
-    // visible there; on Frequencies, Scatter, Correlation and Likert it is not
-    // visible at all. The note names the author's hand wherever a consumed
-    // column carries an exclusion.
-    // ...and ONLY where the exclusion is genuinely folded into that count.
-    // Compare Groups, Repeated Measures and Distribution restore the excluded
-    // value through tableForPointVisibility so the engine can paint a slashed
-    // ghost at the right coordinate: the removal is VISIBLE there and the
-    // count still means what it says (the M4l semantics m1-shell case 9
-    // pins). pointSourceColumns is non-empty for exactly those three, so its
-    // emptiness is the test for "this module turns an exclusion into a
-    // missing value silently" - which is the case the item is about.
-    if (payload.missingNote && !pointSourceColumns(mod, rr).length &&
-        chartConsumesExclusions(mod, rr))
-      payload.missingNote = payload.missingNote.replace(
-        "(missing values)", "(missing or excluded values)");
+    const scope = studioSampleScope(baseTable, mod, rr, payload.graphType, payload.missingNote);
+    payload.missingNote = scope.note;
+    payload.studioScope = scope;
     // The engine's point menu says "Hide" by default (jamovi semantics:
     // hiding is a display choice there). Here the bridge writes REAL
     // exclusions into the dataset, so the menu tells this host's truth:
@@ -25002,21 +25027,12 @@
       showToast("Paste an image or text - other clipboard content is not " +
         "supported in layouts.", true);
     });
-    // Notes and titles write on a 600ms debounce, so a reload inside that
-    // window used to lose what had just been typed. Blur flushes it, since the
-    // caret leaving the box is the moment the user considers it written.
-    (function flushOnBlur() {
-      var boxes = ["ps-pininsp-bnote", "ps-pininsp-note", "ps-pininsp-name"];
-      for (var i = 0; i < boxes.length; i++)
-        el(boxes[i]).addEventListener("blur", function () {
-          if (PIN_NOTE_T) { clearTimeout(PIN_NOTE_T); PIN_NOTE_T = null; }
-          persist(false);
-        });
-    })();
+    ["ps-pininsp-bnote", "ps-pininsp-note", "ps-pininsp-name"].forEach(function (id) {
+      el(id).addEventListener("blur", persistFlush);
+    });
     el("ps-pininsp-bnote").addEventListener("input", function () {
       activePinBoard().note = this.value;
-      if (PIN_NOTE_T) clearTimeout(PIN_NOTE_T);
-      PIN_NOTE_T = setTimeout(function () { persist(false); }, 600);
+      persistStyleEdit();
     });
     el("ps-pininsp-update").addEventListener("click", function () {
       if (PIN_SEL) pinKeepUpdatedCopy(PIN_SEL);
@@ -25043,15 +25059,13 @@
       // every page image on the board once per character.
       syncProjectNavigator();
       pinSyncCardLabel(PIN_SEL);
-      if (PIN_NOTE_T) clearTimeout(PIN_NOTE_T);
-      PIN_NOTE_T = setTimeout(function () { persist(false); }, 600);
+      persistStyleEdit();
     });
     el("ps-pininsp-note").addEventListener("input", function () {
       var pins = projectPins();
       for (var i = 0; i < pins.length; i++)
         if (pins[i].id === PIN_SEL) pins[i].note = this.value;
-      if (PIN_NOTE_T) clearTimeout(PIN_NOTE_T);
-      PIN_NOTE_T = setTimeout(function () { persist(false); }, 600);
+      persistStyleEdit();
     });
     el("ps-pzoom").addEventListener("change", function () {
       cancelWheelZoom();
@@ -44771,21 +44785,6 @@ const documentsRail=(()=>{
   // WF-05: "1 row and 1 cell", not "2 cells". A value excluded inside a
   // row that is itself excluded is part of that row and is not counted
   // again.
-  function handExclusionText(t) {
-    if (!t) return "";
-    var rowsK = rowExclCount(t), cellsK = 0;
-    if (t.excluded)
-      for (var col in t.excluded) {
-        if (!Object.prototype.hasOwnProperty.call(t.excluded, col)) continue;
-        for (var rk in t.excluded[col])
-          if (Object.prototype.hasOwnProperty.call(t.excluded[col], rk) &&
-              !isRowExcluded(t, Number(rk))) cellsK++;
-      }
-    var parts = [];
-    if (rowsK) parts.push(rowsK + (rowsK === 1 ? " row" : " rows"));
-    if (cellsK) parts.push(cellsK + (cellsK === 1 ? " cell" : " cells"));
-    return parts.join(" and ");
-  }
   function dataExclusionCount(t) {
     var n = rowExclCount(t);
     if (t && t.excluded)
@@ -44903,9 +44902,10 @@ const documentsRail=(()=>{
     if (filt) out.push(["Filter", filt]);
     var inactive = t ? filterInactiveText(t) : "";
     if (inactive) out.push(["Filter not applied", inactive]);
-    var exclTxt = t ? handExclusionText(t) : "";
+    var exclTxt = drawn && drawn.studioScope?.excluded;
     if (exclTxt) out.push(["Excluded by hand", exclTxt]);
-    if (drawn && drawn.missingNote) out.push(["Missing data", drawn.missingNote]);
+    var missing = drawn && (drawn.studioScope?.missing ?? drawn.missingNote);
+    if (missing) out.push(["Missing data", missing]);
     // PUB-07 (publication audit, Dec 2026): what the figure's p-values,
     // stars and intervals are - tests, raw or adjusted and over which
     // family, tail, significance key - from the engine that drew them.
@@ -47215,7 +47215,7 @@ const firstChart=(()=>{
       catch (e) { /* ask before replacing */ }
       // Same-id reopens would overwrite even a good Recent. Bank the
       // sibling first, never claiming it until the storage write succeeds.
-      if (localCurrent() && !VIEW_ONLY) {
+      if (!prev.unsavedFile && !prev.request && localCurrent() && !VIEW_ONLY) {
         prev.keptAs = keepReplacedInRecents(prev);
         if (prev.keptAs) return false;
       }
@@ -47238,6 +47238,10 @@ const firstChart=(()=>{
     modal.note.id = "rc-replace-why";
     modal.note.textContent = "Opening another project could lose your changes to “" +
       (prev.name || "Untitled project") + "”. Pandion can’t confirm a separate copy of this version.";
+    if (incoming && incoming.id === prev.id && (prev.unsavedFile || prev.request)) {
+      modal.note.textContent = "This file shares the same project ID as “" +
+        (prev.unsavedFile || prev.name) + "”. Opening it could replace your latest edits in Recent projects.";
+    }
     var hint = mkEl("p", "rc-replace-hint",
       "To keep this version, save a copy and check the file. Then open the other project again.");
     var actions = mkEl("div", "rc-replace-actions");
@@ -47747,8 +47751,16 @@ const firstChart=(()=>{
     el("ps-welcome").style.display = "flex";
     shellSetPageModal(true);
     window.setTimeout(function () {
+      var welcome = el("ps-welcome");
+      if (welcome.style.display !== "flex") return;
+      var card = welcome.querySelector(".ps-welcome-card");
       var first = BOOT_RESTORED ? el("ps-welcome-continue") : el("ps-welcome-open");
-      try { first.focus(); } catch (ignore) {}
+      if (card.scrollHeight > card.clientHeight + 1) {
+        card.scrollTop = 0;
+        if (first.getBoundingClientRect().bottom > card.getBoundingClientRect().bottom)
+          first = el("ps-welcome-title");
+      }
+      try { first.focus({ preventScroll: true }); } catch (ignore) { first.focus(); }
     }, 0);
   }
   function renameProjectInline() {
@@ -48651,7 +48663,7 @@ const firstChart=(()=>{
   // the whole project, so the hosted app opens it with nothing installed,
   // which is the point of sharing; a hosted-file link names the file's
   // address, which any copy of the app can read.
-  var HOSTED_APP = "https://pandionplots.com/app/";
+  var HOSTED_APP = "https://pandionplots.com/app-next/";
   function appIsHosted() {
     try { return /(^|\.)pandionplots\.com$/i.test(window.location.hostname); }
     catch (e) { return false; }
@@ -48764,12 +48776,31 @@ const firstChart=(()=>{
   }
   // The snapshot a share carries: the whole project, or just the active
   // chart with the table (no Notebook, no other documents).
-  function shareSnapshot(chartOnly, noNotebook) {
+  function shareHasNotes() {
+    return (PROJECT.pinboards || []).some(function (board) {
+      return board && (board.note || (board.pins || []).some(function (pin) { return pin && pin.note; }));
+    });
+  }
+  function omitPersonalNote(item) {
+    if (!item || !item.note) return item;
+    var copy = Object.assign({}, item);
+    delete copy.note;
+    return copy;
+  }
+  function shareSnapshot(chartOnly, noNotebook, withNotes) {
     settlePendingEdits();   // PP-02: a link carries the settings on screen
     var snap = projectSnapshot();
     var ch = activeChart();
     var one = !!chartOnly && !isLayoutTab(ch);
-    if (!one && !noNotebook) return snap;
+    if (!one && !noNotebook) {
+      if (!withNotes) snap.pinboards = snap.pinboards.map(function (board) {
+        if (!board) return board;
+        return Object.assign({}, omitPersonalNote(board), {
+          pins: (board.pins || []).map(omitPersonalNote)
+        });
+      });
+      return snap;
+    }
     var out = {};
     for (var k in snap) if (Object.prototype.hasOwnProperty.call(snap, k)) out[k] = snap[k];
     if (one) { out.charts = [ch]; out.activeChart = ch.id; }
@@ -48790,7 +48821,7 @@ const firstChart=(()=>{
   }
   function shareNotebookOffered() {
     var boards = Array.isArray(PROJECT.pinboards) ? PROJECT.pinboards : [];
-    return shareNotebookPageCount() > 0 || boards.length > 1 ||
+    return shareNotebookPageCount() > 0 || boards.length > 1 || shareHasNotes() ||
       (boards.length === 1 && !!boards[0] && String(boards[0].name || "") !== "Section 1");
   }
   // One selection for every destination (PS06): Carry it in the link,
@@ -48799,7 +48830,11 @@ const firstChart=(()=>{
     var co = el("ps-share-chartonly"), nb = el("ps-share-nonotebook");
     var chartOnly = !!(co && co.checked) && shareChartOnlyOffered();
     var noNotebook = chartOnly || (!!(nb && nb.checked) && shareNotebookOffered());
-    return { chartOnly: chartOnly, noNotebook: noNotebook };
+    var setup = SHARE_MODE === "carry" && el("ps-share-setuponly").checked && shareSetupOnlyOffered();
+    noNotebook = noNotebook || setup;
+    var notes = !noNotebook && shareHasNotes();
+    return { chartOnly: chartOnly, noNotebook: noNotebook, offerNotes: notes,
+             withNotes: notes && el("ps-share-notes").checked };
   }
   // PS11: the share writes only the palettes the charts use unless the
   // sender adds the rest of their library here.
@@ -48816,7 +48851,7 @@ const firstChart=(()=>{
   }
   function shareScopeSnapshot() {
     var sc = shareScope();
-    return shareSnapshot(sc.chartOnly, sc.noNotebook);
+    return shareSnapshot(sc.chartOnly, sc.noNotebook, sc.withNotes);
   }
   function sharePlural(n, one, many) { return n + " " + (n === 1 ? one : (many || one + "s")); }
   // PS08: what the selection sends, in numbers, next to the choice. A chart
@@ -48866,10 +48901,13 @@ const firstChart=(()=>{
 
   function shareSyncScope() {
     var sc = shareScope();
+    var notesBox = el("ps-share-notes");
+    if (!sc.offerNotes) notesBox.checked = false;
+    el("ps-share-notes-row").hidden = !sc.offerNotes;
     var nbRow = el("ps-share-nonotebook-row");
     var pages = shareNotebookPageCount();
     if (nbRow) {
-      nbRow.hidden = !shareNotebookOffered() || sc.chartOnly;
+      nbRow.hidden = !shareNotebookOffered() || sc.chartOnly || (SHARE_MODE === "carry" && el("ps-share-setuponly").checked && shareSetupOnlyOffered());
       el("ps-share-nonotebook-text").textContent = "Leave out the Notebook (" +
         sharePlural(pages, "kept page") + ")";
     }
@@ -48882,6 +48920,7 @@ const firstChart=(()=>{
     var parts = [];
     var what = sharePlural(docs, "document") + ", " +
       (sc.noNotebook || !shareNotebookOffered() ? "no Notebook" : "the Notebook (" + sharePlural(pages, "kept page") + ")");
+    if (sc.offerNotes) what += sc.withNotes ? " including My notes" : " without My notes";
     if (!t || !tableHasData(t)) { line.textContent = "Sends " + what + "."; return; }
     var n = nRows(t), cols = t.order.length, used = 0, filtered = 0, excl = 0;
     for (var i = 0; i < n; i++) {
@@ -48942,6 +48981,8 @@ const firstChart=(()=>{
     el("ps-share-chartonly").checked = false;
     el("ps-share-chartonly-row").hidden = !shareChartOnlyOffered();
     el("ps-share-nonotebook").checked = false;
+    el("ps-share-notes").checked = false;
+    el("ps-share-notes-row").hidden = true;
     el("ps-share-lockname").checked = false;
     el("ps-share-libs").checked = false;
     var others = shareOtherLibNames();
@@ -48978,7 +49019,7 @@ const firstChart=(()=>{
           " and data from " + escHtml(linkHost(src)) +
           '. <button type="button" class="ps-share-inline" id="ps-share-source-copy">Copy the link that opens both</button>'
         : "This project was opened from " + escHtml(linkHost(src)) +
-          '. <button type="button" class="ps-share-inline" id="ps-share-source-copy">Copy a link that opens that file</button>';
+          '. <button type="button" class="ps-share-inline" id="ps-share-source-copy">Copy original link (may include My notes)</button>';
     } else { srcLine.hidden = true; srcLine.innerHTML = ""; }
     // From the desktop app or the portable file the link opens the hosted
     // app, and the dialog says so; the hosted app's own links need no note.
@@ -49001,7 +49042,7 @@ const firstChart=(()=>{
     foot.textContent = setupOnly
       ? "The link carries no rows. Whoever opens it fetches the data from " +
         linkHost(findSafeUrl(PROJECT.sourceUrl)) + "."
-      : "Anyone who has the link has the data.";
+      : "Anyone with the link can read the data and keep a copy in their browser.";
   }
   function shareSetMode(mode) {
     if (!shareHasScope()) return;
@@ -49031,7 +49072,7 @@ const firstChart=(()=>{
     if (!shareHasScope() || SHARE_MODE !== "carry") return;
     var seq = ++SHARE_CARRY_SEQ;
     var sc = shareScope(), chartOnly = sc.chartOnly;
-    var snap = shareSnapshot(chartOnly, sc.noNotebook);
+    var snap = shareSnapshot(chartOnly, sc.noNotebook, sc.withNotes);
     var setupOnly = el("ps-share-setuponly").checked && shareSetupOnlyOffered();
     shareSyncFoot();
     shareSyncScope();
@@ -49362,6 +49403,7 @@ const firstChart=(()=>{
     el("ps-share-project").addEventListener("change", scopeChanged);
     el("ps-share-chartonly").addEventListener("change", scopeChanged);
     el("ps-share-nonotebook").addEventListener("change", scopeChanged);
+    el("ps-share-notes").addEventListener("change", scopeChanged);
     el("ps-share-libs").addEventListener("change", scopeChanged);
     el("ps-share-setuponly").addEventListener("change", shareBuildCarried);
     el("ps-share-lockname").addEventListener("change", function () { shareInvalidateHosted(""); });
@@ -51175,6 +51217,25 @@ const firstChart=(()=>{
       return row[0] + ": " + row[1];
     }).join("\n");
   }
+  function supportSummary() {
+    // Do not collect a raw user agent, recovery messages or project fields.
+    var ua = navigator.userAgent || "";
+    var engine = ua.match(/\b(?:Edg|Firefox|FxiOS|(?:Headless)?Chrome|CriOS)\/\d+/) ||
+      (ua.includes("Safari/") && ua.match(/Version\/(\d+)/));
+    var browser = !engine ? "Other" : engine[1] ? "Safari " + engine[1] : engine[0].replace("/", " ");
+    return [
+      "Pandion Studio " + APP_VERSION,
+      "Build " + APP_BUILD,
+      "Browser " + browser,
+      "Source " + (location.protocol === "file:" ? "Local file" : "Web"),
+      "Saving " + (nativeSaveAvailable() ? "File picker" : "Download"),
+      "Vector PDF " + (window.jspdf && window.svg2pdf ? "available" : "unavailable")
+    ].join("\n");
+  }
+  function showProblemReport() {
+    el("ps-summary").textContent = supportSummary();
+    openShellDialog("ps-problem");
+  }
   function showDiagnostics() {
     renderDiagnostics();
     var timing = el("ps-diagnostics-timing");
@@ -51190,21 +51251,15 @@ const firstChart=(()=>{
     } catch (e) {}
   }
   function copyDiagnostics() {
-    var text = diagnosticsText();
-    if (window.navigator.clipboard && window.navigator.clipboard.writeText) {
-      window.navigator.clipboard.writeText(text).then(function () {
-        showToast("Diagnostics copied");
-      }, function () { showToast("Could not copy diagnostics", true); });
-      return;
-    }
-    var area = document.createElement("textarea");
-    area.value = text; area.style.position = "fixed"; area.style.left = "-9999px";
-    document.body.appendChild(area); area.select();
-    try {
-      document.execCommand("copy");
-      showToast("Diagnostics copied");
-    } catch (e) { showToast("Could not copy diagnostics", true); }
-    document.body.removeChild(area);
+    var text = el("ps-summary").textContent;
+    copyPlainText(text, "Summary copied", "Copy the selected summary manually.").then(function (ok) {
+      if (ok || !el("ps-summary").offsetWidth) return;
+      el("ps-summary").focus();
+      var range = document.createRange(), selection = window.getSelection();
+      range.selectNodeContents(el("ps-summary"));
+      selection.removeAllRanges();
+      selection.addRange(range);
+    });
   }
   function wireGuidedDialogs() {
     el("ps-analysis-close").addEventListener("click", hideAnalysisGallery);
@@ -51323,6 +51378,13 @@ const firstChart=(()=>{
     });
     el("ps-diagnostics-done").addEventListener("click", function () {
       closeShellDialog("ps-diagnostics");
+    });
+    ["ps-problem-close", "ps-problem-done"].forEach(function (id) {
+      el(id).addEventListener("click", function () { closeShellDialog("ps-problem"); });
+    });
+    el("ps-diagnostics-review").addEventListener("click", function () {
+      closeShellDialog("ps-diagnostics");
+      showProblemReport();
     });
     el("ps-diagnostics-copy").addEventListener("click", copyDiagnostics);
     el("ps-diagnostics-timing").addEventListener("change", function () {
@@ -51526,6 +51588,7 @@ const firstChart=(()=>{
       { label: "Glossary of terms", command: "help-glossary" },
       "separator",
       { label: "Keyboard shortcuts", shortcut: "F1", command: "shortcuts" },
+      { label: "Report a problem\u2026", command: "report-problem" },
       { label: "Diagnostics\u2026", command: "diagnostics" },
       "separator",
       // t3-56: the two external destinations. Named with their host so the
@@ -51748,8 +51811,8 @@ const firstChart=(()=>{
   // promises nothing leaves the machine must not quietly contact a server.
   function userGuideTarget() {
     return isDevPageEngine()
-      ? { url: "../docs/user-guide.html", online: false }
-      : { url: "https://pandionplots.com/docs/", online: true };
+      ? { url: "../docs/user-guide.html#studio", online: false }
+      : { url: "https://pandionplots.com/docs/#studio", online: true };
   }
   function openUserGuide() {
     var t = userGuideTarget();
@@ -51784,7 +51847,7 @@ const firstChart=(()=>{
   // discipline: the newest entry's version must equal APP_VERSION, so shipping
   // a release without a note here fails the suite.
   var RELEASE_NOTES = [
-    { version: "3.3.0-studio.rc8", date: "Studio preview", notes: [
+    { version: "3.3.0-studio.rc9", date: "Studio preview", notes: [
       "PDF exports use the updated jsPDF 4.2.1 library for charts, Notebook figures and layouts.",
       "Save project requests a download. Check it against your open work with File > Check downloaded copy. Changes made in a second tab can be kept separately in File > Tab copies.",
       "Choose Student wellbeing from the start screen to explore 20 charts and two saved Notebook pages.",
@@ -52545,6 +52608,8 @@ const firstChart=(()=>{
     else if (command === "help-glossary") openEngineHelp("glossary");
     else if (command === "shortcuts")
       showShortcuts();
+    else if (command === "report-problem")
+      showProblemReport();
     else if (command === "diagnostics")
       showDiagnostics();
     else if (command.indexOf("goto-document:") === 0) {
@@ -55291,6 +55356,12 @@ const firstChart=(()=>{
       // wrong". Nothing of the app's can produce it: every script here is
       // the page's own and reports its real message.
       if (e.message === "Script error." && !e.filename && !e.lineno && !e.error) return;
+      // A browser may defer one resize notification to a later
+      // frame. This is a layout diagnostic, not a save or script failure.
+      if (!e.error && /^ResizeObserver loop (?:completed with undelivered notifications\\.?|limit exceeded)$/.test(e.message)) {
+        console.warn(e.message);
+        return;
+      }
       reportGlobalError("error", e.message);
     });
     window.addEventListener("unhandledrejection", function (e) {
@@ -56064,18 +56135,26 @@ window.notebookBridge={
  update(pin){pinKeepUpdatedCopy(pin.id)},
  edit(pin,key,val,done){
    if(!['pageTitle','note','resultsView'].includes(key)||!allPins().some(p=>p.pin===pin))return
-   if(val)pin[key]=val
-   else delete pin[key]
-   if(done){pinSyncCardLabel(pin.id);syncProjectNavigator()}
-   persist(false)
+   const value=val||undefined
+   const changed=key==='resultsView'
+     ?JSON.stringify(pin[key])!==JSON.stringify(value):pin[key]!==value
+   if(changed){
+    if(value===undefined)delete pin[key]
+    else pin[key]=value
+    persistStyleEdit()
+   }
+   if(done){persistFlush();pinSyncCardLabel(pin.id);syncProjectNavigator()}
  },
  caption(pin,k,txt){
   if(!allPins().some(p=>p.pin===pin))return false
   const next={...pin.pageCaptions}
   if(txt==null)delete next[k]
   else next[k]=txt
-  pin.pageCaptions=next
-  persist(false)
+  if(next[k]!==pin.pageCaptions?.[k]){
+   if(Object.keys(next).length)pin.pageCaptions=next
+   else delete pin.pageCaptions
+   persistStyleEdit()
+  }
   return true
  },
  boards(){return pinBoards()},
@@ -56187,6 +56266,7 @@ window.notebookBridge={
   for(const k of ['srcChart','srcName','srcSig','srcAlt','srcDesc','srcType','srcVars','srcStat'])
     if(pin[k]!=null)prov[k]=pin[k]
   prov.findingFrom={at:pin.at,source:pin.nrSaved?.title||pin.srcName}
+  if(pin.nrSaved)prov.sampleLine=window.NR.sampleLine(pin.nrSaved)
   made.prov=prov
   const owner=allPins().find(p=>p.pin===pin)?.board
   if(owner&&owner!==activePinBoard()){
@@ -56199,6 +56279,12 @@ window.notebookBridge={
  date(at){return at?pinKeptFmt(at):''}
 }
 function captureNotebookPage(pin,chart){
+ if(pin.momText&&!pin.findingFrom&&chart&&!isLayoutTab(chart)){
+  try{
+   const notes=window.notebookInput(chart).facts||[]
+   pin.sampleLine=window.NR.sampleLine({facts:Object.fromEntries(notes),notes})
+  }catch(e){console.warn('Could not capture the sample details.',e.message)}
+ }
  if(pin.nrSaved||!chart||pin.momTitle||pin.momText||isLayoutTab(chart))return
  try{
   try{notebookCopy.remember(pin,chart)}catch(e){console.warn('Chart settings unavailable',e.message)}

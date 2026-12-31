@@ -25,8 +25,8 @@ if (window.navigator.standalone === true) {
      and website/build.sh from scripts/build-stamp.sh (commit date + sha of
      the last commit that touched the shipped sources). ps-shell reads it
      into APP_BUILD for exports, saved projects, and the About dialog. -->
-<meta name="pandion-build" content="2026-12-31T02:12Z 148329b3fb56">
-<meta name="pandion-source" content="148329b3fb56f13a20348d2ed6f19c2f45766286">
+<meta name="pandion-build" content="2026-12-31T03:21Z 3017123ba4b3">
+<meta name="pandion-source" content="3017123ba4b30034c2d6ebe89c0aef0f85f638d1">
 <meta name="pandion-engine" content="3.3.0 (1cd8dee)">
 <title>Pandion Studio · Release candidate</title>
 <!-- PREVIEW COPY. The work queued for the next release, shown here before
@@ -8976,10 +8976,10 @@ body.pn-export .pn-options .fx-actions #nr-export{color:white;background:#175aa5
 .pp-paper,.pp-paper *{box-sizing:border-box;min-width:0}
 .pp-paper{width:var(--pw);height:var(--ph);padding:var(--pm);display:flex;flex-direction:column;gap:0;margin:0 auto;background:white;color:#12263b;overflow-wrap:anywhere;text-align:left;font:400 14px/1.4 Arial,Helvetica,sans-serif;letter-spacing:normal;font-variant-numeric:tabular-nums;-webkit-print-color-adjust:exact;print-color-adjust:exact;break-after:page}
 .pp-paper:last-child{break-after:auto}
-.pp-paper :is(figure,table,p,h3){margin:0;padding:0;color:inherit;font-family:inherit}
+.pp-paper :is(figure,table,p,h1,h2,h3){margin:0;padding:0;color:inherit;font-family:inherit}
 .pp-paper .pr-head,.pp-paper .pr-foot{display:flex;justify-content:space-between;gap:20px;align-items:baseline;flex:none}
 .pp-paper .pr-head{padding-bottom:13px;border-bottom:1.6px solid #213e5e}
-.pp-paper .pr-head span:first-child{font:600 23px/1.18 Georgia,"Times New Roman",serif;letter-spacing:-.45px}
+.pp-paper .pr-head :first-child{font:600 23px/1.18 Georgia,"Times New Roman",serif;letter-spacing:-.45px}
 .pp-paper .pr-head span:last-child{color:#385978;font-size:11.5px;letter-spacing:1.35px;text-transform:uppercase;font-weight:650;text-align:right;max-width:43%}
 .pp-paper .pr-foot{padding-top:11px;border-top:1px solid #b2c1d0;color:#425771;font-size:12px;letter-spacing:.05px}
 .pp-paper .pr-count{flex:none;font-weight:600;word-spacing:3px}
@@ -9000,7 +9000,14 @@ body.pn-export .pn-options .fx-actions #nr-export{color:white;background:#175aa5
 .pp-paper .pr-help,.pp-paper .pr-sub{font-size:12px;color:#3c5269;line-height:1.36;margin-top:7px}
 .pp-paper .pr-sub{margin-top:4px}
 .pp-paper .pr-text{white-space:pre-wrap;margin-top:8px;line-height:1.52;color:#29415a}
-.pp-paper h3{font-weight:600;font-size:15px}
+.pp-paper .pr-block>h2{font-weight:600;font-size:15px}
+.pp-paper .pr-cap h2{font:inherit;color:inherit}
+.pp-paper caption.pr-cap{caption-side:top;text-align:left;padding:0 0 8px}
+.pp-paper .pr-block table{margin-top:0}
+.pp-paper .pr-source,.pp-paper .pr-sub{font:normal 12px/1.36 Arial,Helvetica,sans-serif;white-space:normal;color:#3c5269;margin-top:4px}
+.pp-paper .pr-transcript{margin-top:10px;font:14px/1.4 Arial,Helvetica,sans-serif;color:#29415a}
+.pp-paper .pr-transcript summary{cursor:pointer;font-weight:600}
+@media print{.pp-paper .pr-transcript{display:none}}
 @media print{
  .pp-paper{box-shadow:none;break-inside:avoid;page-break-inside:avoid}
 }
@@ -15291,6 +15298,15 @@ body:not(.ps-phone) #ps-doc-rename{min-width:0; background:white;}
   body.pd-desktop .ps-appbar .ps-document-title{max-width:min(24vw, calc(100vw - 855px))}
 }
 
+#ps-problem .ps-dialog-card{max-width:490px}
+#ps-problem .ps-dialog-body{font-size:14px;line-height:1.5;color:var(--ps-ink-2);overflow-wrap:anywhere}
+#ps-problem .ps-dialog-body p{margin:0 0 10px}
+#ps-problem .ps-dialog-body p:last-child{margin:0;color:var(--ps-muted);font-size:13px}
+#ps-problem .ps-dialog-body a{color:var(--ps-blue,#15559b);text-underline-offset:2px}
+#ps-problem h3{font-size:14px;margin:18px 0 7px;color:var(--ps-ink)}
+#ps-summary{white-space:pre-wrap;user-select:text;-webkit-user-select:text;background:var(--ps-s1);color:var(--ps-ink);padding:11px 13px;font-size:13px;margin:0 0 9px;border:1px solid var(--ps-l3);border-radius:var(--ps-r)}
+#ps-problem .ps-dialog-actions,#ps-diagnostics .ps-dialog-actions{flex-wrap:wrap}
+
 #pp .pp-lhead{gap:9px;padding-block:14px}
 #pp .pp-visibility{background:#eff6ff;border-radius:7px;padding:7px 9px}
 #pp .pp-show-hidden{display:flex;align-items:center;gap:7px;color:#193f6f;font-size:13px;font-weight:570;cursor:pointer;min-height:26px}
@@ -15724,7 +15740,7 @@ body.ps-phone #ps-toast .ps-toast-action button{min-height:36px}
     <button type="button" class="ps-command" id="ps-load"
             data-tip="Open data or project"><svg class="ps-icn" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V6a1 1 0 0 1 1-1h4.5l2 2H18a1 1 0 0 1 1 1v2"/><path d="M4 20l2.4-7.2A1 1 0 0 1 7.35 12H21l-2.4 7.2a1 1 0 0 1-.95.8z"/></svg> Open</button>
     <button type="button" class="ps-command" id="ps-save"
-            data-tip="Save project (Cmd/Ctrl+S)"><svg class="ps-icn" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M9 4v5h6V4"/><path d="M8 20v-6h8v6"/></svg> Save project</button>
+            data-tip="Save the full project, including My notes (Cmd/Ctrl+S)"><svg class="ps-icn" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M9 4v5h6V4"/><path d="M8 20v-6h8v6"/></svg> Save project</button>
     <span class="ps-command-sep"></span>
     <span id="ps-datainfo"></span>
     <span class="ps-command-spacer"></span>
@@ -17077,7 +17093,7 @@ body.ps-phone #ps-toast .ps-toast-action button{min-height:36px}
         </svg>
       </div>
       <div>
-        <div class="pd-eyebrow">Pandion Studio &nbsp; / &nbsp; Release candidate</div><h1 id="ps-welcome-title">Welcome to Pandion Studio</h1>
+        <div class="pd-eyebrow">Pandion Studio &nbsp; / &nbsp; Release candidate</div><h1 id="ps-welcome-title" tabindex="-1">Welcome to Pandion Studio</h1>
         <p data-ps-touchwords>Bring in data or start with a prepared project.</p>
         <p class="ps-welcome-privacy">This edition keeps its own autosave. Open a .pand file to bring in work from another preview.</p>
         <button type="button" class="ps-tour-link" id="ps-welcome-tour">New here? Take the two-minute tour</button>
@@ -17794,6 +17810,7 @@ body.ps-phone #ps-toast .ps-toast-action button{min-height:36px}
         </fieldset>
         <div id="ps-share-extras" hidden>
         <label class="ps-share-check" id="ps-share-nonotebook-row" hidden><input type="checkbox" id="ps-share-nonotebook"> <span id="ps-share-nonotebook-text">Leave out the Notebook</span></label>
+        <label class="ps-share-check" id="ps-share-notes-row" hidden><input type="checkbox" id="ps-share-notes"> Include My notes from all Notebook pages and sections</label>
         <label class="ps-share-check" id="ps-share-libs-row" hidden><input type="checkbox" id="ps-share-libs"> <span id="ps-share-libs-text">Include my other saved palettes and styles</span></label>
         </div>
         <p id="ps-share-scope-summary" class="ps-finddata-meta" role="status"></p>
@@ -17863,8 +17880,8 @@ body.ps-phone #ps-toast .ps-toast-action button{min-height:36px}
       <!-- Shown outside the hosted app (the desktop app, the portable file,
            a local copy): the link points at pandionplots.com, not at this
            copy, whose address nobody else can open. -->
-      <p id="ps-share-opens" class="ps-finddata-meta" hidden>This link opens pandionplots.com. Its version may differ from this preview. For the same version, send a .pand file to someone using this build.</p>
-      <p class="ps-share-foot" id="ps-share-foot">Anyone who has the link has the data.</p>
+      <p id="ps-share-opens" class="ps-finddata-meta" hidden>This link opens Pandion Studio. Use Studio to reopen .pand files saved here. The older public app cannot read this format.</p>
+      <p class="ps-share-foot" id="ps-share-foot">Anyone with the link can read the data and keep a copy in their browser.</p>
       </div>
     </div>
   </div>
@@ -17904,11 +17921,11 @@ body.ps-phone #ps-toast .ps-toast-action button{min-height:36px}
     </div>
     <div class="ps-dialog-body">
       <div class="ps-about-grid">
-        <span>Version</span><strong id="ps-about-version">3.3.0-studio.rc8</strong>
+        <span>Version</span><strong id="ps-about-version">3.3.0-studio.rc9</strong>
         <span>Build</span><strong id="ps-about-build"></strong>
         <span>Edition</span><strong>Standalone release candidate</strong>
         <span>Base engine</span><strong>3.3.0 (1cd8dee)</strong>
-        <span>Licence</span><strong>GPL-3.0 &middot; <a class="ps-about-link" download href="Pandion-Studio-rc8-source.zip">Source and notices (ZIP)</a></strong>
+        <span>Licence</span><strong>GPL-3.0 &middot; <a class="ps-about-link" download href="Pandion-Studio-rc9-source.zip">Source and notices (ZIP)</a></strong>
         <span>Copyright</span><strong>&copy; 2026 Torry Scott Dennis</strong>
         <!-- t3-56: this read as inert text beside a Version and a Licence,
              which is the one row a stuck student would actually try to use. -->
@@ -18016,6 +18033,30 @@ body.ps-phone #ps-toast .ps-toast-action button{min-height:36px}
     <div class="ps-dialog-body" id="ps-shortcuts-body"></div>
   </div>
 </div>
+<div id="ps-problem" class="ps-dialog-overlay" role="dialog"
+     aria-modal="true" aria-labelledby="ps-problem-title">
+  <div class="ps-dialog-card">
+    <div class="ps-dialog-head">
+      <div>
+        <h2 id="ps-problem-title">Report a problem</h2>
+        <p>Describe what you tried, what you expected and what happened.</p>
+      </div>
+      <button type="button" class="ps-btn ps-dialog-close" id="ps-problem-close">Close</button>
+    </div>
+    <div class="ps-dialog-body">
+      <p>Email <a href="mailto:contact@pandionplots.com?subject=Pandion%20Studio%20problem">contact@pandionplots.com</a>
+         or <a href="https://github.com/torryscott/pandion/issues/new" target="_blank" rel="noopener noreferrer">open a public GitHub issue</a>.</p>
+      <p>Leave out names, data and project links. Check screenshots for private information before sharing them.</p>
+      <h3 id="ps-summary-label">Optional diagnostic summary</h3>
+      <pre id="ps-summary" tabindex="0" aria-labelledby="ps-summary-label"></pre>
+      <p>Only the text above is copied. Paste it into your report if useful. Pandion sends nothing automatically.</p>
+    </div>
+    <div class="ps-dialog-actions">
+      <button type="button" class="ps-btn" id="ps-diagnostics-copy">Copy summary</button>
+      <button type="button" class="ps-btn ps-primary" id="ps-problem-done">Done</button>
+    </div>
+  </div>
+</div>
 <div id="ps-diagnostics" class="ps-dialog-overlay" role="dialog"
      aria-modal="true" aria-labelledby="ps-diagnostics-title">
   <div class="ps-dialog-card" style="max-width:620px;">
@@ -18039,7 +18080,7 @@ body.ps-phone #ps-toast .ps-toast-action button{min-height:36px}
       </label>
     </div>
     <div class="ps-dialog-actions">
-      <button type="button" class="ps-btn" id="ps-diagnostics-copy">Copy diagnostics</button>
+      <button type="button" class="ps-btn" id="ps-diagnostics-review">Report a problem…</button>
       <button type="button" class="ps-btn ps-primary" id="ps-diagnostics-done">Done</button>
     </div>
   </div>
@@ -23099,11 +23140,11 @@ function oT(t){if(sT(!1),t.addKind)try{Yv();var e=ps.querySelector('[data-kind="
       if(whole||n||0!==r.length){t.preventDefault(),t.stopImmediatePropagation(),t.stopPropagation();var o=t.altKey?0.25:t.shiftKey?10:1,l=0,s=0;"ArrowUp"===t.key?s=-o:"ArrowDown"===t.key?s=o:"ArrowLeft"===t.key?l=-o:"ArrowRight"===t.key&&(l=o);if(whole)return studioMoveLegend(l,s);n&&function(t,e){var r=!1;for(var a in ao)if(Object.prototype.hasOwnProperty.call(ao,a)){var i=Wn[a]||{dx:0,dy:0},n=i.dx+t,o=i.dy+e;0===n&&0===o?delete Wn[a]:Wn[a]={dx:n,dy:o};var l=io[a];l&&(Fy(l,n,o),r=!0)}if(r){qy(),Gg();try{em()}catch(t){}try{Nk()}catch(t){}try{window.__gb2_pendingOpts||(window.__gb2_pendingOpts={});var s=Kp("textOffsets",w.textOffsets);s&&(window.__gb2_pendingOpts[s[0]]=s[1])}catch(t){}Ey()}}(l,s),r.length>0&&function(t,e,r){for(var a=!1,i=0;i<t.length;i++){var n=ag(t[i]);n&&("bracket"===n.kind?(n.x=(n.x||0)+e,n.x2=(n.x2||0)+e,n.y=(n.y||0)+r,a=!0):"text"===n.kind?(n.x=(n.x||0)+e,n.y=(n.y||0)+r,a=!0):"refLine"===n.kind?("vertical"===n.orientation?n.x=(n.x||0)+e:n.y=(n.y||0)+r,a=!0):(n.x=(n.x||0)+e,n.y=(n.y||0)+r,"number"==typeof n.x2&&(n.x2=n.x2+e),"number"==typeof n.y2&&(n.y2=n.y2+r),a=!0))}a&&(hk(),ig())}(r,l,s)}}}}function GT(t){if(("ArrowUp"===t.key||"ArrowDown"===t.key||"ArrowLeft"===t.key||"ArrowRight"===t.key)&&window.__gb2_arrowKeyDown){window.__gb2_arrowKeyDown=!1;try{Ey()}catch(t){}}}function HT(t,e){var r=Ba.indexOf(t);if(r<0)return!1;var a=r+e;if(a<0||a>=Ba.length)return!0;var i="pie"===w.graphType||"donut"===w.graphType,n=i?null:my(),o=i?ky():null,l=Ba.splice(r,1)[0];if(Ba.splice(a,0,l),w.groupOrder=Ba.slice(),ma)try{Zp("groupOrder",w.groupOrder)}catch(t){}return hk(),i?My(o):wy(n),!0}function VT(t){if((t.ctrlKey||t.metaKey)&&("ArrowUp"===t.key||"ArrowDown"===t.key||"ArrowLeft"===t.key||"ArrowRight"===t.key)){var e=t.target;if(!e||"TEXTAREA"!==e.tagName&&"SELECT"!==e.tagName&&!e.isContentEditable){var r=md&&md.selection||[];if("string"==typeof r&&(r=[r]),1===r.length){var a=String(r[0]||""),i="ArrowRight"===t.key||"ArrowDown"===t.key?1:-1,n=!1;if(0===a.indexOf("bars:")){var o=a.substring(5);n=Na?HT(o,i):function(t,e){var r=La.indexOf(t);if(r<0)return!1;var a=w.facetSeparator;if("string"==typeof a&&a.length>0)for(var i=0;i<La.length;i++)if(String(La[i]).indexOf(a)>=0)return!0;var n=r+e;if(n<0||n>=La.length)return!0;var o=my(),l=La.splice(r,1)[0];if(La.splice(n,0,l),w.categoryOrder=La.slice(),ma)try{Zp("categoryOrder",w.categoryOrder)}catch(t){}return hk(),wy(o),!0}(o,i)}else 0===a.indexOf("freqSlice:")?n=HT(a.substring(10),i):0===a.indexOf("distHist:")||0===a.indexOf("distDensity:")||0===a.indexOf("distEcdf:")||0===a.indexOf("distQQ:")?n=HT(a.substring(a.indexOf(":")+1),i):0===a.indexOf("likertItem:")?n=function(t,e){if(0!==String(w.graphType||"").indexOf("likert"))return!1;var r=gz();if(!Array.isArray(r)||r.length<2)return!1;for(var a=[],i=0;i<r.length;i++)ny("likertItem:"+r[i])||a.push(r[i]);var n=a.indexOf(t);if(n<0)return!1;var o=n+e;if(o<0||o>=a.length)return!0;a.splice(n,1),a.splice(o,0,t);var l=r.slice(),s=0;for(i=0;i<l.length;i++)ny("likertItem:"+l[i])||(l[i]=a[s++]);if(w.likertItemOrder=l,w.likertSort="custom",ma)try{Zp("likertItemOrder",l),Zp("likertSort","custom")}catch(t){}return hk(),!0}(a.substring(11),i):0===a.indexOf("corrVar:")&&(n=function(t,e){var r=KC(),a=r.indexOf(t);if(a<0)return!1;var i=a+e;if(i<0||i>=r.length)return!0;var n=r.splice(a,1)[0];if(r.splice(i,0,n),w.corrVarOrder=r.slice(),ma)try{Zp("corrVarOrder",w.corrVarOrder)}catch(t){}return hk(),!0}(a.substring(8),i));if(n){t.preventDefault(),t.stopImmediatePropagation(),t.stopPropagation();try{em()}catch(t){}}}}}}function QT(){var t;try{t=oA()}catch(e){t=[]}for(var e=[],r={},a=0;a<t.length;a++){var i=t[a];if(i&&i.selKey&&!r[i.selKey]){r[i.selKey]=!0;var n=[];try{var o=i.el?pA(i.el):null;o&&(n=hA(o)||[])}catch(t){}!n.length&&i.el&&(n=[i.el]);for(var l=[],s={},c=0;c<n.length;c++){var d=i.selKey;try{var f=yA(i.selKey,n[c]);f&&(d=f)}catch(t){}s[d]||(s[d]=!0,l.push({key:d}))}l.length||l.push({key:i.selKey}),e.push({name:i.name||i.selKey,insts:l})}}for(var p=Object.create(null),u=[],h=0;h<e.length;h++){for(var y=[],v=0;v<e[h].insts.length;v++){var b=e[h].insts[v].key;p[b]||(p[b]=!0,y.push(e[h].insts[v]))}y.length&&(e[h].insts=y,u.push(e[h]))}function g(t,e){var r=[],a=":"!==e.charAt(e.length-1);try{for(var i in io)if(Object.prototype.hasOwnProperty.call(io,i)&&(a?i===e:0===i.indexOf(e))){var n=io[i];if(n&&n.isConnected&&(n.textContent||"").trim().length){try{var o=n.getBBox();if(!o.width&&!o.height)continue}catch(t){continue}p["text:"+i]||(p["text:"+i]=!0,r.push({key:"text:"+i}))}}}catch(t){}return r.length?{name:t,insts:r}:null}function m(t,r){if(t){for(var a=0;a<e.length;a++)if(r(e[a].insts[0].key))return void e.splice(a+1,0,t);e.push(t)}}e=u,m(g("X tick label","xTick:"),function(t){return 0===t.indexOf("text:yTick:")}),m(g("Legend label","groupItem:"),function(t){return"legend"===t}),m(g("Legend title","groupTitle"),function(t){return"legend"===t});for(var x=/^(bars:|line|dot|xyPoint|dataPoints|distHist:|distDens|distQQ|distEcdf|freqSlice:|paretoLine|likertLevel:|likertMeanDots|corrCells|box)/,w=[],k=[],M=0;M<e.length;M++)(x.test(e[M].insts[0].key)?w:k).push(e[M]);return w.concat(k)}function XT(t,e){for(var r=0;r<t.length;r++)for(var a=0;a<t[r].insts.length;a++)if(t[r].insts[a].key===e)return{k:r,j:a};return null}function UT(t){try{var e=document.querySelector('div[data-role="gb2-a11y-live"]');if(!e)return;e.textContent="",setTimeout(function(){try{e.textContent=t}catch(t){}},60)}catch(t){}}function JT(t,e){var r=t.indexOf(":");if(r<=0)return"";var a=t.substring(r+1);return!a||a.length>24||a.indexOf(":")>=0||/[a-z][A-Z]/.test(a)||e.toLowerCase().indexOf(a.toLowerCase())>=0?"":": "+a}function YT(t){return 0===(t=String(t||"")).indexOf("text:")||0===t.indexOf("annotation:")}function $T(t,e,r,a){window.__gb2_kbNavKind=e,YT(t[e].insts[r].key)&&(a=a.replace("Left and Right move between them.","Alt with Left or Right moves between them."),a+=" Arrow keys move it; Alt with an arrow steps to another part.");try{Lc=!0}catch(t){}try{jk(t[e].insts[r].key)}catch(t){}!function(){try{Wl.focus({preventScroll:!0})}catch(t){try{Wl.focus()}catch(t){}}setTimeout(function(){try{document.activeElement!==Wl&&Wl.focus({preventScroll:!0})}catch(t){}},80)}(),window.__gb2_kbHintSaid||(a+=" Enter opens the editor, Escape steps back.",window.__gb2_kbHintSaid=!0),UT(a);try{em()}catch(t){}}function KT(t){document.activeElement===Wl&&function(t){if(!t.ctrlKey&&!t.metaKey){var e=t.key;if(!t.altKey||"ArrowRight"===e||"ArrowLeft"===e||"ArrowUp"===e||"ArrowDown"===e)if("Enter"!==e){var r="ArrowRight"===e||"ArrowLeft"===e;if(r||"ArrowDown"===e||"ArrowUp"===e||"Tab"===e){var a=QT();if(a.length){var i=md&&md.selection||[];"string"==typeof i&&(i=[i]);var n,o,l,s=1===i.length?XT(a,String(i[0])):null;if("Tab"!==e||s)if(r){var c="ArrowRight"===e?1:-1;if(s){if(1===a[s.k].insts.length)return t.preventDefault(),t.stopImmediatePropagation(),t.stopPropagation(),void UT("Only one "+a[s.k].name+(YT(a[s.k].insts[0].key)?". Tab, or Alt with Up or Down, moves to the other parts.":". Up, Down or Tab move to the other parts."));n=s.k,o=(s.j+c+a[n].insts.length)%a[n].insts.length}else n="number"==typeof window.__gb2_kbNavKind&&window.__gb2_kbNavKind>=0&&window.__gb2_kbNavKind<a.length?window.__gb2_kbNavKind:0,o=0;t.preventDefault(),t.stopImmediatePropagation(),t.stopPropagation(),$T(a,n,o,(l=a[n]).name+JT(l.insts[o].key,l.name)+(l.insts.length>1?". "+(o+1)+" of "+l.insts.length+".":"."))}else{var d="ArrowDown"===e||"Tab"===e&&!t.shiftKey?1:-1;if(s){var f=s.k+d;if("Tab"===e&&(f<0||f>=a.length))return;n=(f+a.length)%a.length}else n=d>0?0:a.length-1;o=0,t.preventDefault(),t.stopImmediatePropagation(),t.stopPropagation(),$T(a,n,o,(l=a[n]).name+JT(l.insts[0].key,l.name)+". Part "+(n+1)+" of "+a.length+"."+(l.insts.length>1?" "+l.insts.length+" of these. Left and Right move between them.":""))}}}}else{var p=QT();if(p.length){var u=md&&md.selection||[];if("string"==typeof u&&(u=[u]),1!==u.length||!XT(p,String(u[0]))){t.preventDefault(),t.stopImmediatePropagation(),t.stopPropagation();var h="number"==typeof window.__gb2_kbNavKind&&window.__gb2_kbNavKind>=0&&window.__gb2_kbNavKind<p.length?window.__gb2_kbNavKind:0,y=p[h];return void $T(p,h,0,y.name+JT(y.insts[0].key,y.name)+". Part "+(h+1)+" of "+p.length+"."+(y.insts.length>1?" "+y.insts.length+" of these. Left and Right move between them.":""))}}if(!vd)return;for(var v=vd.querySelectorAll("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])"),b=null,g=0;g<v.length;g++)if(null!==v[g].offsetParent){b=v[g];break}if(!b)return;t.preventDefault(),t.stopImmediatePropagation(),t.stopPropagation();try{b.focus({preventScroll:!0})}catch(t){try{b.focus()}catch(t){}}UT("Editor open. Tab moves through its controls; Escape returns to the chart.")}}}(t)}function ZT(t){if(!("Tab"!==t.key||t.ctrlKey||t.metaKey||t.altKey)){var e=document.activeElement;if(e&&k&&k.contains(e)){var r=function(){for(var t=k.querySelectorAll("button, input, select, textarea, a[href], [tabindex]"),e=[],r=0;r<t.length;r++){var a=t[r];a.disabled||a.tabIndex<0||(a!==Wl&&"gb2-skip-chart"!==a.getAttribute("data-role")?(null!==a.offsetParent||a.getClientRects&&a.getClientRects().length)&&e.push(a):e.push(a))}return e}(),a=r.indexOf(e);if(!(a<0)){var i=a+(t.shiftKey?-1:1);if(!(i<0||i>=r.length)){t.preventDefault(),t.stopImmediatePropagation(),t.stopPropagation();try{r[i].focus({preventScroll:!0})}catch(t){try{r[i].focus()}catch(t){}}}}}}}function tD(){try{var t=wl.querySelector('[data-role="gb2-kb-hint"]');t&&t.parentNode&&t.parentNode.removeChild(t)}catch(t){}}function eD(t){if("Escape"===t.key){var e=t.target;if((!e||"INPUT"!==e.tagName&&"TEXTAREA"!==e.tagName&&"SELECT"!==e.tagName&&!e.isContentEditable)&&Bg()){t.preventDefault(),t.stopPropagation();try{Pk()}catch(t){}}}}function rD(t){if("Backspace"===t.key||"Delete"===t.key){var e=t.target;if(!e||"INPUT"!==e.tagName&&"TEXTAREA"!==e.tagName&&"SELECT"!==e.tagName&&!e.isContentEditable){var r=window.__gb2_selectedPointKey;if(r&&"string"==typeof r){var a=r.split("::");if(a.length>=3){var i=parseInt(a[a.length-1],10),n=a.slice(1,a.length-1).join("::"),o=a[0];if(isFinite(i))return t.preventDefault(),t.stopImmediatePropagation(),t.stopPropagation(),cu(o,n,i),window.__gb2_selectedPointKey=null,void hk()}}var l=md&&md.selection?md.selection.slice():[];if(0!==l.length){for(var s=[],c=[],d=[],f=[],p=[],u=window.__gb2_lastClickedAxisPart||"line",h=0;h<l.length;h++){var y=l[h];if(0===y.indexOf("annotation:")){var v=null;try{var b=ag(y.substring(11));v=b&&b.kind}catch(t){}"line"===v||"arrow"===v||"curve"===v||"rect"===v||"ellipse"===v||"triangle"===v||"polygon"===v||"diamond"===v||"star"===v||"refLine"===v?f.push(y.substring(11)):s.push(y)}else if("text:xTitle"===y)s.push("xAxisTitle");else if("text:yTitle"===y)s.push("yAxisTitle");else if("text:chartTitle"===y)p.push("chartTitle");else if("text:groupTitle"===y)p.push("groupTitle");else if(0===y.indexOf("text:yTick:"))s.push("yTickLabel:"+y.substring(11));else if(0===y.indexOf("text:xTick:"))s.push("xTickLabel:"+y.substring(11));else if(0===y.indexOf("text:xCat:"))s.push("xCatLabel:"+y.substring(10));else if(0===y.indexOf("text:groupItem:"))s.push("groupItemLabel:"+y.substring(15));else if(0===y.indexOf("distHist:")||0===y.indexOf("distDensity:")||0===y.indexOf("distQQ:")||0===y.indexOf("distEcdf:"))s.push("distGroup:"+y.substring(y.indexOf(":")+1));else if(0===y.indexOf("freqSlice:")||0===y.indexOf("corrVar:")||0===y.indexOf("likertItem:")||"paretoLine"===y)s.push(y);else if(0===y.indexOf("xyPoint:"))d.push(y.substring(8));else if("legend"===y)s.push("legend");else if("yAxis"===y)s.push("ticks"===u?"yAxisTicks":"yAxisLine");else if("xAxis"===y)s.push("ticks"===u?"xAxisTicks":"xAxisLine");else if("errorBars"===y)s.push("errorBars");else if("dataPoints"===y)s.push("dataPoints");else if("grid"===y)s.push("grid");else if(0===y.indexOf("bars:")){var g=y.substring(5);!!Jn&&(Na?Jn.group===g:""===g||String(Jn.cat)===g)&&c.push({cat:Jn.cat,group:Jn.group})}}if(0!==s.length||0!==c.length||0!==d.length||0!==p.length||0!==f.length){t.preventDefault(),t.stopImmediatePropagation(),t.stopPropagation();for(var m=0;m<f.length;m++)try{sg(f[m])}catch(t){}for(var x=0;x<s.length;x++)oy(s[x]);for(var k=0;k<c.length;k++)ay(c[k].cat,c[k].group);if(d.length>0){for(var M=Array.isArray(w.xyHiddenGroups)?w.xyHiddenGroups.slice():[],S=0;S<d.length;S++)M.indexOf(d[S])<0&&M.push(d[S]);if(w.xyHiddenGroups=M,ma)try{Zp("xyHiddenGroups",M)}catch(t){}}for(var A=0;A<p.length;A++){var F=p[A];if("chartTitle"===F){if(w.chartTitle="",ma)try{Zp("chartTitle","")}catch(t){}}else if("groupTitle"===F&&(w.groupTitle="",w.groupTitleOverride=!0,ma)){try{Zp("groupTitle","")}catch(t){}try{Zp("groupTitleOverride",!0)}catch(t){}}}if(s.length>0&&ma)try{Zp("hiddenElements",w.hiddenElements)}catch(t){}if(c.length>0&&ma)try{Zp("hiddenBars",w.hiddenBars)}catch(t){}if(s.length>0||c.length>0||d.length>0||p.length>0){if("function"==typeof window.__gb2_updateVisBtnIcon)try{window.__gb2_updateVisBtnIcon()}catch(t){}Wy();try{jk(null)}catch(t){}}}}}}}function aD(){if(!lp){lp=!0;var t=function(){lp=!1;try{dT()}catch(t){}try{Tk()}catch(t){}};"function"==typeof requestAnimationFrame?requestAnimationFrame(t):setTimeout(t,16)}}function iD(t){return(t.getAttribute("data-bar-cat")||"")+""+(t.getAttribute("data-bar-group")||"")}function nD(t){var e=t.getBBox(),r={x:e.x,y:e.y,w:e.width,h:e.height},a=t.getAttribute("transform");if(a){a=a.trim();var i=/^matrix\(\s*([-\d.eE]+)[ ,]+[-\d.eE]+[ ,]+[-\d.eE]+[ ,]+([-\d.eE]+)[ ,]+([-\d.eE]+)[ ,]+([-\d.eE]+)\s*\)$/.exec(a),n=/^translate\(\s*([-\d.eE]+)(?:[ ,]+([-\d.eE]+))?\s*\)/.exec(a);i?r={x:+i[1]*r.x+ +i[3],y:+i[2]*r.y+ +i[4],w:+i[1]*r.w,h:+i[2]*r.h}:n&&(r={x:r.x+ +n[1],y:r.y+ +(n[2]||0),w:r.w,h:r.h})}return r}function oD(t){if("string"!=typeof t||0===t.length)return null;var e=[],r=t.replace(/-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g,function(t){return e.push(parseFloat(t)),"@"});return e.length?{skel:r,nums:e}:null}function lD(){try{if(window.__gb2_statMorph=null,window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;if(!Wl)return;var t={at:Date.now(),bars:{},ebs:{},mks:null,pts:null,lbls:null,lines:[],axis:null,grid:null},e=Wl.querySelectorAll("[data-bar-cat]:not([data-role])");if(e.length>300)return;for(var r=0;r<e.length;r++)try{t.bars[iD(e[r])]=nD(e[r])}catch(p){}for(var a=Wl.querySelectorAll('[data-role="error-bar"]'),i=0;i<a.length;i++){for(var n=a[i].querySelectorAll("line"),o=[],l=0;l<n.length;l++)o.push([+n[l].getAttribute("x1")||0,+n[l].getAttribute("y1")||0,+n[l].getAttribute("x2")||0,+n[l].getAttribute("y2")||0]);t.ebs[iD(a[i])]={attrs:o,clone:a[i].cloneNode(!0)}}function s(t,e){var r=Wl.querySelectorAll(t),a=[];if(!r.length||r.length>(e||400))return null;for(var i=0;i<r.length;i++)try{var n=nD(r[i]);a.push([n.x+n.w/2,n.y+n.h/2])}catch(t){a.push(null)}return a}t.mks=s('[data-role="line-marker"]',400),t.pts=s('[data-role="data-point"]',400),t.lbls=s('[data-role="bar-value-label"]',200);var c=Wl.querySelectorAll('[data-role="line-series"], [data-role="line-series-hit"]');if(c.length<=48)for(var d=0;d<c.length;d++){var f=c[d].getAttribute("data-role")||"";t.lines.push({role:f,g:c[d].getAttribute("data-bar-group")||"",d:c[d].getAttribute("d")||"",clone:"line-series"===f?c[d].cloneNode(!0):null})}try{t.axis=ec?ec.cloneNode(!0):null}catch(u){}try{t.grid=ac?ac.cloneNode(!0):null}catch(h){}window.__gb2_statMorph=t}catch(y){try{window.__gb2_statMorph=null}catch(v){}}}},engineBuild:"ed6b64d068dcbaec6cf88ea212349508",xmlSafeText:dt,prepareSvgForExport:xt,exportSafePaints:ht,exportFlattenPatterns:pt}}("undefined"!=typeof window?window:this);
 //# sourceURL=graphbuilder2.min.c4b90a4770.js
 </script>
-<script src="lib/ps-tours.3db702aa33.js"></script>
-<script src="lib/ps-shell.b24ca7d698.js"></script>
-<script src="lib/studio-editor.c947c3e0a9.js"></script>
+<script src="lib/ps-tours.013e499fb6.js"></script>
+<script src="lib/ps-shell.73c01075bb.js"></script>
+<script src="lib/studio-editor.198ff0152d.js"></script>
 <script src="lib/studio-statistics.c1667d524a.js"></script>
-<script src="lib/studio-guides.2ca0750a06.js"></script>
-<script src="lib/studio-workspace.efef826945.js"></script>
+<script src="lib/studio-guides.e2839eb34a.js"></script>
+<script src="lib/studio-workspace.8a4edac227.js"></script>
 </body>
 </html>

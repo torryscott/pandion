@@ -140,6 +140,20 @@ function pairsSection(pane){
  const info=[both?'':tests[0],adjusted?method:'Unadjusted','α = '+alpha].filter(Boolean).join('  ·  ')
  return {rows,headers,left:both?2:1,info,interactive:true,help:[!paired?'Sample sizes follow the comparison order.':'',anyCI?'Intervals describe effect sizes.':'',adjusted?'The adjustment applies to p values.':'','Bold p values meet the selected threshold.'].filter(Boolean).join(' ')}
 }
+function scoreNote(text){
+ return text.includes('(R)')?text.replace('per-level columns are the percent choosing each response',
+  'percentages show scores after any reversal'):text
+}
+function scoredRow(row,headers){
+ if(!Array.isArray(row.levels)||row.responses)return row
+ const recorded=row.levels.filter(v=>v!=null)
+ if(recorded.length<2)return row
+ const scores=[...recorded].reverse()
+ let j=0
+ if(!row.levels.every((v,i)=>v==null||clean(scores[j++]+' %')===headers[i]))return row
+ j=0
+ return {...row,responses:row.levels,levels:row.levels.map(v=>v==null?null:scores[j++])}
+}
 function simpleTable(table,part,live=false){
  const trs=Array.from(table.rows)
  if(trs.length<2)return
@@ -164,9 +178,14 @@ function simpleTable(table,part,live=false){
     }catch{}
    }
    if(part==='means'&&row.targets){
-    row.levels=Array.from(tr.cells,cell=>cell.querySelector('[data-lk-pct]')?.getAttribute('data-level')??null)
+    row.levels=Array.from(tr.cells,cell=>{
+     const el=cell.querySelector('[data-lk-pct]')
+     if(!el)return null
+     if(live)el.dataset.recorded??=el.dataset.level
+     return el.dataset.recorded??el.dataset.level??null
+    })
    }
-   rows.push(row)
+   rows.push(part==='means'?scoredRow(row,headers):row)
   }
  }
  if(!rows.length)return
@@ -200,7 +219,7 @@ function gather(c){
    }
    for(let text of notesHere){
     text=text.replace(/^In effect:\s*/,'').replace(/^Same math as the bracket omnibus, over the visible chart\./,'Repeated-measures ANOVA.').replace('with a missing occasion','without an included measurement at every occasion')
-    notes.push([name,text])
+    notes.push([name,part==='means'?scoreNote(text):text])
    }
    const tables=all('table',pane)
    for(const [i,table] of tables.entries()){
@@ -210,6 +229,15 @@ function gather(c){
     if(!result)result=simpleTable(table,part)
     if(!result)continue
     let title=name
+    if(part==='means'&&result.rows?.some(r=>r.responses))
+     result.help='For items marked (R), the percentages and mean use reversed scores. Recorded answers are unchanged.'
+    if(part==='alpha'){
+     const warning=$('[data-role=st-alpha-neg]',pane)
+     if(warning){
+      const items=clean(warning.textContent).replace(/^Heads up:\s*/,'').split(/ runs? against the other items/)[0]
+      result.help='Check scoring direction. '+(items.length<=260?items:'One or more items')+' — negative correlation with the other items combined. Check the item wording before interpreting α.'
+     }
+    }
     if(c.module==='corrplotbuilder')title=i?'Correlations':'Matrix summary'
     if(c.module==='xyplotbuilder')title='Relationships'
     if(part==='omnibus'){
@@ -261,7 +289,7 @@ function gather(c){
    if(!noteGroups.has(key))noteGroups.set(key,[])
    noteGroups.get(key).push(value)
   }
-  return {facts,notes:[...noteGroups].map(([key,values])=>[key,unique(values).join(' ')]),parts,problem:!parts.length?(stats?'This analysis has no reportable tables yet.':'Statistics are unavailable for this chart.') : null}
+  return {facts,scope:input.payload.studioScope,notes:[...noteGroups].map(([key,values])=>[key,unique(values).join(' ')]),parts,problem:!parts.length?(stats?'This analysis has no reportable tables yet.':'Statistics are unavailable for this chart.') : null}
  }finally{frame.remove()}
 }
 // Keep identifiers on the saved rows. A chart, display order or dataset
@@ -343,7 +371,7 @@ function saveTargets(module,payload,parts){
 // Only capture() reads the calculation engine. All subsequent reads use the
 // stored, detached table model plus the Notebook's original kept image.
 function capture(chart){
- const {facts,notes,parts,problem}=gather(chart)
+ const {facts,notes,parts,problem,scope}=gather(chart)
  if(problem||!parts?.some(p=>p.rows?.length))return null
  const title=titleFor(chart),data=app().project.table
  const keepFacts=['Rows','Analysis','Excluded by hand','Filter']
@@ -351,15 +379,16 @@ function capture(chart){
  const details=[['Source chart',chart.name+' · '+(info.Analysis||title)]]
  if(data?.name)details.push(['Data',data.name])
  const roles=chart.roles?.[chart.module]||{}
- const vars=unique(Object.values(roles).flat().filter(x=>typeof x==='string'&&data?.columns?.[x]))
+ const vars=scope?.columns||unique(Object.values(roles).flat().filter(x=>typeof x==='string'&&data?.columns?.[x]))
  if(vars.length)details.push(['Variables',vars.join(' · ')])
  // Record the excluded positions in the original row order, without values.
  if(data&&info['Excluded by hand']){
   const loc=[]
-  const rows=Object.keys(data.excludedRows||{}).length?data.caseIds?.flatMap((id,i)=>data.excludedRows[id]?[i+1]:[]):[]
+  const rows=Object.keys(data.excludedRows||{}).length?data.caseIds?.flatMap((id,i)=>data.excludedRows[id]&&!data.filterMask?.[i]?[i+1]:[]):[]
   if(rows?.length)loc.push('Whole rows '+rows.join(', '))
   for(const [column,cells] of Object.entries(data.excluded||{})){
-   const pos=Object.keys(cells).filter(i=>cells[i]&&!data.excludedRows?.[data.caseIds?.[i]]).map(i=>Number(i)+1).filter(Number.isFinite)
+   if(!vars.includes(column))continue
+   const pos=Object.keys(cells).filter(i=>cells[i]&&!data.filterMask?.[i]&&!data.excludedRows?.[data.caseIds?.[i]]).map(i=>Number(i)+1).filter(Number.isFinite)
    if(pos.length)loc.push(column+' · '+(pos.length===1?'row ':'rows ')+pos.join(', '))
   }
   if(loc.length)details.push(['Positions at capture',loc.join('  /  ')])
@@ -372,6 +401,8 @@ function snapshot(pin){
  if(!s||s.version!==1||typeof s.title!=='string'||!s.facts||!Array.isArray(s.notes)||!Array.isArray(s.parts))return null
  if(!s.notes.every(x=>Array.isArray(x)&&x.length===2))return null
  if(!s.parts.every(t=>t&&typeof t.title==='string'&&(typeof t.notice==='string'||(Array.isArray(t.headers)&&Array.isArray(t.rows)&&t.rows.every(r=>r&&Array.isArray(r.cells)&&(!r.choice||Array.isArray(r.choice.lines)&&Array.isArray(r.choice.why)&&typeof r.choice.n==='string'))))))return null
+ if(s.module==='likertplotbuilder')return {...s,parts:s.parts.map(t=>t.key==='means0'&&t.rows&&t.headers?
+  {...t,rows:t.rows.map(r=>scoredRow(r,t.headers))}:t)}
  return s
 }
 function finding(pin){return typeof pin.momText==='string'&&!!pin.momText.trim()}
@@ -475,7 +506,7 @@ function preview(chart){
  try{return ctx.host.__gb2_serializeSvg?.()}finally{ctx.frame.remove()}
 }
 const manageExport=()=>current
-window.NR={get active(){return manageExport()},capture,preview,save:saveReport,figures:exportFigures,
+window.NR={get active(){return manageExport()},capture,sampleLine,preview,save:saveReport,figures:exportFigures,
  visit(id){
   if(!mounted||!current||every||!rendered||stream!==native)return false
   const page=blocks.find(m=>m.pin.id===id&&m.art.isConnected&&m.host)
@@ -893,7 +924,7 @@ const pageView=(()=>{
   for(const r of parts){
    if(hidden(r))continue
    const t=r.part
-   blockSection(m,r.off.size?{...t,filtered:true,rows:t.rows.filter((row,i)=>!r.off.has(i))}:t)
+   blockSection(m,r.off.size?{...t,filtered:true,totalRows:t.rows.length,rows:t.rows.filter((row,i)=>!r.off.has(i))}:t)
   }
  }
  function hiddenRows(m){
@@ -1101,10 +1132,46 @@ function pick(m,r,tr,mark){
 }
 
 
+function subsetNote(key,n,total){
+ return n+' of '+total+(/^pairs/.test(key)
+   ?' comparisons shown. Original p values and adjustment settings retained.'
+   :' rows shown. Values come from the complete saved analysis.')
+}
+function sampleLine(saved){
+ if(!saved)return ''
+ const f=saved.facts||{}
+ const notes=Array.isArray(saved.notes)?saved.notes:[]
+ const note=name=>clean(notes.find(pair=>pair?.[0]===name)?.[1])
+ const rows=clean(f.Rows),filtered=/^(\d+ of \d+)\b/.exec(rows)
+ const missing=note('Missing data')
+ const excluded=clean(f['Excluded by hand'])||note('Excluded by hand')
+ const complete=/^(\d+) of (\d+) cases not shown \(missing values\)$/.exec(missing)
+ const parts=[]
+ if(filtered)parts.push(filtered[1]+' rows after filtering')
+ else if(/^\d+$/.test(rows))parts.push(plural(+rows,'row')+(f.Filter?' after filtering':''))
+ else if(f.Filter)parts.push('Filter applied')
+ if(note('Filter not applied'))parts.push('Some filters did not run')
+ if(complete&&complete[2]===rows&&+complete[1]<=+rows&&!excluded){
+  parts[0]=(+rows-complete[1])+' of '+rows+' used'+(f.Filter?' after filtering':'')
+  parts.push(complete[1]+' missing')
+ }else if(missing)parts.push(missing)
+ if(excluded&&!missing.includes(excluded+' excluded by hand'))parts.push(excluded+' excluded by hand')
+ const bars=note('Error bars'),method=note('Error-bar method')
+ if(bars)parts.push('Error bars · '+bars+(method?' ('+method+')':''))
+ return parts.join(' · ')
+}
+function reportLine(m){
+ const date=readableDate(m.pin.findingFrom?.at||m.pin.at)
+ return [date&&'Kept '+date,sampleLine(m.saved)||clean(m.pin.sampleLine)].filter(Boolean).join(' · ')
+}
+
 function copyRows(m,t,b){
  const grouped=t.rows.some(r=>r.group)
  const rows=[grouped?['Section',...t.headers]:t.headers,...t.rows.map(r=>grouped?[r.group||'',...r.cells]:r.cells)]
  const safe=v=>{const s=clean(v);return /^[=+@-]/.test(s)&&!Number.isFinite(+s)?"'"+s:s}
+ const count=t.filtered?subsetNote(t.key,t.rows.length,t.totalRows):plural(t.rows.length,'row')
+ const context=unique([m.title,m.saved?.title,t.title,count]).join(' · ')
+ rows.push([context])
  if(t.info)rows.push([t.info])
  if(t.help)rows.push([t.help])
  copyText(rows.map(r=>r.map(safe).join('\t')).join('\n'),b)
@@ -1541,7 +1608,7 @@ const links=(()=>{
   if(!v)return
   const part=segmentRef(v)
   const b=btn(cell.textContent,null,()=>chosen?.tr===ref.tr&&chosen.mark===v?closeRow():choose(ref.m,ref.r,ref.tr,v),'lk-share')
-  b.setAttribute('aria-label',ref.title+', response '+v.level+', '+cell.textContent+'%')
+  b.setAttribute('aria-label',ref.title+(ref.r.responses?', score ':', response ')+v.level+', '+cell.textContent+'%')
   cell.replaceChildren(b)
   listen(b,part)
   b.addEventListener('pointermove',e=>e.stopPropagation())
@@ -1640,11 +1707,11 @@ const links=(()=>{
   }else if(type==='item'){
    const part=mark&&segmentRef(mark)
    if(part){
-    box.append(div('lk-share-detail',span('Response '+part.level),node('strong','',c[part.index]+'%')))
+    box.append(div('lk-share-detail',span((ref.r.responses?'Score ':'Response ')+part.level),node('strong','',c[part.index]+'%')))
    }
    metrics('Mean','N')
    line('95% CI for the mean',value('95% CI'))
-   if(part)note('The percentage describes this response. The mean uses all responses to the item.')
+   if(part)note((ref.r.responses?'Original response '+ref.r.responses[part.index]+' corresponds to score '+part.level+'.':'The percentage describes this response.')+' The mean uses all responses to the item.')
   }else if(type==='counts'){
    metrics('Count',['Share of panel',value('% of panel')+'%'])
    if(value('Cumulative %')&&value('Cumulative %')!=='—')line('Cumulative share',value('Cumulative %')+'%')
@@ -1694,7 +1761,7 @@ const links=(()=>{
    target.dataset.mark=mark.kind
    target.setAttribute('role','button')
    target.setAttribute('tabindex',points.length?'-1':'0')
-   target.setAttribute('aria-label',mark.title+(mark.level==null?'':', response '+mark.level)+'. Show '+ref.t.title)
+   target.setAttribute('aria-label',mark.title+(mark.level==null?'':(ref.r.responses?', score ':', response ')+mark.level)+'. Show '+ref.t.title)
    hit.append(target)
    const focusRef=mark.kind==='segment'?segmentRef(mark)||ref:ref
    if(!seen.has(focusRef)){points.push(target);seen.add(focusRef)}
@@ -2075,19 +2142,15 @@ const samples=(()=>{
    keys=cols=items.slice()
    level=ref.level
    const part=level!=null
-   if(part){
-    const rev=d.likertReverseItems
-    const spec=JSON.parse(d.chartSpec||'{}')
-    if([rev,spec.likertReverseItems,d.likertAlpha?.scoredReversed].some(x=>x!=null&&[x].flat().includes(item)))return
-   }
+   const originalLevel=r.responses?.[ref.index]??level
    const itemN=count(r.cells[1])
-   expected=alpha?count(r.cells[2]):part?d.likertCells.find(c=>c.item===item&&String(c.level)===level)?.n:itemN
+   expected=alpha?count(r.cells[2]):part?d.likertCells.find(c=>c.item===item&&String(c.level)===originalLevel)?.n:itemN
    let total=0
    allrows(i=>{
     const values=items.map(k=>raw[k][i])
     if(!values.every(usable))return
     total++
-    if(part&&String(values[0])!==level)return
+    if(part&&String(values[0])!==originalLevel)return
     put(i,values,alpha?'Complete responses':String(values[0]))
    })
    if(!alpha&&total!==itemN)return
@@ -2096,7 +2159,7 @@ const samples=(()=>{
    if(!alpha&&kind==='strip')measure=item
    if(!alpha&&d.likertLevels?.length)tags.sort((x,y)=>d.likertLevels.indexOf(x)-d.likertLevels.indexOf(y))
    rule=alpha?'Reliability uses rows with an answer for every item. The table shows original responses.':
-    part?'Response '+level+' accounts for '+expected+' of '+total+' answers. The item mean uses all '+total+' answers.':
+    part?(r.responses?'Score '+level+' (original response '+originalLevel+')':'Response '+level)+' accounts for '+expected+' of '+total+' answers. The item mean uses all '+total+' answers.':
      'Each dot represents one answer to this item. Values are shown as recorded in Data.'
    if(part)denom=total
   }else{
@@ -2776,7 +2839,7 @@ const samples=(()=>{
    if(tile){add(null,'In tile',marks[0].count);title='All points · relationship'}
    add(2);add('p');add('N');if(!tile)add('95% CI')
   }else if(type==='item'){
-   if(ref.level!=null)pct(ref.index,'Response '+ref.level)
+   if(ref.level!=null)pct(ref.index,(r.responses?'Score ':'Response ')+ref.level)
    add('Mean');add('N');add('95% CI')
   }else if(type==='pair'){
    if(r.choice){
@@ -2903,6 +2966,14 @@ const samples=(()=>{
       if(!part)continue
       const cell=tr.cells[part.index]
       if(!cell||ref.segments.has(part.index))continue
+      if(r.responses){
+       const target=cell.querySelector('[data-lk-pct]')
+       if(target)target.dataset.level=part.level
+       if(!cell.dataset.studioScored){
+        cell.dataset.studioScored='1'
+        cell.addEventListener('mouseenter',e=>e.stopPropagation(),true)
+       }
+      }
       ref.segments.set(part.index,cell)
       m.byEl.set(cell,part)
       cell.classList.add('lv-response')
@@ -3003,6 +3074,7 @@ const samples=(()=>{
    if(type==='normality')return 'Shapiro–Wilk tests how well a normal distribution fits. A small p-value is evidence of a departure. A large one does not establish normality.'
    if(type==='bin')return cell('Count')+' observations fall in this interval. Cumulative percentage includes this bin and the lower bins.'
    if(type==='item'){
+    if(ref.level!=null&&ref.r.responses)return cell(ref.index)+'% scored '+ref.level+' after reverse scoring. Their original response was '+ref.r.responses[ref.index]+'. This share uses '+n+' answers.'
     if(ref.level!=null)return cell(ref.index)+'% chose response '+ref.level+'. This percentage uses the '+n+' people who answered this item.'
     return 'The mean uses the response codes of '+n+' people. Check the response shares for disagreement that an average can hide.'
    }
@@ -3041,7 +3113,7 @@ const samples=(()=>{
      const piece=btn(l+' · '+pct+'%',null,()=>{
       const child=ref.m.byEl.get(td)
       if(child)selectRow(child)
-     },'ap-segment','Response '+l+', '+pct+' percent')
+     },'ap-segment',(r.responses?'Score ':'Response ')+l+', '+pct+' percent')
      piece.style.setProperty('--ap-pct',pct+'%')
      piece.setAttribute('aria-pressed',String(ref.index===i))
      parts.append(piece)
@@ -3145,6 +3217,22 @@ const samples=(()=>{
   if(lastChart!==c)mode=false
   lastChart=c
   const pane=all('[data-st-pane]',body).find(visible)||body
+  const chip=$('[data-role=gb2-crumb-chip]',host),scope=props.data.studioScope
+  const missing=scope?.missing?.match(/^\d+ of \d+ /)
+  if(chip&&scope&&(scope.filtered||scope.excluded||missing)){
+   const label=scope.filtered?(scope.excluded?'Filtered · exclusions':'Filtered'):scope.excluded?'Exclusions applied':'Missing values'
+   if(chip.textContent!==label)chip.textContent=label
+   const tip=[missing?scope.missing:'',scope.filtered?'An active filter limits the rows in this analysis.':'',
+              scope.excluded?scope.excluded+' excluded by hand in this analysis.':'',
+              ['pairs','omnibus'].includes(pane.dataset.stPane)?'Hidden bars are also left out.':''].filter(Boolean).join(' ')
+   if(chip.title!==tip)chip.title=tip
+  }
+  if(pane.dataset.stPane==='means'&&c.module==='likertplotbuilder'){
+   for(const note of all('[data-st-note]',pane)){
+    const text=scoreNote(note.textContent)
+    if(text!==note.textContent)note.textContent=text
+   }
+  }
   const tokens=[c,props,svg,pane,host,$('table',pane),$('tr:nth-child(2)',pane),$('.ls-row,.ls-effect,.rp-data',pane),$('.ls-root',pane),$('tr[data-link]',body),svg.width.baseVal.value,svg.height.baseVal.value]
   if(stamp&&stamp.every((v,i)=>v===tokens[i])&&(!live||live.layer?.isConnected)){
    if(live)align(live)
@@ -3370,6 +3458,14 @@ function makeSheets(items,opt,stage){
  const style='--pw:'+w+'px;--ph:'+h+'px;--pm:'+gap+'px;--pic:'+Math.floor(Math.min(410,usable*.475))+'px'
  const sheets=[]
  let body,sheet,entry,bad=false
+ // Include the sample details even in a statistics-only document.
+ const firstItem=new Map()
+ for(const it of items)if(it.on&&!firstItem.has(it.m))firstItem.set(it.m,it)
+ function source(item,box){
+  if(item!==firstItem.get(item.m))return
+  const info=reportLine(item.m)
+  if(info)box.append(node('p','pr-source',info))
+ }
  stage.replaceChildren()
  const overflow=()=>body.scrollHeight>body.clientHeight||body.scrollWidth>body.clientWidth+1
  function fresh(m){
@@ -3383,10 +3479,13 @@ function makeSheets(items,opt,stage){
   entry=m
  }
  function caption(item,again){
-  const cap=div('pr-cap')
-  if(opt.numbered)cap.append(node('strong','',item.number+'. '))
-  cap.append(span(item.caption.trim()||item.base))
-  if(again)cap.append(node('em','','(continued)'))
+  const cap=node(item.kind==='figure'?'figcaption':'caption','pr-cap')
+  const head=node('h2')
+  if(opt.numbered)head.append(node('strong','',item.number+'. '))
+  head.append(span(item.caption.trim()||item.base))
+  if(again)head.append(node('em','','(continued)'))
+  cap.append(head)
+  if(!again)source(item,cap)
   return cap
  }
  function place(item,box){
@@ -3405,7 +3504,8 @@ function makeSheets(items,opt,stage){
  }
  function imageItem(item){
   const img=node('img')
-  img.alt=item.caption.trim()||item.base
+  const pin=item.m.pin
+  img.alt=clean(pin.srcAlt)||clean(pin.srcDesc)||item.caption.trim()||item.base
   img.src=item.image
   const box=node('figure','pr-fig')
   const next=items.slice(items.indexOf(item)+1).find(it=>it.on&&it.m===item.m)
@@ -3420,13 +3520,13 @@ function makeSheets(items,opt,stage){
   let box,table,tbody,previous,lastGroup,first=true,n=0
   function start(){
    previous=body.childElementCount
-   box=div('pr-block',caption(item,!first));box.dataset.out=item.id
+   box=div('pr-block');box.dataset.out=item.id
+   const cap=caption(item,!first)
    const context=[t.info]
-   if(fewer)context.push(rows.length+' of '+item.rows.length+(/^pairs/.test(item.key)
-     ?' comparisons shown. Original p values and adjustment settings retained.'
-     :' rows shown. Values come from the complete saved analysis.'))
-   if(context.some(Boolean))box.append(node('p','pr-sub',context.filter(Boolean).join('   ·   ')))
+   if(fewer)context.push(subsetNote(item.key,rows.length,item.rows.length))
+   if(context.some(Boolean))cap.append(node('p','pr-sub',context.filter(Boolean).join('   ·   ')))
    table=node('table',t.headers.length>=9?'pr-compact':'')
+   table.append(cap)
    const head=table.createTHead().insertRow()
    t.headers.forEach((v,i)=>{
     const th=node('th',i<t.left?'pr-left':'',v)
@@ -3474,23 +3574,36 @@ function makeSheets(items,opt,stage){
   }
  }
  function textItem(item){
-  const text=item.text
-  let box,para,old='',again=false
-  const start=()=>{
-   box=div('pr-block',node('h3','',item.label+(again?' (continued)':'')))
-   box.dataset.out=item.id;para=node('p','pr-text');box.append(para);body.append(box)
-  }
-  start()
-  for(const word of text.match(/\s+|\S{1,72}/gu)||[]){
-   para.textContent=old+word
-   if(overflow()){
-    if(!old.trim())box.remove()
-    else {para.textContent=old.trimEnd();again=true}
-    fresh(item.m);start();old=word.trimStart();para.textContent=old
-    if(overflow())bad=true
-   }else old+=word
+  // Try the full text once. If it spills, bisect at word boundaries.
+  // Bound even unbroken strings and long runs of whitespace.
+  const tokens=item.text.match(/(?:\r\n|[^\S\r\n]{1,64}|[\r\n]|\S{1,64})/gu)||[]
+  let offset=0
+  while(offset<tokens.length){
+   const again=offset>0
+   const box=div('pr-block',node('h2','',item.label+(again?' (continued)':'')))
+   if(!again)source(item,box)
+   box.dataset.out=item.id
+   const para=node('p','pr-text')
+   const previous=body.childElementCount
+   box.append(para);body.append(box)
+   const put=end=>{para.textContent=tokens.slice(offset,end).join('')}
+   put(tokens.length)
+   if(!overflow())return
+   let lo=offset,hi=tokens.length
+   while(hi-lo>1){
+    const mid=Math.floor((lo+hi)/2)
+    put(mid)
+    if(overflow())hi=mid
+    else lo=mid
+   }
+   put(lo)
+   if(previous&&!para.textContent.trim())box.remove()
+   else if(lo===offset){bad=true;return}
+   else offset=lo
+   fresh(item.m)
   }
  }
+
  for(const item of items){
   if(!item.on)continue
   if(item.m!==entry||item.newPage&&body.childElementCount)fresh(item.m)
@@ -3626,6 +3739,8 @@ const studioPrint=(()=>{
   const left=node('aside','pp-left'),right=node('aside','pp-right'),center=div('pp-center')
   left.setAttribute('aria-label','Report contents');right.setAttribute('aria-label','Report settings')
   const stage=div('pp-stage');stage.setAttribute('aria-hidden','true')
+  const measure=div('pr-measure')
+  stage.attachShadow({mode:'open'}).append(node('style','',$('#pp-paper').textContent),measure)
   const status=div('pp-feedback');status.setAttribute('role','status');status.hidden=true
   function toast(msg){
    status.textContent=msg;status.hidden=false
@@ -3994,7 +4109,7 @@ const studioPrint=(()=>{
   }
   function compose(focus){
    const oldScroll=wrap.scrollTop
-   built=makeSheets(items,opt,stage)
+   built=makeSheets(items,opt,measure)
    const invalid=!built.sheets.length||built.bad
    html.disabled=print.disabled=invalid
    wrap.replaceChildren()
@@ -4020,6 +4135,20 @@ const studioPrint=(()=>{
    doc.head.append(style)
    for(const p of built.sheets){
     const el=p.cloneNode(true)
+    if(p===built.sheets[0]){
+     const title=$('.pr-head span',el)
+     title.replaceWith(node('h1','',title.textContent))
+    }
+    // The original finding is part of the image. Give it a selectable text
+    // equivalent on screen unless the same text already has its own block.
+    for(const fig of all('figure[data-out]',el)){
+     const it=items.find(x=>x.id===fig.dataset.out)
+     if(!it?.m.isFinding||items.some(x=>x.on&&x.m===it.m&&x.kind==='finding'))continue
+     const details=node('details','pr-transcript')
+     details.open=true
+     details.append(node('summary','','Finding text'),node('p','pr-text',it.m.pin.momText))
+     $('figcaption',fig).append(details)
+    }
     el.style.removeProperty('transform')
     for(const x of all('[data-out]',el)){x.removeAttribute('data-out');x.classList.remove('pp-chosen')}
     doc.body.append(el)

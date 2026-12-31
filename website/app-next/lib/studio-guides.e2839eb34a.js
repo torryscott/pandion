@@ -12953,7 +12953,7 @@ function countsLesson(m,c,body){
   body.append(paragraph(cov.count+' of '+cov.any+' cases have included values at every occasion.'+(pa?' For '+pa.a.cat+' and '+pa.b.cat+', '+pa.n+' have both measurements.':'')))
   if(pa)body.append(button('inline','Compare these two occasions in Descriptives',()=>jump(m,[pa.a,pa.b]),'See both in Statistics',icon('arrow')))
  }
- for(const [k,v] of m.facts)if(['Missing data','Filter','Excluded by hand','Filter not applied'].includes(k))body.append(divNote((k==='Excluded by hand'?'Dataset exclusions':k)+' · '+v))
+ for(const [k,v] of m.facts)if(['Missing data','Filter','Excluded by hand','Filter not applied'].includes(k))body.append(divNote((k==='Excluded by hand'?'Chart exclusions':k)+' · '+v))
 }
 function reasons(m,c){
  const per=coverageIf(m,c)
@@ -13297,31 +13297,37 @@ const analysisGuide=(()=>{
  }
  function survey(m){
   const d=m.d,A=d.likertAlpha,levels=d.likertLevels||[],codes=d.likertCodes||[]
+  const spec=typeof d.chartSpec==='string'&&d.chartSpec?JSON.parse(d.chartSpec):{}
+  const reversed=new Set([A?.scoredReversed??spec.likertReverseItems??d.likertReverseItems].flat().map(String))
+  const limits=d.likertContinuous?A?.reflectRange:codes.length?[codes[0],codes.at(-1)]:[1,levels.length]
   const cards=[]
   for(const row of d.likertMeans||[]){
-   const {item,n,mean}=row
+   const {item,n}=row
+   const flip=reversed.has(String(item))&&limits?.length===2
+   const mean=flip&&num(row.mean)?limits[0]+limits[1]-row.mean:row.mean
    if(!n||!num(mean))continue
    const cells=d.likertCells.filter(x=>x.item===item),counts=levels.map(l=>cells.find(x=>String(x.level)===String(l))?.n||0)
+   if(flip)counts.reverse()
    const discrete=levels.length>0&&!d.likertContinuous&&sum(counts)===n
    const total=sum(counts.map((nr,i)=>nr*codes[i]))
    const numeric=discrete&&codes.length===levels.length&&codes.every(num)&&Math.abs(total/n-mean)<1e-6
    const corr=A?.itemRest?.find(v=>v.item===item)?.r
-   const c={key:key('lk:'+item,''),name:pretty(item),part:'means',hint:n+' answers',color:teal,
+   const c={key:key('lk:'+item,''),name:pretty(item)+(flip?' (R)':''),flip,part:'means',hint:n+' answers',color:teal,
     levels:discrete?levels.map(String):[],initial:discrete?counts.indexOf(Math.max(...counts)):0}
    c.detail=(j=c.initial)=>{
     const count=counts[j],v=levels[j]
-    const share=discrete?['Response '+v,percent(count,n),'This share uses only the people who answered this item.',count+' ÷ '+n+' × 100 ≈ '+percent(count,n)]:
+    const share=discrete?[(flip?'Score ':'Response ')+v,percent(count,n),flip?'Original response '+levels[levels.length-1-j]+' becomes score '+v+' after reverse scoring.':'This share uses only the people who answered this item.',count+' ÷ '+n+' × 100 ≈ '+percent(count,n)]:
     ['Responses',n,'This is the number of recorded answers for this item.']
-    return {chart:discrete?columns(counts,levels,j,{caption:'Responses by level'}):null,
-     hint:discrete?'Level '+v+' · '+count+' of '+n:n+' answers',
-     rows:[share,['Mean score',fmt(mean),'The mean treats successive score units as equal steps. Check the response distribution too.',numeric?short(total)+' score points ÷ '+n+' ≈ '+fmt(mean):'Add the scores and divide by '+n+'.'],
+    return {chart:discrete?columns(counts,levels,j,{caption:flip?'Responses by score':'Responses by level'}):null,
+     hint:discrete?(flip?'Score ':'Level ')+v+' · '+count+' of '+n:n+' answers',
+     rows:[share,['Mean score',fmt(mean),(flip?'This item is reverse-scored. ':'')+'The mean treats successive score units as equal steps. Check the response distribution too.',numeric?short(total)+' score points ÷ '+n+' ≈ '+fmt(mean):'Add the scores and divide by '+n+'.'],
       num(corr)?['Item–rest correlation',fmt(corr),corr<0?'Higher scores here tend to go with lower scores on the remaining items. Check the wording and scoring direction.':'This compares scores on this item with the total of the remaining items. It is one check on consistency.',A.n+' complete responses across '+A.k+' items.']:
        ['Missing answers','By item','The number answering each item can differ from the number completing the entire survey.']]}
    }
    c.quiz=quiz('Can two items with the same mean have different response patterns?',['Yes','No'],0,'An average can hide a split between the two ends of the scale. Look at each response share.')
    if(numeric&&codes.length>1&&codes.length<25)c.lab=()=>trial('From responses to scores',[
-    ['Read the counts',z=>z.append(columns(counts,levels,c.initial,{caption:'Responses by level'}),paragraph(n+' people answered this item. The bars show how many chose each response.'))],
-    ['Weight each score by its count',z=>z.append(paragraph('Multiply each score by the number who chose it, add the products and divide by the number of answers.'),
+    ['Read the counts',z=>z.append(columns(counts,levels,c.initial,{caption:flip?'Responses by score':'Responses by level'}),paragraph(n+' people answered this item. '+(flip?'The bars show scores after reversing this item.':'The bars show how many chose each response.')))],
+    ['Weight each score by its count',z=>z.append(paragraph('Multiply each score by its count, add the products and divide by the number of answers.'),
      box('work','('+codes.map((v,i)=>v+' × '+counts[i]).join(' + ')+') ÷ '+n+' ≈ '+fmt(mean)))],
     ['What if the scoring ran the other way?',z=>{
      let reverse=false
@@ -13336,7 +13342,7 @@ const analysisGuide=(()=>{
    ])
    cards.push(c)
   }
-  return {title:'How did people respond?',lead:(d.likertContinuous||d.graphType==='likertmeans')?'Choose an item to read its mean and sample size.':'Select a response on the chart to see its share of the answers for that item.',cards}
+  return {title:'How did people respond?',lead:(d.likertContinuous||d.graphType==='likertmeans')?'Choose an item to read its mean and sample size.':cards.some(c=>c.flip)?'Select a score to see its share. Items marked (R) use reversed scores.':'Select a response on the chart to see its share of the answers for that item.',cards}
  }
  function distribution(m){
   const d=m.d,dist=m.card.module==='distplotbuilder',cards=[]
@@ -13470,7 +13476,7 @@ const analysisGuide=(()=>{
      menu.add(new Option('All values',-1))
      for(const [i,v] of c.bins.entries())menu.add(new Option(short(v.l)+' to '+short(v.h)+' · '+v.count,i))
     }else{
-     for(const [i,l] of c.levels.entries())menu.add(new Option('Response '+l,i))
+     for(const [i,l] of c.levels.entries())menu.add(new Option((c.flip?'Score ':'Response ')+l,i))
     }
     menu.value=String(j)
     menu.onchange=()=>{pick(c,Number(menu.value));diagram.querySelector('.xp-ap-detail-select')?.focus({preventScroll:true})}

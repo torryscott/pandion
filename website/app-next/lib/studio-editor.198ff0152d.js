@@ -8312,7 +8312,13 @@ function updateHints(desktop,live){
      next.setAttribute('aria-disabled',String(!right))
      labelIf(counter,left?(right?'More columns on both sides':'More columns to the left'):'More columns to the right')
    }
-   const observer=new ResizeObserver(draw)
+   let frame=0
+   const observer=new ResizeObserver(()=>{
+     if(!frame)frame=requestAnimationFrame(()=>{
+       frame=0
+       if(hintGroups.get(node)?.observer===observer)draw()
+     })
+   })
    hintGroups.set(node,{tools,observer,draw})
    node.after(tools);node.addEventListener('scroll',draw,{passive:true})
    observer.observe(node);observer.observe(table);draw()

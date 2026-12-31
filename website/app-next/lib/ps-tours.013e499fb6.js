@@ -488,30 +488,39 @@
   };
   TOURS.notebook = {
     title: "Notebook tour",
-    prepare: inWorkspace("pinboard"),
-    steps: [
-      { target: "#ps-pinscroll",
-        phone: { body: "In Charts, tap Keep, or press Keep on a comparison in the Statistics panel. Each becomes a page here, with its numbers and where it came from." },
-        title: "How a page arrives",
-        body: "Right-click a chart and choose Keep, or press Keep on a comparison in the Statistics panel. Each becomes a page here, with its numbers and where it came from." },
-      { target: "#ps-tabs", optional: true,
-        title: "Sections",
-        body: "Sections group pages. Add one per question or chapter with the plus." },
-      { target: ".ps-pinpage-actions", optional: true,
-        title: "A page's verbs",
-        body: "Under each page: Send to layout, Copy image, Export, Delete." },
-      { target: "#ps-inspector-pinboard", optional: true,
-        phone: { target: "#ps-phone-setup", title: "Details",
-                 body: "Tap a page, then Details: it says when the page was kept and what it came from, and holds your notes about it." },
-        title: "The page rail",
-        body: "Click a page and this rail says when it was kept and what it came from, and holds your notes about it." },
-      { target: "#ps-export", optional: true,
-        phone: { target: "#ps-phone-export" },
-        title: "Export Notebook",
-        body: "Export writes the notebook out as a document, pages in order." },
-      { title: "Pages stay honest",
-        body: "If the chart changes after you kept it, the page says so." }
-    ]
+    prepare: function (go) {
+      inWorkspace("pinboard")(function () {
+        var page = firstVisible("#ps-pinscroll .ps-pinpage");
+        var notes = firstOf(".ps-pinpage-sel .pn-notes summary", "#ps-pinscroll .pn-notes summary");
+        var actions = firstOf(".ps-pinpage-sel .ps-pinpage-actions", "#ps-pinscroll .ps-pinpage-actions");
+        var steps = [
+          { target: "#ps-pinscroll", title: page ? "Keep a snapshot" : "Keep your first figure",
+            body: page
+              ? "Each page keeps the figure and results as they were when you chose Keep in Charts."
+              : "This section is empty. After the tour, open Charts and choose Keep. Come back to Notebook to see the figure and results." },
+          { target: "#ps-tabs", title: "Organize with sections",
+            body: "Use the plus beside the section tabs to add a section for another question or assignment." },
+          { target: '.pn-segment[data-view="both"]', title: "Choose a view",
+            body: "Figures + Statistics shows a graph with its tables. Switch views to focus on one or the other. The saved page stays intact." }
+        ];
+        if (page && actions()) steps.push({
+          target: actions, title: "Use a saved figure",
+          body: "At the bottom of a page, copy the image, export it or send it to a layout."
+        });
+        steps.push({
+          target: notes() ? notes : '.pn-segment[data-view="both"]',
+          title: "My notes",
+          body: notes()
+            ? "Open My notes to write about this page. Save project includes your notes in the .pand file."
+            : "With a saved page, choose Figures + Statistics, then open My notes below the results. Your .pand project includes your notes."
+        }, {
+          target: "#nr-export", title: "Print preview",
+          body: "Once you have a page, choose Print preview to select figures and tables. My notes stays off unless you choose it for a page."
+        });
+        TOURS.notebook.steps = steps;
+        go();
+      });
+    }
   };
   TOURS.layouts = {
     title: "Layouts tour",
