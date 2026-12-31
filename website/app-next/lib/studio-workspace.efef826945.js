@@ -447,12 +447,14 @@ function remember(){
  }
 }
 function visible(){
- const top=stream.getBoundingClientRect().top
+ if(!stream||!blocks.length)return null
  if(pinnedAnchor&&Math.abs(pinnedY-stream.scrollTop)<2){
   const m=blocks.find(x=>x.art.contains(pinnedAnchor))
   if(m)return m
  }
- return blocks.find(m=>m.art.getBoundingClientRect().bottom>top+80)||blocks.at(-1)
+ const clip=stream.getBoundingClientRect()
+ if(stream.scrollTop>1&&stream.scrollHeight-stream.clientHeight-stream.scrollTop<2)return blocks.at(-1)
+ return blocks.find(m=>m.art.getBoundingClientRect().bottom>clip.top+48)||blocks.at(-1)
 }
 function view(next,wantAll,target){
  if(!target&&next===mode&&wantAll===every)return
@@ -474,7 +476,25 @@ function preview(chart){
 }
 const manageExport=()=>current
 window.NR={get active(){return manageExport()},capture,preview,save:saveReport,figures:exportFigures,
- reveal(id){every=false;revealId=id},
+ visit(id){
+  if(!mounted||!current||every||!rendered||stream!==native)return false
+  const page=blocks.find(m=>m.pin.id===id&&m.art.isConnected&&m.host)
+  if(!page)return false
+  revealId=null
+  page.host.focus({preventScroll:true})
+  jump(page)
+  return true
+ },
+ reveal(id){
+  every=false
+  revealId=id
+  if(!mounted||!current)return false
+  if(!this.visit(id)){
+   render(true)
+   this.visit(id)
+  }
+  return true
+ },
  investigation(pin){
   every=false;mode='both';revealId=pin.id;renderPin()
   function renderPin(){
@@ -512,6 +532,8 @@ function render(force){
  if(!force&&rendered&&!changed&&!revealId&&(!blocks.length||blocks[0].art.isConnected))return
  rendered=true
  const oldY=stream?.scrollTop||0
+ const prior=!changed&&pinnedAnchor&&Math.abs(oldY-pinnedY)<2&&
+  blocks.find(m=>m.art.contains(pinnedAnchor))?.pin
  remember();unpick();links.clear()
  for(const m of blocks){
   if(m.host){if(m.img)m.host.prepend(m.img);m.art.remove()}
@@ -538,7 +560,10 @@ function render(force){
  previousBoard=board
  revealId=null
  if(dest)jump(dest)
- else {stream.scrollTop=changed?0:oldY;track()}
+ else {
+  stream.scrollTop=changed?0:oldY
+  track(blocks.find(m=>m.pin===prior)?.art)
+ }
 }
 
 function jump(block,part){
@@ -546,7 +571,7 @@ function jump(block,part){
  if(part)part.open=true
  const target=part||block.art
  stream.scrollTop+=target.getBoundingClientRect().top-stream.getBoundingClientRect().top-14
- requestAnimationFrame(()=>track(target))
+ track(target)
 }
 let pinnedAnchor=null,pinnedY=-1
 function track(target){
@@ -555,12 +580,20 @@ function track(target){
  else pinnedAnchor=null
  if(!current||!anchors.length)return
  const top=stream.getBoundingClientRect().top
- const found=anchors.find(a=>a.target===target)||anchors.filter(a=>a.target.getBoundingClientRect().top<top+48).at(-1)||anchors[0]
+ const owner=visible()
+ const found=anchors.find(a=>a.target===target)||
+  anchors.filter(a=>owner.art.contains(a.target)&&a.target.getBoundingClientRect().top<top+48).at(-1)||
+  anchors.find(a=>a.target===owner.art)
+ if(!found)return
  links.schedule()
  if(activeDoc===found)return
  const other=activeDoc?.target.closest(".nr-chart")!==found.target.closest(".nr-chart")
  activeDoc=found
- if(other&&!chosen)contextHint()
+ if(other){
+  bridge().markPage(owner.pin)
+  if(chosen&&chosen.m!==owner)unpick()
+  if(!chosen)contextHint(owner)
+ }
  for(const a of anchors){
   if(a===found)a.button.setAttribute('aria-current','location')
   else a.button.removeAttribute('aria-current')
@@ -590,7 +623,14 @@ function makeBlock(entry,host){
  const line=div('nr-kicker',span(location,'nr-label'))
  const f=saved?.facts||{}
  if(f.Analysis)line.append(span(f.Analysis))
- if(f.Rows)line.append(span(f.Rows+(f.Rows==='1'?' row':' rows')))
+ const missing=saved?.notes.find(([name])=>name==='Missing data')?.[1]
+ const counts=/^(\d+) of (\d+) cases not shown \(missing values\)$/.exec(missing||'')
+ if(counts&&counts[2]===f.Rows&&+counts[1]<=+counts[2]&&!f['Excluded by hand']){
+  line.append(span((counts[2]-counts[1])+' of '+f.Rows+' used · '+counts[1]+' missing'))
+ }else{
+  if(f.Rows)line.append(span(f.Rows+(f.Rows==='1'?' row':' rows')))
+  if(missing)line.append(span(missing))
+ }
  if(f['Excluded by hand'])line.append(span(f['Excluded by hand']+' excluded','nr-flag'))
  if(f.Filter)line.append(span('Filtered','nr-flag'))
  const h=node('h2','',title),headline=div('pn-heading',h)
@@ -1111,7 +1151,16 @@ function mount(){
  }
  positionActions()
  new ResizeObserver(positionActions).observe(toolbar)
- for(const box of [native,allPages])box.addEventListener('scroll',()=>{if(stream===box)track()},{passive:true})
+ for(const box of [native,allPages]){
+  box.addEventListener('scroll',()=>{if(stream===box)track()},{passive:true})
+  // Include keyboard-activated cards, rows and notes without jumping
+  // the reader to the top. Hosts can be reused when switching views.
+  box.addEventListener('click',e=>{
+   if(!current||box!==stream)return
+   const page=blocks.find(m=>(m.host||m.art).contains(e.target))
+   if(page)track(e.target.closest('.nr-fold')||page.art)
+  },true)
+ }
  document.addEventListener('click',e=>{
   if(current&&every&&e.target.closest('[data-board-id] .ps-tab-select,#ps-tabs .ps-tab-add,[data-project-board-id],[data-project-pin-id]')){
    every=false;rendered=false
@@ -2185,6 +2234,8 @@ const samples=(()=>{
   const {model:m}=s,rows=[...m.rows.values()].sort((a,b)=>a.i-b.i)
   const scatter=m.kind==='scatter',paired=['paired','profile'].includes(m.kind)
   const countPlot=m.kind==='count'
+  const series=scatter&&m.ref.type==='scatter'&&m.ref.marks.find(mark=>mark.kind==='cloud')?.ink
+  const shade=series&&CSS.supports('color',series)?series:blue
   const title=scatter?'Paired observations':paired?'Individual profiles':countPlot?'Observed responses':'Individual observations'
   const W=600,lanes=m.tags.length,H=scatter?208:paired?200:Math.max(110,Math.min(290,lanes*34+50))
   const chart=sv('svg',{class:'ss-plot',viewBox:'0 0 '+W+' '+H,role:'img','aria-label':title+' · '+m.expected+' '+m.unit})
@@ -2223,7 +2274,7 @@ const samples=(()=>{
     for(const tick of x.ticks){const px=x.at(tick);line(px,top,px,bottom);text(px,bottom+16,digits(tick))}
     text((left+right)/2,H-4,shorten(friendly(m.cols[0]),45),'middle',{'font-weight':560})
     text(0,0,shorten(friendly(m.cols[1]),19),'middle',{transform:'translate(13 '+((bottom+top)/2)+') rotate(-90)','font-weight':560})
-    for(const rec of subset)dot(rec,x.at(rec.values[0]),y.at(rec.values[1]),blue,rows.length>800?2.2:3.85)
+    for(const rec of subset)dot(rec,x.at(rec.values[0]),y.at(rec.values[1]),shade,rows.length>800?2.2:3.85)
     // Mark an available coordinate on the margin. Never impute the other.
     for(const rec of (m.groups.get('missing')||[]).slice(0,150)){
      const horizontal=rec.k===m.cols[1],v=m.t.columns[m.cols[horizontal?0:1]][rec.i]
@@ -2286,6 +2337,7 @@ const samples=(()=>{
   chart.addEventListener('click',e=>{const rec=from(e);if(rec)selectRecord(s,rec,true)})
   const label=subset.length!==rows.length?'Showing '+subset.length+' of '+rows.length+' rows':paired?'One line per person':'One dot per row'
   const legend=div('ss-legend',span(label,'ss-blue'))
+  if(scatter)legend.style.setProperty('--ss-mark',shade)
   if(extra)legend.append(span('One value missing','ss-gold'))
   return div('ss-figure',div('ss-plot-title',node('strong','',title),legend),chart)
  }
@@ -2788,7 +2840,7 @@ const samples=(()=>{
   }
   analysisStats.refresh(m,active,hover)
   draw(m.view,active)
-  samples.paint(m,active)
+  if(!m.inline)samples.paint(m,active)
   m.layer.classList.toggle('lv-drawing',!!active)
   if(!hover)announce.textContent=info?['Pinned',title,...info.fields.map(x=>x.join(' '))].join(', '):''
  }
@@ -2836,7 +2888,7 @@ const samples=(()=>{
    ref.tr=tr
    if(!visible(tr))continue
    m.refs.push(ref);m.byEl.set(tr,ref)
-   samples.link(ref)
+   if(!m.inline)samples.link(ref)
    tr.classList.add('lv-row')
    tr.dataset.lvType=type
    if(tr.localName==='tr'){
@@ -3014,13 +3066,21 @@ const samples=(()=>{
     const state=window.studioSelection.state(m.chart)
     const pick=target(m.ap.ref)
     if(pick)state.guideTarget=pick
-    $('#pd-info')?.click()
+    $(m.inline?'#pd-quick':'#pd-info')?.click()
    },'ap-open','Open this chart in Explain')
    const caption=div('ap-overline'),head=div('ap-top',caption,open)
    details.append(head,body)
    host.after(details)
    m.body.setAttribute('data-ap-stats',m.chart.module)
    m.ap={details,body,caption,open}
+   if(m.inline)requestAnimationFrame(()=>{
+    if(!details.isConnected)return
+    const panel=details.closest('.gb2-panel'),workspace=details.closest('#ps-main-workspace')
+    if(!panel||!workspace)return
+    const rect=panel.getBoundingClientRect(),view=workspace.getBoundingClientRect()
+    const delta=Math.min(rect.top-view.top-8,rect.bottom-view.bottom+8)
+    if(delta>0)workspace.scrollTop+=delta
+   })
    for(const [t,ref] of groups){
     const keys=mainCols[ref.type]
     if(!keys)continue
@@ -3067,13 +3127,15 @@ const samples=(()=>{
    m.body.removeAttribute('data-ap-stats')
    for(const cell of all('.ap-secondary',m.body))cell.classList.remove('ap-secondary')
   }
-  return {prepare,refresh,remove}
+  return {prepare,refresh,remove,supports:mod=>modules.has(mod)}
  })()
 
  function syncLive(){
   scheduled=false
   samples.sync()
-  const host=$(dockSel),c=app()?.chart(),body=window.__gb2_statsBody
+  const c=app()?.chart(),body=window.__gb2_statsBody
+  const inline=document.body.classList.contains('pd-compact')&&analysisStats.supports(c?.module)
+  const host=inline?body?.closest('#psroot [data-gb2-inspector]'):$(dockSel)
   const svg=$(chartSel),props=body?.studioLive
   if(!visible(host)||!c||!props||!host.contains(body)||!svg||!svg.getClientRects().length||props.svg!==svg||document.body.dataset.pdWs!=='chart'){
    discard();stamp=null;toggleStrip(false);samples.lost()
@@ -3083,7 +3145,7 @@ const samples=(()=>{
   if(lastChart!==c)mode=false
   lastChart=c
   const pane=all('[data-st-pane]',body).find(visible)||body
-  const tokens=[c,props,svg,pane,$('table',pane),$('tr:nth-child(2)',pane),$('.ls-row,.ls-effect,.rp-data',pane),$('.ls-root',pane),$('tr[data-link]',body),svg.width.baseVal.value,svg.height.baseVal.value]
+  const tokens=[c,props,svg,pane,host,$('table',pane),$('tr:nth-child(2)',pane),$('.ls-row,.ls-effect,.rp-data',pane),$('.ls-root',pane),$('tr[data-link]',body),svg.width.baseVal.value,svg.height.baseVal.value]
   if(stamp&&stamp.every((v,i)=>v===tokens[i])&&(!live||live.layer?.isConnected)){
    if(live)align(live)
    return
@@ -3094,13 +3156,14 @@ const samples=(()=>{
    const payload=props.data,mod=c.module
    const data=tables(c,body,payload)
    if(!data)return
-   const m={live:true,body,chart:c,saved:{module:mod},parts:data.parts,geometry:measure(svg,mod),svg,refs:[],focus:[],pane,pin:null,hot:null}
+   const m={live:true,inline,body,chart:c,saved:{module:mod},parts:data.parts,geometry:measure(svg,mod),svg,refs:[],focus:[],pane,pin:null,hot:null}
    attach(m,data.descr)
    if(!m.link)return
    live=m
    wireRows(m)
    addOverlay(m)
-   toggleStrip(true)
+   if(inline)mode=false
+   toggleStrip(!inline)
    if(analysisStats.prepare(m))return
    const incoming=pending?.chart===c&&Date.now()<pending.until&&pending
    let next=incoming&&m.refs.find(r=>signature(r)===incoming.key)
@@ -3265,7 +3328,7 @@ const samples=(()=>{
   ob.observe($('#ps-engine-dock-slot'),{childList:true,subtree:true,attributes:true,attributeFilter:['class','hidden','style']})
   ob.observe($('#psroot'),{childList:true,subtree:true})
   ob.observe($('#ps-inspector-chart'),{attributes:true,attributeFilter:['class']})
-  ob.observe(document.body,{attributes:true,attributeFilter:['data-pd-ws']})
+  ob.observe(document.body,{attributes:true,attributeFilter:['data-pd-ws','class']})
   window.addEventListener('resize',scheduleLive)
   document.addEventListener('pointermove',onMove,true)
   document.addEventListener('pointerover',onMove,true)
@@ -3496,13 +3559,13 @@ const studioPrint=(()=>{
     const it={id:'o'+items.length,key,kind,m,label,...extra,texts}
     it.base=kind==='figure'?m.title:label
     it.caption=texts.get(key)??byKey(pin,key)??it.base
-    const prior=memo.get(key)
+    const prior=kind==='personal'?null:memo.get(key)
     it.wanted=prior?.on??((state.all||home===m.board)&&include(it,state.preset==='custom'?mode:state.preset))
     it.newPage=!!prior?.newPage
     if(it.t)it.rows=it.t.rows.map((r,i)=>({
       wanted:prior?.selection?.[i]??it.wanted,hidden:it.hidden||it.excluded.has(i),r
     }))
-    it.remember=()=>memo.set(key,{on:it.wanted,newPage:it.newPage,selection:it.rows?.map(r=>r.wanted)})
+    it.remember=()=>kind!=='personal'&&memo.set(key,{on:it.wanted,newPage:it.newPage,selection:it.rows?.map(r=>r.wanted)})
     items.push(it);group.items.push(it);pg.items.push(it)
    }
    const src=storedFigure(pin)
@@ -3550,15 +3613,15 @@ const studioPrint=(()=>{
   }
   const back=tb('Notebook','back',close,'pp-back','Back to Notebook')
   paths.picture='M3 4h18v16H3zM3 16l6-6 5 5 3-3 4 4M16 8a1.1 1.1 0 1 1-2.2 0 1.1 1.1 0 1 1 2.2 0'
-  const figures=tb('Export figures','picture',()=>{
+  const figures=tb('Export figures only','picture',()=>{
    const currentPaper=built.sheets[at]
    const id=currentPaper?.querySelector('[data-out]')?.dataset.out
    const target=items.find(it=>it.id===id)?.m||visible()||entries[0]
    const chosen=items.filter(it=>it.kind==='figure'&&it.on).map(it=>it.m.pin)
    bridge().files(target.pin,chosen,toast)
-  },'pp-btn pp-art','Export figures as SVG, PDF, PNG, JPG or TIFF')
+  },'pp-btn pp-art','Export figures only, without tables or captions')
   const html=tb('Export HTML','export',()=>output(false),'pp-btn pp-download')
-  const print=tb('Print / Save PDF','print',()=>output(true),'pp-btn pp-go')
+  const print=tb('Print / Save report PDF','print',()=>output(true),'pp-btn pp-go','Print / Save report PDF with the selected figures, tables and captions')
   const top=div('pp-top',div('pp-heading',back,node('h1','','Print preview')),span(project.name||'','pp-project'),div('pp-actions',figures,html,print))
   const left=node('aside','pp-left'),right=node('aside','pp-right'),center=div('pp-center')
   left.setAttribute('aria-label','Report contents');right.setAttribute('aria-label','Report settings')
@@ -3571,7 +3634,7 @@ const studioPrint=(()=>{
   const preset=choice([['both','Figures + Statistics'],['fig','Figures only'],['stats','Statistics only'],['custom','Custom selection']],state.preset,'Contents preset')
   const tree=div('pp-tree'),counts=div('pp-counts')
   const sectionCount=span('','pp-sectionCount')
-  const allBtn=tb('All',null,()=>select(items,true),'pp-link','Select all content including notes')
+  const allBtn=tb('All',null,()=>select(items,true),'pp-link','Select all available content except My notes')
   const noneBtn=tb('None',null,()=>select(items,false),'pp-link','Clear selection')
   const lhead=div('pp-lhead',div('pp-between',node('h2','','Contents'),div('pp-actions',allBtn,noneBtn)),preset)
   const customized=items.some(it=>it.hidden||it.rows?.some(row=>row.hidden))
@@ -3594,6 +3657,9 @@ const studioPrint=(()=>{
     lhead.append(div('pp-visibility',label,message))
   }
   lhead.append(reset)
+  if(items.some(it=>it.kind==='personal')){
+   lhead.append(node('p','pp-hint pp-private-help','Personal notes are off by default. Include them one page at a time.'))
+  }
   left.append(lhead,tree,counts)
   function toggleItem(item,on){
    item.wanted=on
@@ -3625,9 +3691,9 @@ const studioPrint=(()=>{
   }
 
   function select(arr,on){
-   arr.forEach(it=>toggleItem(it,on))
+   for(const it of arr)if(!on||it.kind!=='personal')toggleItem(it,on)
    custom()
-   refresh(on?arr[0]:null)
+   refresh(on?arr.find(it=>it.kind!=='personal'):null)
   }
   function custom(){state.preset=preset.value='custom'}
   preset.onchange=()=>{
@@ -3658,6 +3724,20 @@ const studioPrint=(()=>{
     const base=div('pp-entry',row,pg.list)
     g.list.append(base)
     for(const it of pg.items){
+     if(it.kind==='personal'){
+      const cb=check('Include My notes for '+pg.m.title,'pp-check',v=>{
+       toggleItem(it,v)
+       custom()
+       refresh(v?it:null)
+      })
+      cb.autocomplete='off'
+      const line=node('label','pp-item pp-personal')
+      line.dataset.key=it.key
+      line.append(cb,span('Include My notes'))
+      pg.list.append(line)
+      it.cb=cb;it.line=line
+      continue
+     }
      const cb=check(it.label,'pp-check',v=>select([it],v))
      const title=tb(it.label,it.kind==='figure'?'bar':it.kind==='table'?'grid':'note',()=>{
       if(!it.on)select([it],true)
@@ -3901,7 +3981,11 @@ const studioPrint=(()=>{
     it.number=it.kind==='figure'?'Figure '+(++figures):it.kind==='table'?'Table '+(++tables):''
     which.append(new Option((it.number?it.number+' · ':'')+(it.kind==='figure'?it.m.title:it.label),it.id))
    }
-   for(const g of groups){mark(g.cb,g.items.filter(it=>it.available));for(const pg of g.pages)mark(pg.cb,pg.items.filter(it=>it.available))}
+   const bulk=it=>it.available&&it.kind!=='personal'
+   for(const g of groups){
+    mark(g.cb,g.items.filter(bulk))
+    for(const pg of g.pages)mark(pg.cb,pg.items.filter(bulk))
+   }
    if(target?.on)active=target
    if(!active?.on)active=items.find(it=>it.on)
    displayEditor()

@@ -1984,7 +1984,7 @@ const pt=(()=>{
  function syncMarks(m){
   const {a,b,link}=m.lesson.pair
   const state=focusState.state(m.card)
-  focusState.setMarks(m.card,[a.key,b.key]);state.pair=link;state.mark=a.key;state.section='pairs'
+  focusState.setMarks(m.card,[a.key,b.key]);state.pair=link;state.mark=a.key;state.section='pairs';state.followEffect=false
  }
  function mount(m,c,force){
   if(m.cells.length<2)return false
@@ -2426,7 +2426,7 @@ const pt=(()=>{
   const label=independent&&!p.pool?'Approx. null curve':'Null t distribution'
   const stamp=txt('fp-stamp',label+' · '+shown+' df')
   stamp.title='Student’s t distribution with '+raw(df)+' degrees of freedom'
-  const find=btn('fp-cut','Find the two-sided p = .05 threshold',()=>update((value<0?-1:1)*critical,'cut'),'Find p = .05')
+  const find=btn('fp-cut','Find the raw two-sided p = .05 threshold',()=>update((value<0?-1:1)*critical,'cut'),p.adjusted?'Find raw p = .05':'Find p = .05')
   const reset=btn('fp-reset','Return to the observed t value',()=>update(observed,'observed'),'Reset')
   const picture=svg('svg',{class:'xp-pt-fp-density',viewBox:'0 0 600 100',preserveAspectRatio:'none','aria-hidden':true})
   const draw=(name,attrs,parent=picture)=>{const el=svg(name,attrs);parent.append(el);return el}
@@ -2457,9 +2457,11 @@ const pt=(()=>{
   plot.append(track)
   const total=tag('strong','probability')
   const left=txt('tp-left'),right=txt('tp-right')
-  const sums=div('tp-sums',txt('tp-single','Left tail ',left),txt('tp-total',txt('tp-small','Two-sided '),total),txt('tp-single','Right tail ',right))
+  const probabilityLabel=txt('tp-small','Two-sided ')
+  const sums=div('tp-sums',txt('tp-single','Left tail ',left),txt('tp-total',probabilityLabel,total),txt('tp-single','Right tail ',right))
   const caption=tag('p','explanation')
   const output=div('tp-output',sums,caption)
+  const reportScope=txt('tp-scope')
   output.setAttribute('aria-live','polite')
   output.setAttribute('aria-atomic','true')
   const hint=txt('fp-hint')
@@ -2473,7 +2475,10 @@ const pt=(()=>{
   body.append(shell)
   if(p.adjusted){
    const method=({holm:'Holm',bonferroni:'Bonferroni',fdrBH:'Benjamini–Hochberg'})[p.corr]||p.corr
-   body.append(tag('p','adjusted','The curve uses raw p. For the observed comparison, Statistics reports '+method+'-adjusted '+p.adjusted+'.'))
+   const report=div('tp-report',reportScope,
+    tag('strong','tp-observed',method+'-adjusted '+p.adjusted))
+   sums.after(report)
+   more.prepend(tag('p','explanation','The curve asks about one pair. Statistics uses '+method+' to account for testing several pairs. Use the adjusted p value when reporting this set of comparisons.'))
   }
   const percent=v=>v===0||v<.0001?'< 0.01%':v===1?'100%':v>.9999?'> 99.99%':Number((v*100).toFixed(2))+'%'
   let value=observed
@@ -2505,7 +2510,11 @@ const pt=(()=>{
    knob.style.top=y(v)+'%'
    flag.textContent=(off&&v<0?'← ':'')+(original?'Observed':cut?'Cutoff':'Trial')+' t = '+num(v,cut?3:2)+(off&&v>0?' →':'')
    left.textContent=right.textContent=percent(pv/2)
-   total.textContent=probText
+   total.textContent=p.adjusted?'Raw '+probText:probText
+   if(p.adjusted){
+    probabilityLabel.textContent=original?'Two-sided ':'Trial · two-sided '
+    reportScope.textContent=original?'Statistics · Across comparisons ':'Observed data · Across comparisons '
+   }
    total.title='Combined probability before rounding, '+Number(pv.toPrecision(9))
    const chance=pv===1?'100%':pv>.9999?'over 99.99%':pv<.0001?'less than 0.01%':'about '+percent(pv)
    const msg=original&&s.reversed?'Reversing the order keeps the same distance from zero. Both shaded tails and the two-sided p value stay the same.':
@@ -13096,7 +13105,7 @@ const analysisGuide=(()=>{
   return {g,add,text,line}
  }
  // Miniatures retain the scale of the observations. No jitter or model fitting.
- function cloud(points,xName,yName,sel,flip=false,fit=null){
+ function cloud(points,xName,yName,sel,flip=false,fit=null,color='#586d85'){
   if(!points.length)return
   const {g,add,text,line}=sketch('Paired values of '+xName+' and '+yName,119)
   const vals=points.map(p=>flip?[p.y,p.x]:[p.x,p.y])
@@ -13110,9 +13119,9 @@ const analysisGuide=(()=>{
    const f=x=>fit.intercept+fit.slope*x
    const a=fit.slope?(yl-fit.intercept)/fit.slope:xl,b=fit.slope?(yh-fit.intercept)/fit.slope:xh
    const lo=Math.max(xl,Math.min(a,b)),hi=Math.min(xh,Math.max(a,b))
-   if(lo<hi)line(X(lo),Y(f(lo)),X(hi),Y(f(hi)),teal,'',1.8)
+   if(lo<hi)line(X(lo),Y(f(lo)),X(hi),Y(f(hi)),color,'',1.8)
   }
-  const dot=(a,focus)=>add('circle',{cx:X(a[0]),cy:Y(a[1]),r:focus?4.2:2.35,fill:focus?gold:blue,opacity:focus?1:.57,stroke:focus?'white':'none','stroke-width':1.2})
+  const dot=(a,focus)=>add('circle',{cx:X(a[0]),cy:Y(a[1]),r:focus?4.2:2.35,fill:focus?gold:color,opacity:focus?1:.57,stroke:focus?'white':'none','stroke-width':1.2})
   for(const a of vals)dot(a,false)
   if(vals[sel])dot(vals[sel],true)
   return g
@@ -13210,7 +13219,7 @@ const analysisGuide=(()=>{
    c.detail=(j=0)=>{
     const v=safe&&!matrix&&!heat&&points[j]
     const pair=v?x+' = '+short(v.x)+' · '+y+' = '+short(v.y):x+' and '+y+' must both be recorded for a row to count.'
-    return {chart:safe?cloud(points,x,y,v?j:null,false,line?s:null):null,
+    return {chart:safe?cloud(points,x,y,v?j:null,false,line?s:null,matrix?undefined:'var(--xp-color, #586d85)'):null,
      hint:v?'Row '+v.row+' · '+short(v.x)+', '+short(v.y):s.n+' pairs',
      rows:[
       [matrix?'Paired values':v?'Selected point':'Complete pairs',matrix?'X and Y':v?'Row '+v.row:s.n,pair,

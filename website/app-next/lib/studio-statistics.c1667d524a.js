@@ -115,7 +115,7 @@ function heading(x){
  if(x.a[1])return variable+' · '+x.a[1]
  return rm?'Comparisons across measures':variable+' comparisons'
 }
-function drawSections(max){
+function drawSections(max,lead){
  const sets=new Map()
  for(const it of items){
   if(!sets.has(it.key))sets.set(it.key,[])
@@ -123,7 +123,9 @@ function drawSections(max){
  }
  const sort=!!q('[data-cmp-sorthdr=p][aria-pressed=true]',pane)
  const value=x=>adjusted?x.pair.adjP:x.pair.raw.res.p
- for(const list of sets.values()){
+ const sections=Array.from(sets.values())
+ if(lead)sections.sort((a,b)=>Number(b[0].section===lead)-Number(a[0].section===lead))
+ for(const list of sections){
   if(sort)list.sort((a,b)=>value(a)-value(b))
   section(list,max)
  }
@@ -312,10 +314,17 @@ function refresh(){
  const missing=batch.filter(x=>!existing(x)).length
  const n=missing||count
  footer.classList.toggle('rp-active',!!count)
- clear.textContent=count+' checked  ×'
+ if(count&&focusBox.previousElementSibling!==footer)focusBox.before(footer)
+ if(!count&&focusBox.nextElementSibling!==footer)focusBox.after(footer)
+ const name=count===1?titleOf(batch[0]):''
+ clear.textContent=name||'Clear all'
+ clear.title=name?'Uncheck '+name:'Uncheck all comparisons'
+ clear.setAttribute('aria-label',clear.title)
  keep.disabled=!(count||lastSelected)
- keep.textContent=count?'Keep '+count:'Keep in Notebook'
- keep.title=count?'Keep the checked comparisons together in Notebook':'Keep this result and chart in Notebook'
+ keep.textContent=count?'Keep '+count+' checked '+(count===1?'row':'rows'):'Keep in Notebook'
+ keep.title=count?'Keep '+(name||'the checked comparisons together')+' in Notebook':'Keep this result and chart in Notebook'
+ footer.setAttribute('role','group')
+ footer.setAttribute('aria-label',count?'Actions for checked comparisons':'Table and pinned comparison')
  const verb=missing?'Place ':'Remove '
  bulk.textContent=verb+n+(n===1?' bracket':' brackets')
  bulk.classList.toggle('rp-remove',!missing)
@@ -349,7 +358,7 @@ function bindActions(p){
  const key=el('span','rp-legend',pairsOnChart().length?'Click a bracket to edit or drag to move.':'Hover or focus a row to add a bracket.')
  const copy=btn('rp-table','Copy table',()=>q('[data-st-act=cmpcopy]',native).click())
  copy.prepend(icon(paths.copy))
- footer.append(key,reset,label,copy,keep,place)
+ footer.append(key,reset,copy,keep,label,place)
  native.before(footer)
 }
 
@@ -666,8 +675,9 @@ function select(){
    })
  })
  explain.setAttribute('aria-expanded',String(guide))
- const copy=btn('rp-copy','Copy with chart',()=>relay('copy'))
- copy.title='Copy the highlighted result and chart'
+ const copy=btn('rp-copy','Copy pinned with chart',()=>relay('copy'))
+ copy.title='Copy pinned with chart · '+titleOf(hit)
+ copy.setAttribute('aria-label',copy.title)
  head.append(el('h2','',titleOf(hit)),explain,copy)
  focusBox.append(head,...resultSummary(hit))
  if(hit.row.dataset.cmpNlong?.includes(';')){
@@ -688,10 +698,17 @@ function build(p,set){
  const band=q('[data-cmp-band]',p),parent=band.parentElement
  const scope=q('[data-cmp-scope]',p),corr=q('[data-cmp-corr]',p),test=q('[data-cmp-test]',p)
  corr.parentElement.firstElementChild.textContent='Adjustment'
- if(scope)for(const opt of scope.options){
-  if(opt.value==='both')opt.textContent='Both directions'
-  if(opt.value==='withinX')opt.textContent='Compare groups'
-  if(opt.value==='withinG')opt.textContent=PS_SHELL.chart().module==='rmplotbuilder'?'Compare measures':'Compare categories'
+ if(scope){
+  const chart=PS_SHELL.chart(),rm=chart.module==='rmplotbuilder',roles=chart.roles[chart.module]||{}
+  const group=cleanName(rm?roles.betweenVar:roles.groupVar)||'Groups'
+  const category=rm?'Occasion':cleanName(roles.xvar)||'Categories'
+  for(const opt of scope.options){
+   if(opt.value==='both')opt.textContent='Both directions'
+   if(opt.value==='withinX')opt.textContent=group
+   if(opt.value==='withinG')opt.textContent=category
+  }
+  const dir={withinX:group+' within each '+category,withinG:category+' within each '+group}
+  scope.title=dir[scope.value]||dir.withinX+' · '+dir.withinG
  }
  if(test?.options.length===1)test.parentElement.classList.add('rp-auto')
  else if(test?.options[0].value==='auto')test.options[0].textContent='Auto'
@@ -721,7 +738,23 @@ function build(p,set){
  const at=q('[data-st-tablecard]',p)
  parent.insertBefore(root,at);parent.insertBefore(content,at)
  const extent=items.reduce((max,x)=>x.hasCI?Math.max(max,Math.abs(x.pair.raw.effectCi.lo),Math.abs(x.pair.raw.effectCi.hi)):max,.5)
- drawSections(Math.ceil(extent*2)/2)
+ const selection=window.studioSelection.state(PS_SHELL.chart())
+ const lead=selection.pairLead,follow=selection.followEffect&&selection.section!=='desc'&&!selection.cleared
+ selection.followEffect=false
+ drawSections(Math.ceil(extent*2)/2,lead)
+ if(scope&&follow&&!items.some(i=>i.section===lead)){
+  const target=lead==='within'?'withinG':'withinX'
+  const option=Array.from(scope.options).find(o=>o.value===target)
+  const message=option&&scope.value!=='both'&&scope.value!=='all'&&scope.value!==target
+   ?'To follow this main effect, choose '+option.textContent+' under Compare.'
+   :'No comparisons for this main effect are available with these settings.'
+  const hint=el('div','rp-direction',message)
+  hint.setAttribute('role','status')
+  root.prepend(hint)
+ }
+ if(scope&&groups.length>1&&scope.value==='both'){
+  scope.selectedOptions[0].textContent='Both · '+groups.length+' tables'
+ }
  items=[...groups].flatMap(g=>g.list)
  if(groups.length>=3&&items.length>=9)content.classList.add('rp-many')
  const dock=el('div','rp-bottom')
@@ -730,13 +763,14 @@ function build(p,set){
  footer.before(dock);dock.append(focusBox,footer)
  tableSize.disconnect()
  for(const node of [band,root,content,dock])tableSize.observe(node)
- const pin=window.studioSelection.findPair(PS_SHELL.chart(),items)
+ let pin=window.studioSelection.findPair(PS_SHELL.chart(),items)
+ if(follow&&items[0]?.section===lead&&pin?.section!==lead)pin=items[0]
  const request=pin&&pin.row.dataset.link!==selectedLink
  if(pin&&!pin.row.hasAttribute('data-link-pinned'))pin.row.click()
  if(!window.studioSelection.state(PS_SHELL.chart()).cleared&&!items.some(x=>x.row.hasAttribute('data-link-pinned')))(pin||items[0]).row.click()
  select()
  const nextSort=q('[data-cmp-sorthdr][aria-pressed=true]',p)?.dataset.cmpSorthdr
- const newOrder=previousSort!==nextSort||previousScope!==scope?.value
+ const newOrder=follow||previousSort!==nextSort||previousScope!==scope?.value
  if(newOrder)tableY=0
  previousScope=scope?.value;previousSort=nextSort
  // Studio finishes sizing its panel after the native inspector redraw.
@@ -950,7 +984,7 @@ function answer(m,e){
    if((e.group?m.groups:m.cats).length>2)
      body=e.sig?'The data support a difference between at least two means. This test alone cannot identify which ones.':'The test did not detect an overall difference. This does not establish that the means are equal.'
    else body=e.sig?'The test gives evidence of an overall difference between the two means.':'The test did not detect an overall difference. This does not establish that the means are equal.'
-   if(m.grouped&&e.sig&&!m.effects.some(v=>v.interaction&&v.sig))body='The data support an overall difference by '+aname+'.'+((e.group?m.groups:m.cats).length>2?' See Compare pairs for individual comparisons within each '+bname+' group.':'')
+   if(m.grouped&&e.sig&&!m.effects.some(v=>v.interaction&&v.sig))body='The data support an overall difference by '+aname+'.'
    if(m.effects.some(v=>v.interaction&&v.sig))body+=' The interaction is significant, so check the pattern within each '+bname+' level.'
  }
  return {q,body}
@@ -1025,11 +1059,31 @@ function effects(m,wrapper){
  const dataArea=div('ls-data')
  function choose(e,user=false){
   m.state.effect=e.i
+  m.selection.pairLead=m.grouped&&!e.interaction?(e.group?'between':'within'):null
+  m.selection.followEffect=!!m.selection.pairLead
   if(user&&!m.rm&&!m.grouped)m.selection.welchANOVA=e.welch
   if(user&&!m.rm&&m.grouped)m.selection.twEffect=e.i
   buttons.forEach((el,i)=>el.setAttribute('aria-pressed',String(e.i===i)))
   const {q,body}=answer(m,e)
   head.textContent=q;narrative.textContent=body
+  if(m.selection.pairLead&&m.pairs){
+   const lead=e.group?m.g:m.rm?'Occasion':m.x
+   const by=e.group?(m.rm?'Occasion':m.x):m.g
+   const tab=$('[data-st-tab=pairs]',m.scope)
+   const scope=$('[data-cmp-scope]',m.pairs)?.value
+   const filtered=scope===(e.group?'withinG':'withinX')
+   const action=filtered?'Choose '+lead+' in Compare pairs':'Compare '+lead.toLowerCase()+' levels within each '+by.toLowerCase()
+   if(tab){
+    const jump=button(action,()=>{
+     tab.click()
+     requestAnimationFrame(()=>{
+      const control=$(filtered?'[data-cmp-scope]':'[data-st-tab=pairs]',$('#ps-engine-dock-slot'))
+      control?.focus({preventScroll:true})
+     })
+    },'ls-link ls-follow')
+    narrative.append(jump)
+   }
+  }
   if(spher&&m.grouped){
    note.textContent=e.group?'Sphericity applies to the occasion and interaction tests only.':spherText
    if(spherText&&/none-(large|small)|gg-cautious|hf-generous/.test(spher.dataset.spherState)){
@@ -1350,6 +1404,7 @@ function sync(){
  if(!m)return
  m.pane=pane;active=m
  m.selection.section=pane.dataset.stPane
+ if(pane===m.desc){m.selection.pairLead=null;m.selection.followEffect=false}
  if(pane===m.pairs)return
  for(const old of many(':scope > .ls-root',pane))old.remove()
  if(pane===m.omni&&(!m.effects.length||m.api.plain?.length||m.effects.length>3||m.effects.some(e=>!e.kind)))return

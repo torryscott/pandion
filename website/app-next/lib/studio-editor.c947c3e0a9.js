@@ -43,7 +43,7 @@ function setClass(s,v){body.classList.toggle(s,!!v)}
 function flipNav(){if(api.narrow()){api.narrowSet('nav');return}navOpen=!body.classList.contains('pd-has-nav');sync();resync()}
 const nav=button('nav','project','Show or hide Documents',flipNav,'Documents')
 const search=button('search','search','Find a command',()=>app.showCommandPalette(),studio?'':'Commands')
-const keep=button('keep','keep','Save this figure and its statistics in the Notebook',()=>api.keep(keep),'Keep')
+const keep=button('keep','keep','Keep this figure and its statistics in the Notebook',()=>api.keep(keep),'Keep')
 const present=button('present','focus','Show figure without editor controls',()=>full(true),seminar?'Present':studio?'Focus':'')
 const home=button('home','home','Return to the start screen',()=>app.showWelcome(),'')
 const done=button('exit','exit','Leave focus view',()=>full(false),'Back to editing')
@@ -5240,6 +5240,10 @@ const studioTools=(()=>{
  }
  function keydown(e){
    if(!menu){
+     if(e.key==='Escape'&&window.__gb2_addMenuOpen){
+       const add=toolbar()?.querySelector('button[data-studio-add]')
+       if(add){e.preventDefault();e.stopImmediatePropagation();add.click();add.focus({preventScroll:true});return}
+     }
      if(e.target?.dataset?.role!=='annotate-trigger'||!['ArrowDown','ArrowUp'].includes(e.key))return
      e.preventDefault()
      e.stopImmediatePropagation()
@@ -5291,14 +5295,15 @@ const studioTools=(()=>{
      if(button&&original.has(button)){
        button.replaceChildren(...original.get(button))
        for(const attribute of ['data-role','aria-haspopup','aria-expanded'])button.removeAttribute(attribute)
-       button.title='Add to chart'
+       button.title='Annotate'
        button.setAttribute('aria-label',button.title)
        original.delete(button)
      }
      return
    }
-   const add=el('button[aria-label="Add to chart"]',bar)
+   const add=el('button[data-studio-add]:not([data-role=annotate-trigger])',bar)
    if(add){
+     if(window.__gb2_addMenuOpen&&!menu)add.click()
      original.set(add,Array.from(add.childNodes))
      add.dataset.role='annotate-trigger'
      add.title='Annotate'
@@ -7728,7 +7733,7 @@ function updateStudioTabs(valid,live,graph,chart,desktop){
  const trigger=chartBtn('Statistics')
  action.disabled=!(valid||selected)
  statsTab.disabled=!(open||valid&&trigger&&!trigger.disabled)
- statsTab.setAttribute('aria-pressed',String(open))
+ statsTab.setAttribute('aria-pressed',String(open&&!mode))
  baseTab.setAttribute('aria-pressed',String(!mode&&!open))
  // The toolbar remains the way in when Setup is hidden or in a drawer.
  body.classList.toggle('sl-tab-ready',!!(desktop&&chart&&graph&&!collapsed&&(!live||selected)&&!statsTab.disabled&&!focus))

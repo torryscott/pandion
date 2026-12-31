@@ -520,7 +520,7 @@
   function pageSizeText(page) {
     return pxToUnit(page.w) + " \u00d7 " + pxToUnit(page.h) + " " + unitLabel();
   }
-  var APP_VERSION = "3.3.0-studio.rc7";
+  var APP_VERSION = "3.3.0-studio.rc8";
   // The build stamp. The version alone cannot identify the code that
   // drew a figure: the hosted app deploys from main ahead of tagged
   // releases, so one version number covers weeks of builds, and a
@@ -6539,11 +6539,17 @@
     modal.box.appendChild(fallback);
     input.focus();
   }
+  var REQUESTED_COPY = null;
+  function requestedCopyState() {
+    if (!REQUESTED_COPY || REQUESTED_COPY.gen !== PROJECT_GEN) return "";
+    return isCurrent(REQUESTED_COPY) ? "requested" : "older";
+  }
   function noteFileRequest(blob, ticket) {
     if (!isCurrent(ticket)) {
       showToast("Download requested for an earlier version. Check your Downloads folder.");
       return;
     }
+    REQUESTED_COPY = ticket;
     LAST_DOWNLOAD = { blob:blob, ticket:ticket };
     if (DOWNLOAD_NOTICE) dismissToast(DOWNLOAD_NOTICE);
     var needsCopy = unprotectedDraft();
@@ -7302,16 +7308,15 @@
     var state = autosaveFailing
       ? (FILE_SAVED_REV == null ? "Autosave unavailable"
          : (dirty ? "Modified \u00b7 not autosaved" : "Saved to file"))
-      : (FILE_SAVED_REV == null ? "Autosaved locally"
-         : (dirty ? "Modified \u00b7 autosaved" : "Saved"));
+      : (fileCurrent() ? "Saved to file" : "Autosaved locally");
     if (saveState && saveState.textContent !== state) saveState.textContent = state;
     if (statusDoc) {
-      // Punch list 37. This slot said the same thing as the app bar's chip in
-      // slightly different words ("Autosaved locally" / "Local autosave on"),
-      // which is duplication rather than status. It reports WHEN instead: the
-      // chip says whether the work is safe, this says how recently.
+      var request = requestedCopyState();
       var line = autosaveFailing ? AUTOSAVE_DETAIL
-        : (dirty ? "Unsaved file changes" : savedAgoText());
+        : request === "requested" ? "Download requested. Verify it in File → Check downloaded copy."
+        : request === "older" ? "Edited since the download request. Save a new copy."
+        : dirty ? "New edits are in this browser. Save project to update your file."
+        : savedAgoText();
       // Too large for browser autosave: the file is the only copy there can
       // be, so the line says where the work stands against the FILE rather
       // than repeating the warning after the user has done what it asked.
@@ -7348,6 +7353,8 @@
   function saveTicket() { return { rev: PROJECT_REV, gen: PROJECT_GEN }; }
   function flashSaved(ticket, verifiedName) {
     if (ticket && ticket.gen !== PROJECT_GEN) return;   // another project now
+    if (!ticket || !REQUESTED_COPY || ticket.gen !== REQUESTED_COPY.gen ||
+        ticket.rev >= REQUESTED_COPY.rev) REQUESTED_COPY = null;
     FILE_SAVED_REV = ticket ? ticket.rev : PROJECT_REV;
     FILE_LABEL = verifiedName || (FILE_HANDLE && FILE_HANDLE.name
       ? FILE_HANDLE.name : projectFileName());
@@ -8226,6 +8233,7 @@
       // came from, and what the user wrote about it.
       recField.style.display = "";
       el("ps-export-record").checked = fxSession?false:exportPrefs().pinRecord;
+      el("ps-export-personal").checked = false;
     } else {
       var c = activeChart();
       el("ps-export-title").textContent =
@@ -8317,6 +8325,7 @@
   }
   function closeExporter() {
     if (EXPORT_BUSY) return;
+    el("ps-export-personal").checked = false;
     EXPORT_PIN_SCOPE = null;
     el("ps-exporter").style.display = "none";
     if(fxSession){dismissFigureFiles();el("ps-export-go").textContent="Export"}
@@ -11125,12 +11134,13 @@
   }
   // Go to a page. The Notebook, its section, selected, and on screen.
   function pinReveal(pinId) {
-    window.NR?.reveal(pinId);
     var boards = pinBoards(), owner = null;
     for (var i = 0; i < boards.length; i++)
       for (var j = 0; j < boards[i].pins.length; j++)
         if (boards[i].pins[j].id === pinId) owner = boards[i];
     if (!owner) return;
+    if (appWorkspace() === "pinboard" && owner === activePinBoard() &&
+        window.NR?.visit(pinId)) return;
     (PROJECT.ui = PROJECT.ui || {}).activeBoard = owner.id;
     PIN_SEL = pinId;
     persist(false);
@@ -11140,6 +11150,7 @@
     var pg = scroll && scroll.querySelector(
       '.ps-pinpage[data-pin-id="' + pinId + '"]');
     if (!pg) return;
+    if (window.NR?.reveal(pinId)) return;
     // "nearest" rather than "center", because a page taller than the viewport
     // should arrive at its TOP, which is where the chart is.
     try { pg.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
@@ -13303,6 +13314,7 @@
       // Click selects the page; the rail shows its facts and notes. The
       // card buttons stopPropagation, so they never toggle selection.
       page.addEventListener("click", function () {
+        if (window.NR?.active) return; // the report owns page selection
         PIN_SEL = PIN_SEL === pin.id ? null : pin.id;
         var pages = scroll.querySelectorAll(".ps-pinpage");
         for (var pi = 0; pi < pages.length; pi++)
@@ -13954,6 +13966,8 @@
   // rec = {idx, total, board, manyBoards} - idx and total are per SECTION,
   // matching the numbers the page card shows on screen.
   function pinRecordBlocks(pin, rec) {
+    var noteBlock = { size: 13, fill: "#222222", text: rec.personal, gap: 7 };
+    if (rec.details === false) return rec.personal ? [noteBlock] : [];
     var out0 = [], head = [];
     var ttl = String(pin.pageTitle || "").trim();
     if (ttl) out0.push({ size: 13, fill: "#222222", text: ttl });
@@ -13983,8 +13997,7 @@
     if (src.length)
       out.push({ size: 11, fill: drift ? "#8a5512" : "#5b6470",
                  text: src.join(" \u00b7 ") });
-    var note = String(pin.note || "").trim();
-    if (note) out.push({ size: 13, fill: "#222222", text: note, gap: 7 });
+    if (rec.personal) out.push(noteBlock);
     return out;
   }
   var PIN_REC_PAD = 13, PIN_REC_X = 14;
@@ -14160,7 +14173,7 @@
         if (made && rec) description += "\n" + pinRecordBlocks(pin, rec).map(function (b) {
           return b.text;
         }).join("\n");
-        else if (!made && rec && pin.note) description += "\n" + pin.note;
+        else if (!made && rec && rec.personal) description += "\n" + rec.personal;
         return drawFigure(description, function () {
           if (sdoc) {
             normalizePdfFonts(sdoc.documentElement);
@@ -14186,8 +14199,9 @@
   // exporting page 3 on its own still says "Page 3 of 12" and agrees with
   // the card on screen. The section is named only when the file holds more
   // than one.
-  function pinRecordsFor(pins) {
-    if (!pinRecordWanted()) return null;
+  function pinRecordsFor(pins, includePersonal) {
+    var details = pinRecordWanted();
+    if (!details && !includePersonal) return null;
     var owners = {}, everything = allPins(), i;
     for (i = 0; i < everything.length; i++)
       owners[everything[i].pin.id] = everything[i].board;
@@ -14203,7 +14217,9 @@
       var list = b ? b.pins : pins;
       var at = list.indexOf(pins[i]);
       out.push({ idx: at === -1 ? i : at, total: list.length,
-                 board: b ? b.name : "", manyBoards: many });
+                 board: b ? b.name : "", manyBoards: many, details: details,
+                 personal: includePersonal ? String(pins[i].note || "").trim() : "" });
+      if (!details && !out[i].personal) out[i] = null;
     }
     return out;
   }
@@ -14247,7 +14263,7 @@
       try { console.warn("Pandion Plots notebook export failed", e); }
       catch (ignore) {}
     }
-    var recs = pinRecordsFor(pins);
+    var recs = pinRecordsFor(pins, !!fxSession && el("ps-export-personal").checked);
     if (format === "pdf") {
       var pdfName = base + ".pdf";
       setExportStatus("Rendering " + pdfName + "...", false);
@@ -16099,7 +16115,7 @@
   function engineAddOverlay(kind) {
     var host = hostEl();
     if (!host) return false;
-    var plus = host.querySelector('button[aria-label="Add to chart"],[data-role="annotate-trigger"]');
+    var plus = host.querySelector('button[data-studio-add],[data-role="annotate-trigger"]');
     if (!plus) return false;
     plus.click();
     var item = host.querySelector('[data-kind="' + kind + '"]') ||
@@ -18148,8 +18164,13 @@
     // edit (the 6585 bump) - without this, a role edit made anywhere but
     // the chart workspace left the old snapshot marked VALID, and layouts
     // plus the Pinboard's source-change verdict would trust it.
+    var previousName = activeChart().name;
     bumpSnapEpoch();
     persist();
+    if (activeChart().name !== previousName) {
+      syncTabs();
+      syncProjectNavigator();
+    }
     syncRolesRow();
     syncDataRow();
     syncDataGrid();
@@ -25395,6 +25416,7 @@
     // (Torry's intermittent annotations-appear report, the persistent half).
     if (PS_FLUSH_PENDING_OPTS) PS_FLUSH_PENDING_OPTS();
     var c = newChart();
+    firstChart.prepareLabels(c);
     if (moduleKey && MODULES[moduleKey]) c.module = moduleKey;
     // Born in the space you are looking at. An ungrouped new chart would
     // swap the whole strip to the ungrouped space the instant you added
@@ -25616,15 +25638,17 @@
         gIcon.innerHTML = moduleThumb(key) || escHtml(guide.icon);
         button.appendChild(gIcon);
         var copy = mkEl("span", "ps-analysis-copy");
-        copy.appendChild(mkEl("strong", "", MODULES[key].label));
-        copy.appendChild(mkEl("span", "", guide.description));
+        var question = firstChart.questionFor(key);
+        copy.appendChild(mkEl("strong", "", question));
+        copy.appendChild(mkEl("span", "", firstChart.exampleFor(key) || guide.description));
         // Armed, the card shows ITS OWN reading of the selection - the
         // mapping it would use, or a stated refusal - instead of the
         // generic requirement line. The disclosure happens BEFORE the
         // outcome, which is the whole design.
         var reading = CHART_ARM ? armReadingFor(key, CHART_ARM.summary) : null;
         copy.appendChild(mkEl("small", "",
-          reading ? reading.text : moduleRequirementText(key)));
+          (question.toLowerCase() === MODULES[key].label.toLowerCase() ? "" : MODULES[key].label + " · ") +
+          (reading ? reading.text : moduleRequirementText(key))));
         if (reading && !reading.fits) button.classList.add("ps-analysis-nofit");
         button.appendChild(copy);
         button.addEventListener("click", function () {
@@ -25660,7 +25684,7 @@
     // materials, so the two ought to agree.
     helpCopy.appendChild(mkEl("strong", "", "Help me choose"));
     helpCopy.appendChild(mkEl("span", "",
-      "Answer a few plain-language questions and get a chart recommendation."));
+      "Pick variables or answer a few questions to see which chart fits."));
     helpCopy.appendChild(mkEl("small", "",
       "Guides you to one of the seven analyses"));
     help.appendChild(helpCopy);
@@ -25669,7 +25693,7 @@
       hideAnalysisGallery();
       showHelpMeChoose(arm ? arm.cols : null, null, destination);
     });
-    root.appendChild(help);
+    root.prepend(help);
   }
   function showAnalysisGallery(destination) {
     if (typeof destination !== "string") destination = null;
@@ -42562,6 +42586,7 @@ const documentsRail=(()=>{
         if(appWorkspace()!=="pinboard") setAppWorkspace("pinboard");
         newNotebookSection();
       });
+      if(title==="Notebook") make.append(mkEl("span","sb-section-name","Section"));
       if(title==="Layouts") make=add("sb-layout","New layout",showLayoutGallery);
       const back=action("sb-back","Close "+title,()=>close(true));
       back.innerHTML='<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
@@ -45844,12 +45869,14 @@ const documentsRail=(()=>{
         "Could not preview the data. Check the delimiter and first-row settings.";
       return;
     }
+    var codeHints = [];
     parsed.typeList = [];
     parsed.auditList = [];
     for (var c = 0; c < parsed.header.length; c++) {
       var values = parsed.rows.map(function (row) { return row[c] || ""; });
       var au = numericAudit(values);
       parsed.auditList.push(au);
+      codeHints[c] = au.numeric && firstChart.groupCodes(parsed.header[c], values, MISSING_TOKENS);
       parsed.typeList.push(au.numeric ? "continuous" : "nominal");
     }
     IMPORT_PENDING = { name: IMPORT_SOURCE_NAME, parsed: parsed };
@@ -45923,12 +45950,16 @@ const documentsRail=(()=>{
     for (c = 0; c < parsed.header.length; c++) {
       h += "<th>" + escHtml(parsed.header[c]) +
         '<select data-import-type="' + c + '" aria-label="Type for ' +
-        escHtml(parsed.header[c]) + '">';
+        escHtml(parsed.header[c]) + '"' +
+        (codeHints[c] ? ' aria-describedby="ps-group-code-' + c + '"' : '') + '>';
       for (var vt = 0; vt < VAR_TYPES.length; vt++)
         h += '<option value="' + VAR_TYPES[vt].key + '"' +
           (VAR_TYPES[vt].key === parsed.typeList[c] ? " selected" : "") +
           ">" + VAR_TYPES[vt].label + "</option>";
-      h += "</select></th>";
+      h += "</select>";
+      if (codeHints[c]) h += '<small class="ps-code-hint" id="ps-group-code-' + c +
+        '">Group names? Choose Nominal.</small>';
+      h += "</th>";
     }
     h += "</tr></thead><tbody>";
     for (var r = 0; r < Math.min(6, parsed.rows.length); r++) {
@@ -46352,6 +46383,123 @@ const firstChart=(()=>{
     p.header.forEach((k,i)=>map[k]=p.typeList[i])
     return buildTable(name,p.header,p.rows,map,null,null,null,null,null,null,true)
   }
+  // Review typed values after the user's missing tokens have been applied.
+  // A small set of integers alone is weak evidence. Only interrupt for
+  // columns that also sound like grouping fields, never a known sample.
+  function groupCodes(name,values,tokens){
+    const words=name.replace(/([a-z])([A-Z])/g,'$1 $2').split(/[^a-zA-Z]+/)
+    if(!words.some(w=>/^(?:groups?|grp|condition|treatment|arm|cohort|categor(?:y|ies)|sex|gender|residence|method|site|class|team|region|section|code)$/i.test(w)))return
+    // The standard preview can include very large or pasted tables.
+    // Stop at the first non-integer or thirteenth distinct value.
+    let count=0
+    const codes=new Set()
+    for(let value of values){
+      if(tokens){
+        const raw=String(value).trim()
+        if(tokens[raw])continue
+        value=Number(raw)
+      }
+      if(!Number.isSafeInteger(value))return
+      codes.add(value)
+      if(codes.size>12)return
+      count++
+    }
+    if(codes.size<2||codes.size===count)return
+    const sorted=[...codes].sort((a,b)=>a-b)
+    return codes.size>4?sorted.slice(0,4).join(', ')+'…':sorted.slice(0,-1).join(', ')+' and '+sorted.at(-1)
+  }
+  function codeQuestions(){
+    const s=session
+    find('.fc-codes').innerHTML=s.columns.filter(c=>c.codes).map(c=>{
+      const type=c.confirmed?s.p.typeList[c.i]:''
+      const choice=(value,label,hint)=>'<button type="button" class="fc-btn" data-fc="code" data-column="'+c.i+'" data-value="'+value+'" aria-pressed="'+(type===value)+'">'+
+        '<strong>'+label+'</strong><span>'+hint+'</span></button>'
+      const tip=type==='ordinal'?'Ordered categories selected':type==='id'?'ID selected':
+        'Choose group names if each number stands for a different category.'
+      return '<div class="fc-code" role="group" aria-labelledby="fc-question-'+c.i+'">'+
+        '<div><strong id="fc-question-'+c.i+'">What do '+esc(c.codes)+' mean in “'+esc(c.name)+'”?</strong>'+
+        '<span>'+tip+'</span></div><div class="fc-code-answers">'+
+        choice('nominal','Group names','Nominal · like teams')+
+        choice('continuous','Measurements','Continuous · like hours')+'</div></div>'
+    }).join('')
+  }
+  function reviewCodes(){
+    const first=session.columns.find(c=>c.codes&&!c.confirmed)
+    if(!first)return true
+    find('.fc-code-alert').textContent='Choose what the numbers in “'+first.name+'” mean to continue.'
+    const button=find('[data-column="'+first.i+'"][data-fc="code"]')
+    button.focus({preventScroll:true})
+    button.closest('.fc-code').scrollIntoView({block:'nearest'})
+    return false
+  }
+  function confirmType(i,value){
+    const s=session
+    s.columns[i].confirmed=true
+    s.p.typeList[i]=value
+    el('ps-import-preview').querySelector('[data-import-type="'+i+'"]').value=value
+    s.plans=[];s.index=0
+    find('.fc-code-alert').textContent=''
+    table()
+  }
+
+  // New tabs opt in at creation. Existing charts have no pending label
+  // record, so a later save or reopen cannot rename a pre-existing chart.
+  function knownSample(){
+    return PROJECT.charts.some(c=>c.firstChart?.sample===true||c.guidedLabels?.sample===true)
+  }
+  function prepareLabels(chart,sample){
+    chart.guidedLabels={pending:chart.name,sample:sample??knownSample()}
+  }
+  function guidedLabels(chart){
+    const a=chart?.guidedLabels
+    if(!a||typeof a.pending!=='string'||typeof a.sample!=='boolean')return a
+    const mod=chart.module,r=chart.roles?.[mod]
+    const kind=Object.keys(goal).find(k=>goal[k][1]===mod)
+    if(!kind||!r||!chart.options)return
+    const x=r.xvar||r.var,y=r.yvar||''
+    if(!x||typeof x!=='string'||typeof y!=='string'||((kind==='means'||kind==='scatter')&&!y))return
+    const st=chart.options[mod]||(chart.options[mod]={})
+    const spec=parseSpec(st.chartSpec)
+    for(const [key,col] of [['xTitle',x],['yTitle',y]]){
+      // A previously formatted axis (even a deliberately blank one) wins.
+      if(!col||spec[key]!=null||st[key]!=null||spec[key+'Override']!=null||st[key+'Override']!=null)continue
+      spec[key+'Override']=st[key+'Override']=true
+      spec[key]=st[key]=axis(col,a.sample)
+    }
+    st.chartSpec=JSON.stringify(spec)
+    Object.assign(a,{kind,x,y,auto:a.pending===chart.name})
+    delete a.pending
+    if(a.auto)nameGuidedChart(chart,a)
+    return a
+  }
+  function nameGuidedChart(chart,a){
+    const base=title(a,a.sample)
+    const used=new Set(PROJECT.charts.filter(c=>c!==chart).map(c=>c.name))
+    let name=base
+    for(let n=2;used.has(name);n++)name=base+' ('+n+')'
+    chart.name=a.generated=name
+  }
+  function exampleFor(mod){
+    if(!knownSample())return
+    return ({
+      plotbuilder:'Do exam scores differ by study method?',
+      xyplotbuilder:'Do students who sleep longer tend to have higher GPAs?',
+      distplotbuilder:'How spread out are the exam scores?',
+      freqplotbuilder:'How many students use each study method?',
+      corrplotbuilder:'How are sleep, stress and exam scores related?',
+      rmplotbuilder:'Did stress change for the same students over time?',
+      likertplotbuilder:'How did students rate each survey item?'
+    })[mod]
+  }
+  function questionFor(mod){
+    const kind=Object.keys(goal).find(k=>goal[k][1]===mod)
+    return kind?goal[kind][0]:({
+      corrplotbuilder:'Compare several relationships',
+      rmplotbuilder:'Compare repeated measurements',
+      likertplotbuilder:'Summarize survey ratings'
+    })[mod]||MODULES[mod].label
+  }
+
   function profile(c){
     const s=session,col=s.t.columns[c.name],type=s.p.typeList[c.i]
     const values=col.filter(x=>x!=null&&x!==''&&!(typeof x==='number'&&!Number.isFinite(x)))
@@ -46359,6 +46507,7 @@ const firstChart=(()=>{
     const counts=new Map()
     for(const v of values)counts.set(v,(counts.get(v)||0)+1)
     const unique=counts.size
+    if(type==='continuous'&&!s.sample&&!c.codes)c.codes=groupCodes(c.name,values)
     const label=type==='continuous'?'numeric values':'categories'
     const info=fmt(unique)+' distinct '+(type==='id'?'IDs':label)+', '+fmt(missing)+' missing'
     let hist=''
@@ -46392,6 +46541,7 @@ const firstChart=(()=>{
       (s.warnings.length?'<div class="fc-caution" role="alert">'+s.warnings.map(esc).join('<br>')+'</div>':'')+
       '<div class="fc-tools"><h2>Data preview</h2><div class="fc-pages"><span id="fc-pos"></span>'+btn('prev',icon('left'),'fc-page','Previous columns')+btn('next',icon('right'),'fc-page','Next columns')+'</div></div>'+
       '<div class="fc-grid" tabindex="0" role="region" aria-label="First six rows of data"><table><thead><tr></tr></thead><tbody></tbody></table></div>'+
+      '<div class="fc-codes"></div><div class="fc-code-alert" role="alert"></div>'+
       '<div class="fc-hint" role="status"></div>'+
       '<footer class="fc-foot"><div class="fc-local">'+icon('lock',15)+'Analyzed on this device</div><div class="fc-actions">'+btn('data','Open in Data','fc-flat')+btn('choose','Choose a chart '+icon('next'),'fc-main')+'</div></footer></section>')
     const drawer=find('.fc-settings')
@@ -46436,7 +46586,8 @@ const firstChart=(()=>{
       missing+=item.missing
       if(item.missing)omissions.push([c.name,item.missing])
       return '<th scope="col" data-kind="'+type+'"><div class="fc-colname" title="'+esc(c.name)+'">'+esc(c.name)+'</div>'+
-        '<div class="fc-type">'+icon(type,15)+'<select data-type="'+c.i+'" aria-label="Type for '+esc(c.name)+'">'+options(VAR_TYPES.map(x=>[x.key,x.label]),type)+'</select>'+icon('down',13)+'</div>'+
+        '<div class="fc-type">'+icon(c.codes&&!c.confirmed?'info':type,15)+'<select data-type="'+c.i+'" aria-label="Type for '+esc(c.name)+'">'+(c.codes&&!c.confirmed?'<option value="" disabled selected>Check type</option>':'')+
+          options(VAR_TYPES.map(x=>[x.key,x.label]),c.codes&&!c.confirmed?'':type)+'</select>'+icon('down',13)+'</div>'+
         '<div class="fc-profile" title="'+esc(item.info)+'" aria-label="'+esc(item.info)+'">'+item.hist+'</div></th>'
     }).join('')
     const meta=find('#fc-meta')
@@ -46461,6 +46612,7 @@ const firstChart=(()=>{
       const value=row[c.i]??''
       return '<td title="'+esc(value)+'">'+(value===''?'<span class="fc-blank">Missing</span>':esc(value))+'</td>'
     }).join('')+'</tr>').join('')
+    codeQuestions()
     const ids=columns.filter(c=>p.typeList[c.i]==='id')
     find('.fc-hint').innerHTML=icon('info',17)+'<span>'+(ids.length===1?'<strong>'+esc(ids[0].name)+'</strong> identifies rows. It stays in your data and is left out of chart suggestions.':ids.length?'ID columns stay in your data and are left out of chart suggestions.':'You can change a column’s type under its name before importing.')+'</span>'
     const available=plans().length>0
@@ -46480,7 +46632,9 @@ const firstChart=(()=>{
     const numbers=vars.filter(v=>v.type==='continuous'&&v.unique>0).map(v=>v.name)
     const groups=vars.filter(v=>['nominal','ordinal'].includes(v.type)&&v.unique>1&&v.unique<=12).map(v=>v.name)
     s.numbers=numbers;s.groups=groups
-    const pick=(list,preferred)=>s.sample&&list.includes(preferred)?preferred:list[0]
+    const checkedGroup=s.columns.find(c=>c.codes&&c.confirmed&&groups.includes(c.name))
+    const pick=(list,preferred)=>s.sample&&list.includes(preferred)?preferred:
+      list===groups&&checkedGroup?checkedGroup.name:list[0]
     const list=[]
     if(numbers.length&&groups.length)list.push({kind:'means',x:pick(groups,'study_method'),y:pick(numbers,'exam_score'),style:'bar',error:'ci95'})
     if(numbers.length>1){
@@ -46646,7 +46800,7 @@ const firstChart=(()=>{
     if(!s?.route||s.p!==parsed)return
     PROJECT.ui.workspace=s.route==='data'?'data':'chart'
     PROJECT.ui.dataOpen=s.route==='data'
-    if(s.route!=='create')return
+    if(s.route!=='create')return prepareLabels(activeChart(),s.sample)
     const {mod,roles,spec,name}=s.preview,chart=activeChart()
     if(window.startBarFormatting&&s.sample&&mod==='plotbuilder'){
       roles.groupVar='residence'
@@ -46675,10 +46829,7 @@ const firstChart=(()=>{
     const s=session,node=e.target
     if(node.hasAttribute('data-type')){
       const i=+node.dataset.type
-      s.p.typeList[i]=node.value
-      el('ps-import-preview').querySelector('[data-import-type="'+i+'"]').value=node.value
-      s.plans=[];s.index=0
-      table()
+      confirmType(i,node.value)
       find('[data-type="'+i+'"]').focus({preventScroll:true})
       return
     }
@@ -46705,6 +46856,14 @@ const firstChart=(()=>{
     if(action==='prev'||action==='next'){
       find('.fc-grid').scrollBy({left:s.perPage*s.cell*(action==='prev'?-1:1),behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'instant':'smooth'})
     }
+    if(action==='code'){
+      const choice=e.target.closest('[data-fc="code"]')
+      const i=+choice.dataset.column,value=choice.dataset.value
+      confirmType(i,value)
+      find('[data-fc="code"][data-column="'+i+'"][data-value="'+value+'"]').focus({preventScroll:true})
+      return
+    }
+    if((action==='choose'||action==='data')&&!reviewCodes())return
     if(action==='choose')return choose()
     if(action==='back')return back()
     if(['manual','data','create'].includes(action))return finish(action)
@@ -46718,7 +46877,7 @@ const firstChart=(()=>{
   }
   // Follow later role edits in Studio. Never overwrite titles the researcher has edited.
   function refresh(chart){
-    const a=chart?.firstChart
+    const a=chart?.firstChart||guidedLabels(chart)
     if(!a||typeof a!=='object'||typeof a.sample!=='boolean'||!Object.hasOwn(goal,a.kind)||goal[a.kind][1]!==chart.module)return
     const r=chart.roles?.[chart.module],st=chart.options?.[chart.module]
     if(!r||!st||typeof a.x!=='string'||typeof a.y!=='string')return
@@ -46733,9 +46892,9 @@ const firstChart=(()=>{
       }
     }
     update('x',a.x,x);update('y',a.y,y)
-    if(a.auto&&title(a,a.sample)!==chart.name)a.auto=false
+    if(a.auto&&(a.generated??title(a,a.sample))!==chart.name)a.auto=false
     a.x=x;a.y=y
-    if(a.auto)chart.name=title(a,a.sample)
+    if(a.auto)nameGuidedChart(chart,a)
     st.chartSpec=JSON.stringify(spec)
   }
   function summary(payload){
@@ -46753,7 +46912,7 @@ const firstChart=(()=>{
     if(label)details.dataset.fcSummary=label
     else delete details.dataset.fcSummary
   }
-  return {apply,offer,sample,wire,leave,refresh,summary}
+  return {apply,offer,sample,wire,leave,refresh,summary,prepareLabels,questionFor,exampleFor,groupCodes}
 })()
 
 
@@ -47162,6 +47321,7 @@ const firstChart=(()=>{
                id: snap && snap.id,
                name: PROJECT.name || "the previous project",
                charts: PROJECT.charts.length,
+               request: requestedCopyState(),
                unsavedFile: unsavedEdits ? (FILE_LABEL || projectFileName()) : "" };
     } catch (e) {
       return { id:PROJECT.id, name:PROJECT.name, charts:PROJECT.charts.length };
@@ -47369,9 +47529,13 @@ const firstChart=(()=>{
     if (prev.id === PROJECT.id) keptAs = prev.keptAs || "";
     else inRecents = recentMatches(prev, PROJECT);
     var openedAt = saveTicket();
-    var what = prev.unsavedFile
+    var what = prev.request === "requested"
+      ? "A download was requested for " + prev.name + ". Check Downloads for the file."
+      : prev.request === "older"
+      ? prev.name + " changed after the last download request."
+      : prev.unsavedFile
       ? prev.name + " had changes not saved to " + prev.unsavedFile + "."
-      : prev.name + " (" + prev.charts + noun + ") was not saved to a file.";
+      : prev.name + " (" + prev.charts + noun + ") has no confirmed file copy.";
     showUndoToast("Opened " + whatOpened + ". " + what +
                   (keptAs
                     ? " That version is in Recent projects on the start " +
@@ -51620,7 +51784,7 @@ const firstChart=(()=>{
   // discipline: the newest entry's version must equal APP_VERSION, so shipping
   // a release without a note here fails the suite.
   var RELEASE_NOTES = [
-    { version: "3.3.0-studio.rc7", date: "Studio preview", notes: [
+    { version: "3.3.0-studio.rc8", date: "Studio preview", notes: [
       "PDF exports use the updated jsPDF 4.2.1 library for charts, Notebook figures and layouts.",
       "Save project requests a download. Check it against your open work with File > Check downloaded copy. Changes made in a second tab can be kept separately in File > Tab copies.",
       "Choose Student wellbeing from the start screen to explore 20 charts and two saved Notebook pages.",
@@ -54494,7 +54658,7 @@ const firstChart=(()=>{
     hide: 'button[aria-label$="hide elements"]',
     settings: 'button[aria-label="Chart settings"]',
     find: '[data-role="setting-search-trigger"]',
-    add: 'button[aria-label="Add to chart"]'
+    add: 'button[data-studio-add]'
   };
   function phoneMoreRun(which) {
     var host = hostEl();
@@ -55595,11 +55759,11 @@ function openFigureFiles(target, selected, notifyPreview){
  panel.querySelector('.ps-export-body').prepend(label)
  const scopes=new Map()
  function add(scope,text){
-  const n=pinsForScope(scope).length
+  const n=scope.kind==='page'?1:pinsForScope(scope).length
   if(!n)return
-  const key=scope.kind
+  const key=scope.kind==='page'&&scope.pinId!==target?.id?'page-'+scope.pinId:scope.kind
   scopes.set(key,scope)
-  const name=key==='page'?text:text+' ('+n+(n===1?' figure':' figures')+')'
+  const name=scope.kind==='page'?text:text+' ('+n+(n===1?' figure':' figures')+')'
   select.append(new Option(name,key))
  }
  if(hasPreview){
@@ -55613,12 +55777,18 @@ function openFigureFiles(target, selected, notifyPreview){
  }
  if(board.pins.length)add({kind:'active',board},'This section · '+board.name)
  add({kind:'all'},'Entire Notebook')
+ for(const section of pinBoards())for(const [i,pin] of section.pins.entries()){
+  if(pin===target)continue
+  add({kind:'page',pinId:pin.id},section.name+' · Page '+(i+1)+' · '+pinPageLabel(pin,i))
+ }
  fxSession={dialog,select,label,panel,holder,notifyPreview}
  document.body.append(dialog)
  dialog.addEventListener('cancel',e=>{e.preventDefault();closeExporter()})
  dialog.addEventListener('close',()=>{if(fxSession?.dialog===dialog&&!EXPORT_BUSY)closeExporter()})
  const name=el('ps-export-name')
  const rec=el('ps-export-record')
+ const personal=el('ps-export-personal')
+ personal.addEventListener('change',updateExportUI)
  let manualName=false
  name.addEventListener('input',edited)
  rec.addEventListener('change',updateExportUI)
@@ -55629,9 +55799,11 @@ function openFigureFiles(target, selected, notifyPreview){
   recordField.parentNode.insertBefore(recordField,recordNext)
   name.removeEventListener('input',edited)
   rec.removeEventListener('change',updateExportUI)
+  personal.removeEventListener('change',updateExportUI)
  }
  function scopeValue(){return scopes.get(select.value)||{kind:'selected',pins:[]}}
  select.onchange=()=>{
+  personal.checked=false
   EXPORT_PIN_SCOPE=scopeValue()
   if(!manualName)name.value=pinExportBase(EXPORT_PIN_SCOPE)
   setExportStatus('',false)
@@ -55642,10 +55814,10 @@ function openFigureFiles(target, selected, notifyPreview){
  EXPORT_PIN_SCOPE=scopeValue()
  openExporter()
  EXPORT_LAST_FOCUS=focusBefore
- el('ps-export-title').textContent='Export figures'
- el('ps-export-sub').textContent='Save the artwork. Use Print preview for tables and captions.'
- el('ps-export-record-note').textContent='Includes the page title, number, date, source analysis and your page notes. Review these before sharing.'
- // A separate opt-in prevents private notes leaking from an unchecked report.
+ el('ps-export-title').textContent='Export figures only'
+ el('ps-export-sub').textContent=hasPreview
+  ?'Figures only. For tables and captions, close this window and choose Print / Save report PDF.'
+  :'Figures only. For tables and captions, choose Print preview, then Print / Save report PDF.'
  rec.checked=false
  updateExportUI()
  setTimeout(()=>{if(fxSession?.dialog===dialog)select.focus()},0)
@@ -55665,7 +55837,15 @@ function bitmapFormat(pin){
 }
 function updateFigureFiles(pins,fmt,dpi){
  if(!fxSession)return
- const count=pins.length,rec=pinRecordsFor(pins)
+ const personal=el('ps-export-personal')
+ const field=el('ps-export-personal-field')
+ const notes=pins.filter(pin=>pin.note?.trim()&&(fmt==='pdf'||pinSvgText(pin)))
+ field.hidden=!notes.length
+ if(field.hidden)personal.checked=false
+ field.querySelector('span').textContent=pins.length>1
+  ?'Include My notes on '+notes.length+(notes.length===1?' page':' pages')
+  :'Include My notes'
+ const count=pins.length,rec=pinRecordsFor(pins,personal.checked)
  const raster=['jpg','png','tif'].includes(fmt)
  const type=fmt==='tif'?'TIFF':fmt.toUpperCase()
  let max=0,dims='',bitmaps=0,over=false
@@ -55674,7 +55854,7 @@ function updateFigureFiles(pins,fmt,dpi){
   const original=!!pinSvgText(pin)
   if(!original)bitmaps++
   const w=pin.w||720
-  const h=(pin.h||480)+(original&&rec?pinRecordLayout(pin,rec[i],w).h:0)
+  const h=(pin.h||480)+(original&&rec?.[i]?pinRecordLayout(pin,rec[i],w).h:0)
   const factor=original&&raster?dpi/96:1
   const px=Math.round(w*factor),py=Math.round(h*factor)
   if(original&&px*py>max){max=px*py;dims=px+' × '+py}
@@ -55695,10 +55875,11 @@ function updateFigureFiles(pins,fmt,dpi){
   else info='One ZIP archive with '+(count-bitmaps)+' '+type+' and '+bitmaps+' original bitmap '+(bitmaps===1?'file.':'files.')+(raster?' New images use '+dpi+' DPI.':'')
  }
  if(bitmaps&&rec)info+=' Older bitmap pages cannot include a visible details block.'
+ if(bitmaps&&personal.checked&&fmt==='pdf')info+=' Notes on bitmap pages appear in PDF descriptions.'
  if(over)info='This image exceeds the size limit. Choose a lower resolution or a vector format.'
  el('ps-export-dims').textContent=info
  const ext=multi&&fmt!=='pdf'?'zip':count&&bitmaps===count&&fmt!=='pdf'?bitmapFormat(pins[0]):fmt
- el('ps-export-go').textContent=EXPORT_BUSY?'Preparing…':count?'Export '+(ext==='tif'?'TIFF':ext.toUpperCase()):'Export'
+ el('ps-export-go').textContent=EXPORT_BUSY?'Preparing…':count?'Export '+(ext==='tif'?'TIFF':ext.toUpperCase())+(ext==='pdf'?' · figures only':''):'Export'
  el('ps-export-go').disabled=EXPORT_BUSY||!count||over
  el('ps-export-dpi').disabled=!raster||bitmaps===count
  el('ps-export-dpi-field').style.opacity=el('ps-export-dpi').disabled?'0.52':'1'
@@ -55856,6 +56037,25 @@ window.notebookBridge={
   }
  },
  files:openFigureFiles,
+ markPage(pin){
+  // Keep the native page commands in sync without re-rendering the document.
+  const local=projectPins().includes(pin)
+  PIN_SEL=local?pin.id:null
+  const scroll=el('ps-pinscroll')
+  for(const pg of scroll.querySelectorAll('.ps-pinpage')){
+   const selected=pg.dataset.pinId===PIN_SEL
+   pg.classList.toggle('ps-pinpage-sel',selected)
+   const name=pg.getAttribute('aria-label')||''
+   pg.setAttribute('aria-label',name.replace(/, selected$/,'')+(selected?', selected':''))
+  }
+  for(const row of document.querySelectorAll('#ps-project-nav [data-project-pin-id]')){
+   const selected=row.dataset.projectPinId===PIN_SEL
+   row.classList.toggle('ps-project-active',selected)
+   if(selected)row.setAttribute('aria-current','page')
+   else row.removeAttribute('aria-current')
+  }
+  syncPinInspector()
+ },
  notice(t){showToast(t)},
  active(){return activePinBoard().name},
  board(){return activePinBoard()},
