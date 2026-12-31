@@ -520,7 +520,7 @@
   function pageSizeText(page) {
     return pxToUnit(page.w) + " \u00d7 " + pxToUnit(page.h) + " " + unitLabel();
   }
-  var APP_VERSION = "3.3.0-studio.rc6";
+  var APP_VERSION = "3.3.0-studio.rc7";
   // The build stamp. The version alone cannot identify the code that
   // drew a figure: the hosted app deploys from main ahead of tagged
   // releases, so one version number covers weeks of builds, and a
@@ -9827,7 +9827,63 @@
     }
     return n;
   }
+  function pdfImageError(reason) {
+    var error = new Error("This PDF would leave out part of the figure. " + reason +
+      " Try a smaller PNG or JPEG, or export the figure as PNG or SVG.");
+    error.pdfPictureMissing = true;
+    return error;
+  }
+
+  // Check the actual saved picture before passing it to either PDF library.
+  // Never resolve a path or fetch a URL to reconstruct a missing picture.
+  function checkPdfImage(src, legacy) {
+    var invalid = "The saved picture is missing or has an unsupported format.";
+    if (typeof src !== "string") throw pdfImageError(invalid);
+    var header = /^data:image\/(png|jpe?g|gif|webp|bmp|svg\+xml)(?:;charset=[\w.-]+)?(;base64)?,/i.exec(src);
+    if (!header) throw pdfImageError(invalid);
+    var type = header[1].toLowerCase();
+    var length = src.length - header[0].length;
+    if (!length || (!header[2] && type !== "svg+xml")) throw pdfImageError(invalid);
+    if (header[2]) {
+      var padding = src.endsWith("==") ? 2 : src.endsWith("=") ? 1 : 0;
+      if (length * 0.75 - padding > IMG_REFUSE_BYTES)
+        throw pdfImageError("A saved picture exceeds the 50 MB image limit.");
+    } else if (length > IMG_REFUSE_BYTES) {
+      throw pdfImageError("A saved picture exceeds the 50 MB image limit.");
+    }
+    var start = src.slice(header[0].length, header[0].length + 12);
+    if (type === "png" && start.startsWith("iVBORw0KGgo")) return "PNG";
+    if ((type === "jpeg" || type === "jpg") && start.startsWith("/9j/")) return "JPEG";
+    if (legacy || !/^(gif|webp|bmp|svg\+xml)$/.test(type)) throw pdfImageError(invalid);
+  }
+
+  function addNotebookBitmap(pdf, src, dims) {
+    var format = checkPdfImage(src, true);
+    return new Promise(function (resolve, reject) {
+      var image = new Image();
+      image.onerror = function () { reject(pdfImageError("A saved picture could not be read.")); };
+      image.onload = function () {
+        try {
+          // Preserve the original pixels. The browser only checks that it can read them.
+          pdf.addImage(src, format, 0, 0, dims.w, dims.h);
+          resolve();
+        } catch (err) { reject(pdfImageError("A saved picture could not be converted.")); }
+      };
+      image.src = src;
+    });
+  }
+
   function pdfSvgChecked(pdf, root, opts) {
+    try {
+      var pictures = root.querySelectorAll("image");
+      for (var i = 0; i < pictures.length; i++) {
+        var im = pictures[i];
+        var href = im.getAttribute("href");
+        var xlink = im.getAttributeNS("http://www.w3.org/1999/xlink", "href");
+        checkPdfImage(href || xlink, false);
+        if (href && xlink && href !== xlink) checkPdfImage(xlink, false);
+      }
+    } catch (err) { return Promise.reject(err); }
     var expected = pdfRasterImageCount(root), added = 0, orig = pdf.addImage;
     if (expected) pdf.addImage = function () { added++; return orig.apply(this, arguments); };
     function restore() { if (expected) pdf.addImage = orig; }
@@ -10086,7 +10142,7 @@
             }).then(resolve, function (e) {
               try { console.warn("Pandion Plots vector PDF conversion failed", e); } catch (ignore) {}
               if (e && e.pdfPictureMissing) {
-                reject(new Error((doc.name || "A layout") + ": " + PDF_PICTURE_MISSING_TEXT));
+                reject(new Error((doc.name || "A layout") + ": " + e.message));
                 return;
               }
               reject(new Error((doc.name || "A layout") +
@@ -14114,8 +14170,7 @@
               { x: 0, y: 0, width: d.w, height: d.h,
                 loadExternalStyleSheets: false });
           }
-          pdf.addImage(pin.src, bitmapFormat(pin)==="jpg"?"JPEG":"PNG", 0, 0, d.w, d.h);
-          return null;
+          return addNotebookBitmap(pdf, pin.src, d);
         });
       });
     });
@@ -51565,7 +51620,8 @@ const firstChart=(()=>{
   // discipline: the newest entry's version must equal APP_VERSION, so shipping
   // a release without a note here fails the suite.
   var RELEASE_NOTES = [
-    { version: "3.3.0-studio.rc6", date: "Studio preview", notes: [
+    { version: "3.3.0-studio.rc7", date: "Studio preview", notes: [
+      "PDF exports use the updated jsPDF 4.2.1 library for charts, Notebook figures and layouts.",
       "Save project requests a download. Check it against your open work with File > Check downloaded copy. Changes made in a second tab can be kept separately in File > Tab copies.",
       "Choose Student wellbeing from the start screen to explore 20 charts and two saved Notebook pages.",
       "Projects use the existing .pand format. To bring work from another preview, save a file there, then open it here. This edition keeps its own browser storage."
