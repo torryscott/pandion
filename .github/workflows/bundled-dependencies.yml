@@ -1,0 +1,88 @@
+name: Dependency review
+on:
+  pull_request:
+    paths:
+      - 'standalone/**'
+      - 'animations/three-rules/package*.json'
+      - 'scripts/minify-widget.sh'
+      - 'scripts/verify/bundled-dependencies.*'
+      - '.github/workflows/bundled-dependencies.yml'
+      - 'website/app*/index.html'
+      - 'website/app*/lib/*pdf*.js'
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 13 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  bundled:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Test the integrity and advisory checks
+        run: python3 standalone/verify/dependency-monitor-test.py
+      - name: Rebuild the portable app
+        run: bash standalone/build-dist.sh
+      - name: Check exact versions, script bytes and reviewed advisories
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/verify/bundled-dependencies.py --online --page standalone/dist/pandion-plots.html
+
+  npm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [standalone/electron, animations/three-rules]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Audit locked runtime and build dependencies without running package code
+        working-directory: ${{ matrix.project }}
+        run: npm audit --package-lock-only --include=dev --ignore-scripts
+      - name: Verify packaging and updater APIs on the locked desktop graph
+        if: matrix.project == 'standalone/electron'
+        working-directory: standalone/electron
+        run: |
+          npm ci --engine-strict --ignore-scripts --no-audit
+          node ../verify/dependency-exports.mjs
+
+  hosted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [app, app-next]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check refreshed web assets, and both snapshots on scheduled or manual runs
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          set -eu
+          folder="website/$CHANNEL"
+          if [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            if git diff --quiet "$BEFORE" HEAD -- "$folder/index.html" "$folder/lib/*pdf*.js"; then
+              echo "$CHANNEL has no updated PDF assets or index in this change."
+              exit 0
+            fi
+          fi
+          python3 scripts/verify/bundled-dependencies.py --page "$folder/index.html"

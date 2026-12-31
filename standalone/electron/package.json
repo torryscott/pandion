@@ -15,11 +15,27 @@
     "dist:win": "electron-builder --win"
   },
   "dependencies": {
-    "electron-updater": "^6.3.9"
+    "electron-updater": "^6.8.11"
   },
   "devDependencies": {
-    "electron": "^43.4.1",
-    "electron-builder": "^26.15.7"
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0"
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "tar@^7 || 8.2.3": "8.2.3",
+      "minimatch@^10 || 11.0.31": "11.0.31",
+      "semver@^7": "7.8.6"
+    },
+    "@electron/rebuild": {
+      "node-gyp@^12 || 13.2.0": "13.2.0"
+    },
+    "@electron/universal": {
+      "minimatch@^9 || 11.0.31": "11.0.31"
+    },
+    "electron-updater": {
+      "semver@^7": "7.8.6"
+    }
   },
   "build": {
     "appId": "com.pandionplots.app",

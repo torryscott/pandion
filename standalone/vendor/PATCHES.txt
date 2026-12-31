@@ -1,0 +1,12 @@
+Local changes to the vendored libraries
+=======================================
+
+svg2pdf.umd.min.js (Dec 15 2026, performance audit PF02)
+  The data-address pattern for <image> elements ended in ((?:.|\s)*)$ and
+  now ends in ([\s\S]*)$. The two match the same text. JavaScriptCore
+  (Safari, WebKit) gives up on the first form past about a million
+  characters and reports no match, so svg2pdf fell back to fetching the
+  address as a file, failed, and left the picture out of the PDF with only a
+  console warning: a scatterplot over 4,000 points lost its points. The
+  second form is linear in every engine. Re-apply after updating svg2pdf
+  unless upstream has changed the pattern.
