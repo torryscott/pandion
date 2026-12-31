@@ -1,0 +1,15 @@
+{
+  "vendor": {
+    "jspdf.umd.min.js": {
+      "package": "jspdf",
+      "version": "4.2.1",
+      "sha256": "5feb83f439480e06687f9e6f23a8a162b12157b9606aa6ffc70c7e961b7c6013"
+    },
+    "svg2pdf.umd.min.js": {
+      "package": "svg2pdf.js",
+      "version": "2.7.0",
+      "sha256": "525080ddbb53596ad010fd7be1b0018ec4aca6d478e470cf43e91b273a685897"
+    }
+  },
+  "widgetMinifier": "5.51.4"
+}
