@@ -25,8 +25,8 @@ if (window.navigator.standalone === true) {
      and website/build.sh from scripts/build-stamp.sh (commit date + sha of
      the last commit that touched the shipped sources). ps-shell reads it
      into APP_BUILD for exports, saved projects, and the About dialog. -->
-<meta name="pandion-build" content="2026-12-31T23:04Z 028ffdd5a8ac">
-<meta name="pandion-source" content="028ffdd5a8ac7f5575df8fa01774903b940c2446">
+<meta name="pandion-build" content="2027-01-01T17:18Z ce1288ed4e21">
+<meta name="pandion-source" content="ce1288ed4e21ae6fb974cd53ed690e248d9c4793">
 <meta name="pandion-engine" content="3.3.0 (1cd8dee)">
 <title>Pandion Studio · Explain preview</title>
 <!-- PREVIEW COPY. The work queued for the next release, shown here before
@@ -16606,6 +16606,99 @@ body.ps-phone .ps-page:has(.ps-narrow-inspector-open .cv-show .xp-study.xp-pt) #
  #cv-panel .xp-study .xp-ap-content .xp-ap-detail{min-height:36px}
 }
 
+/* Phones keep their touch layout (bottom sheet, share sheet, More),
+   but wear the same Studio chrome as a computer: the navy bar, the
+   segmented workspace switcher, white cards on the pale page and the
+   segmented panel tabs. Scoped to body.ps-phone so desktop and the
+   narrow mouse layout are unchanged. */
+body.ps-phone {
+  --pz-page: #f4f7fb;
+  --pz-track: #edf2f8;
+  --pz-track-line: #dee6f0;
+  --pz-active: #1e5da6;
+  --pz-muted: #4e6681;
+  --pz-ink: #11559e;
+  --pz-card-line: #ccd9e7;
+  background: var(--pz-page);
+}
+
+/* App bar: the desktop navy, quieter buttons, the primary action in Studio blue. */
+body.ps-phone .ps-appbar {background: #112f52}
+body.ps-phone .ps-appbar :is(#ps-narrow-menu, #ps-phone-keep) {
+  background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16);
+  border-radius: 7px; font-weight: 550;
+}
+body.ps-phone .ps-appbar #ps-phone-export {
+  background: #18569e; border: 1px solid #2f6cb4; border-radius: 7px; font-weight: 600;
+}
+
+/* Page and chart card, as on a computer. */
+body.ps-phone #ps-main-workspace {background: var(--pz-page); padding: 8px 8px 10px}
+body.ps-phone #ps-main-workspace > .ps-card:not([style*="display:none"]):not([style*="display: none"]) {
+  border: 1px solid var(--pz-card-line); border-radius: 9px;
+  box-shadow: 0 1px 2px rgba(25,59,97,.07), 0 5px 13px rgba(35,56,74,.043);
+}
+
+/* Chart tabs: the selected tab is a raised white pill, not an underline. */
+body.ps-phone #ps-tabrow {border-bottom: 0}
+body.ps-phone #ps-tabs .ps-tab {border-radius: 6px}
+body.ps-phone #ps-tabs .ps-tab.ps-tab-active {
+  background: #fff; color: #1556a8; border-bottom-color: transparent;
+  box-shadow: 0 1px 2px rgba(19,40,69,.1), 0 0 0 .5px rgba(26,66,81,.086);
+}
+body.ps-phone #ps-tabs .ps-tab.ps-tab-active::after {display: none}
+
+/* Setup and More beside the chart: Studio's light command buttons. */
+body.ps-phone :is(#ps-phone-setup, #ps-phone-more) {
+  background: var(--pz-track); color: var(--pz-ink);
+  border: 1px solid var(--pz-track-line); border-radius: 7px; font-weight: 600;
+}
+body.ps-phone :is(#ps-phone-setup, #ps-phone-more)[aria-expanded=true] {
+  background: var(--pz-active); color: #fff; border-color: var(--pz-active);
+}
+
+/* The four workspaces: the desktop's segmented switcher (one pale track,
+   the current workspace a filled blue pill), kept at the bottom edge where
+   a thumb reaches it. */
+body.ps-phone .ps-phone-nav {
+  position: relative; gap: 1px;
+  background: var(--pz-page); border-top: 1px solid var(--pz-track-line);
+  padding: 9px 11px max(9px, min(10px, env(safe-area-inset-bottom, 0px)));
+}
+body.ps-phone .ps-phone-nav::before {
+  content: ""; position: absolute; z-index: 0; pointer-events: none;
+  inset: 6px 8px max(6px, calc(min(10px, env(safe-area-inset-bottom, 0px)) - 3px));
+  background: var(--pz-track); border-radius: 10px; box-shadow: inset 0 0 0 1px var(--pz-track-line);
+}
+body.ps-phone .ps-phone-nav button {
+  position: relative; z-index: 1; display: flex; flex-direction: row; align-items: center;
+  justify-content: center; gap: 6px;
+  height: calc(var(--ps-phone-nav-h, 56px) - 18px); border-radius: 7px;
+  color: var(--pz-muted); font-weight: 520; background: transparent;
+}
+body.ps-phone .ps-phone-nav button[aria-current=page] {
+  background: var(--pz-active); color: #fff; font-weight: 600;
+  box-shadow: 0 1px 2px rgba(29,53,85,.16);
+}
+body.ps-phone .ps-phone-nav button svg {width: 17px; height: 17px; flex: none}
+body.ps-phone .ps-phone-nav button[aria-current=page] svg {stroke-width: 2}
+
+/* The chart panel sheet: the desktop's segmented tabs, icon over label. */
+body.ps-phone #ps-inspector-chart:not(.ps-dock-live) #cv-tools.cv-tools {
+  margin: 8px 12px 4px; padding: 4px; gap: 2px;
+  background: #e3ebf6; border-radius: 9px;
+}
+body.ps-phone #ps-inspector-chart:not(.ps-dock-live) #cv-tools.cv-tools button {
+  flex-direction: column; gap: 3px; min-height: 48px; padding: 0 2px;
+  background: transparent; color: var(--pz-muted); border-radius: 6px;
+  font-size: 12px; font-weight: 550;
+}
+body.ps-phone #ps-inspector-chart:not(.ps-dock-live) #cv-tools.cv-tools button[aria-pressed=true] {
+  background: #fff; color: var(--pz-ink); font-weight: 650;
+  box-shadow: 0 1px 4px rgba(37,73,118,.133), 0 0 0 .5px rgba(37,73,118,.03);
+}
+body.ps-phone #ps-inspector-chart:not(.ps-dock-live) #cv-tools.cv-tools button svg {width: 17px; height: 17px}
+
 </style>
 </head>
 <body data-chart-navigation="charts" data-design="classic" data-edition="modern" data-study="canvas" data-editor="studio" data-studio-statistics="1">
@@ -18876,11 +18969,11 @@ body.ps-phone .ps-page:has(.ps-narrow-inspector-open .cv-show .xp-study.xp-pt) #
     </div>
     <div class="ps-dialog-body">
       <div class="ps-about-grid">
-        <span>Version</span><strong id="ps-about-version">3.3.0-studio.rc9.explain.9</strong>
+        <span>Version</span><strong id="ps-about-version">3.3.0-studio.rc9.explain.10</strong>
         <span>Build</span><strong id="ps-about-build"></strong>
         <span>Edition</span><strong>Local Explain preview</strong>
         <span>Base engine</span><strong>3.3.0 (1cd8dee)</strong>
-        <span>Licence</span><strong>GPL-3.0 &middot; <a class="ps-about-link" download href="Pandion-Studio-rc9-explain9-source.zip">Source and notices (ZIP)</a></strong>
+        <span>Licence</span><strong>GPL-3.0 &middot; <a class="ps-about-link" download href="Pandion-Studio-rc9-explain10-source.zip">Source and notices (ZIP)</a></strong>
         <span>Copyright</span><strong>&copy; 2026 Torry Scott Dennis</strong>
         <!-- t3-56: this read as inert text beside a Version and a Licence,
              which is the one row a stuck student would actually try to use. -->
@@ -24264,7 +24357,7 @@ function oT(t){if(sT(!1),t.addKind)try{Yv();var e=ps.querySelector('[data-kind="
 //# sourceURL=graphbuilder2.min.c4b90a4770.js
 </script>
 <script src="lib/ps-tours.013e499fb6.js"></script>
-<script src="lib/ps-shell.02c9855f47.js"></script>
+<script src="lib/ps-shell.bfe55c41f9.js"></script>
 <script src="lib/studio-editor.6eb8715d22.js"></script>
 <script src="lib/studio-statistics.c1667d524a.js"></script>
 <script src="lib/studio-guides.0611640acf.js"></script>
