@@ -520,7 +520,7 @@
   function pageSizeText(page) {
     return pxToUnit(page.w) + " \u00d7 " + pxToUnit(page.h) + " " + unitLabel();
   }
-  var APP_VERSION = "3.3.0-studio.rc9.explain.10";
+  var APP_VERSION = "3.3.0-studio.rc9.explain.11";
   // The build stamp. The version alone cannot identify the code that
   // drew a figure: the hosted app deploys from main ahead of tagged
   // releases, so one version number covers weeks of builds, and a
@@ -1601,7 +1601,7 @@
   // beside. The engine takes the container through
   // window.__gb2_inspectorDockHost = { el, active } and asks active() per
   // placement; jamovi never ships the key and is untouched.
-  var DOCK_BESIDE = false, DOCK_LIVE_WAS = false, DOCK_SYNC_QUEUED = false;
+  var DOCK_BESIDE = false, DOCK_LIVE_WAS = false, DOCK_SYNC_QUEUED = false, PHONE_DOCK_OPENED = false;
   function panelDockPref() {
     return /^(auto|below|beside)$/.test(APP_PREFS.panelDock) ? APP_PREFS.panelDock : "auto";
   }
@@ -1649,7 +1649,8 @@
     // a bar showed nothing at all (found by mobile-check, Nov 2026). The
     // same media query the stylesheet uses decides it, so the two can never
     // disagree, and a stored Beside preference waits for a wider window.
-    if (want && dockColumnIsDrawer()) want = false;
+    if (document.body.classList.contains("ps-phone")) want = true;
+    else if (want && dockColumnIsDrawer()) want = false;
     var changed = want !== DOCK_BESIDE;
     DOCK_BESIDE = want;
     try { document.body.classList.toggle("ps-dock-beside", want); } catch (e) {}
@@ -1748,6 +1749,25 @@
     var card = el("ps-settings-panel");
     if (card) card.classList.toggle("ps-dock-head-off", live);
     if (live !== DOCK_LIVE_WAS) {
+      if (document.body.classList.contains("ps-phone")) {
+        try {
+          if (live) {
+            PHONE_DOCK_OPENED = NARROW_OPEN !== "inspector";
+            if (PHONE_DOCK_OPENED) narrowSet("inspector", true);
+          } else if (PHONE_DOCK_OPENED) {
+            PHONE_DOCK_OPENED = false;
+            // Done returns to the Format page: close the sheet. A tap on
+            // Setup, Explain or Statistics closes the editor too, then
+            // opens that tab a frame later: keep the sheet for it.
+            window.setTimeout(function () {
+              var fmt = document.getElementById("pd-format");
+              var pane = el("ps-inspector-chart");
+              if (NARROW_OPEN === "inspector" && fmt && fmt.getAttribute("aria-pressed") === "true" &&
+                  !(pane && pane.classList.contains("ps-dock-live"))) narrowSet(null, true);
+            }, 320);
+          }
+        } catch (eP) {}
+      }
       if (live) {
         try { var col = document.querySelector(".ps-controls"); if (col) col.scrollTop = 0; } catch (eS) {}
         // Beside the chart nothing needs revealing: the height the reserve
@@ -51928,7 +51948,7 @@ const firstChart=(()=>{
   // discipline: the newest entry's version must equal APP_VERSION, so shipping
   // a release without a note here fails the suite.
   var RELEASE_NOTES = [
-    { version: "3.3.0-studio.rc9.explain.10", date: "Studio preview", notes: [
+    { version: "3.3.0-studio.rc9.explain.11", date: "Studio preview", notes: [
       "PDF exports use the updated jsPDF 4.2.1 library for charts, Notebook figures and layouts.",
       "Save project requests a download. Check it against your open work with File > Check downloaded copy. Changes made in a second tab can be kept separately in File > Tab copies.",
       "Choose Student wellbeing from the start screen to explore 20 charts and two saved Notebook pages.",

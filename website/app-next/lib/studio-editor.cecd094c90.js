@@ -8872,7 +8872,7 @@ function updateVariation(w,card,graph,live,desktop){
    }else {lastKey='';window.studioExplain?.leave()}
  }
  blueUpdate(w,card,desktop,live)
- studioFormat.sync(chart,card,desktop,graph,live)
+ studioFormat.sync(chart,card,desktop||body.classList.contains("ps-phone"),graph,live)
 }
 function writeDetails(card,size){
  panel.replaceChildren()

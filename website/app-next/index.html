@@ -25,8 +25,8 @@ if (window.navigator.standalone === true) {
      and website/build.sh from scripts/build-stamp.sh (commit date + sha of
      the last commit that touched the shipped sources). ps-shell reads it
      into APP_BUILD for exports, saved projects, and the About dialog. -->
-<meta name="pandion-build" content="2027-01-01T17:18Z ce1288ed4e21">
-<meta name="pandion-source" content="ce1288ed4e21ae6fb974cd53ed690e248d9c4793">
+<meta name="pandion-build" content="2027-01-01T22:11Z cb5e429bdecc">
+<meta name="pandion-source" content="cb5e429bdeccbbf38043b375d93e6e8126ccf430">
 <meta name="pandion-engine" content="3.3.0 (1cd8dee)">
 <title>Pandion Studio · Explain preview</title>
 <!-- PREVIEW COPY. The work queued for the next release, shown here before
@@ -16684,20 +16684,30 @@ body.ps-phone .ps-phone-nav button svg {width: 17px; height: 17px; flex: none}
 body.ps-phone .ps-phone-nav button[aria-current=page] svg {stroke-width: 2}
 
 /* The chart panel sheet: the desktop's segmented tabs, icon over label. */
-body.ps-phone #ps-inspector-chart:not(.ps-dock-live) #cv-tools.cv-tools {
+body.ps-phone #ps-inspector-chart #cv-tools.cv-tools {
   margin: 8px 12px 4px; padding: 4px; gap: 2px;
   background: #e3ebf6; border-radius: 9px;
 }
-body.ps-phone #ps-inspector-chart:not(.ps-dock-live) #cv-tools.cv-tools button {
-  flex-direction: column; gap: 3px; min-height: 48px; padding: 0 2px;
+body.ps-phone #ps-inspector-chart #cv-tools.cv-tools button {
+  flex: 1 1 0; min-width: 0; flex-direction: column; gap: 3px; min-height: 48px; padding: 0 2px;
   background: transparent; color: var(--pz-muted); border-radius: 6px;
   font-size: 12px; font-weight: 550;
 }
-body.ps-phone #ps-inspector-chart:not(.ps-dock-live) #cv-tools.cv-tools button[aria-pressed=true] {
+body.ps-phone #ps-inspector-chart #cv-tools.cv-tools button[aria-pressed=true] {
   background: #fff; color: var(--pz-ink); font-weight: 650;
   box-shadow: 0 1px 4px rgba(37,73,118,.133), 0 0 0 .5px rgba(37,73,118,.03);
 }
-body.ps-phone #ps-inspector-chart:not(.ps-dock-live) #cv-tools.cv-tools button svg {width: 17px; height: 17px}
+body.ps-phone #ps-inspector-chart #cv-tools.cv-tools button svg {width: 17px; height: 17px}
+
+/* Format in the phone sheet, as in the desktop column: the whole-chart
+   page replaces the setup controls, and the tabs stay in view while a
+   part's editor is open so Setup, Explain and Statistics are one tap away. */
+body.ps-phone #ps-inspector-chart.sf-format>:is(.ps-controls-row,.ps-assign,#ps-analysis-help) {display: none !important}
+body.ps-phone #ps-inspector-chart.sf-editing #cv-tools.cv-tools {display: flex !important}
+body.ps-phone #ps-inspector-chart.sf-editing .ps-dock-bar {margin-inline: 12px}
+/* The wide-table toggle widens a desktop column; a phone sheet is already
+   the full width of the screen. */
+body.ps-phone #ps-inspector-chart #pd-wide {display: none !important}
 
 </style>
 </head>
@@ -18969,11 +18979,11 @@ body.ps-phone #ps-inspector-chart:not(.ps-dock-live) #cv-tools.cv-tools button s
     </div>
     <div class="ps-dialog-body">
       <div class="ps-about-grid">
-        <span>Version</span><strong id="ps-about-version">3.3.0-studio.rc9.explain.10</strong>
+        <span>Version</span><strong id="ps-about-version">3.3.0-studio.rc9.explain.11</strong>
         <span>Build</span><strong id="ps-about-build"></strong>
         <span>Edition</span><strong>Local Explain preview</strong>
         <span>Base engine</span><strong>3.3.0 (1cd8dee)</strong>
-        <span>Licence</span><strong>GPL-3.0 &middot; <a class="ps-about-link" download href="Pandion-Studio-rc9-explain10-source.zip">Source and notices (ZIP)</a></strong>
+        <span>Licence</span><strong>GPL-3.0 &middot; <a class="ps-about-link" download href="Pandion-Studio-rc9-explain11-source.zip">Source and notices (ZIP)</a></strong>
         <span>Copyright</span><strong>&copy; 2026 Torry Scott Dennis</strong>
         <!-- t3-56: this read as inert text beside a Version and a Licence,
              which is the one row a stuck student would actually try to use. -->
@@ -24357,8 +24367,8 @@ function oT(t){if(sT(!1),t.addKind)try{Yv();var e=ps.querySelector('[data-kind="
 //# sourceURL=graphbuilder2.min.c4b90a4770.js
 </script>
 <script src="lib/ps-tours.013e499fb6.js"></script>
-<script src="lib/ps-shell.bfe55c41f9.js"></script>
-<script src="lib/studio-editor.6eb8715d22.js"></script>
+<script src="lib/ps-shell.bc39dce12d.js"></script>
+<script src="lib/studio-editor.cecd094c90.js"></script>
 <script src="lib/studio-statistics.c1667d524a.js"></script>
 <script src="lib/studio-guides.0611640acf.js"></script>
 <script src="lib/studio-workspace.ba39be8f6a.js"></script>
