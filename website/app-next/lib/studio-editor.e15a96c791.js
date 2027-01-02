@@ -106,7 +106,7 @@ function start(){
  body.append(done);done.hidden=true
  const artButton=$('pd-sample')
  artButton.addEventListener('click',()=>{app.coachDismiss();read=seminar;noteKey='';schedule()})
- q('#ps-welcome .ps-welcome-card').setAttribute('aria-label','Pandion Studio · Explain preview')
+ q('#ps-welcome .ps-welcome-card').setAttribute('aria-label','Pandion Studio · Preview')
  if(classic){
   const wider=button('wide','focus','Expand the statistics inspector',()=>{frame.classList.toggle('pd-wide');schedule();resync()},'Expand table')
   q('.ps-engine-dock .ps-dock-bar')?.prepend(wider)
@@ -221,6 +221,7 @@ function closeStats(){
 }
 let requestedPanel=null
 function usePanel(value){
+ value=false // Studio core: Explain is off
  // The engine clears its live dock asynchronously. Apply the requested tab
  // when that same chart's dock actually closes, even if it takes two frames.
  requestedPanel=value&&dockShowingStats()?api.card()?.id:null
@@ -8780,6 +8781,7 @@ function initVariation(){
  })
 }
 function switchMode(value){
+ value=false // Studio core: Explain is off
  mode=value;lastKey='';sync();pane.scrollTop=0
 }
 function columnsUI(cols){

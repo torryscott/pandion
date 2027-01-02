@@ -7707,7 +7707,7 @@ window.learningLibrary=(()=>{
  }
  const home=control('home','Learning Library',()=>open(),div('home-ico',icon('book')),make('strong','home-title','Learning Library'),make('span','home-sub','Textbook, investigations and chart guides. Start with an example.'),make('b','home-go','Browse lessons',icon('arrow')))
  const banner=div('choices')
- sample.before(banner);banner.append(sample,home)
+ sample.before(banner);banner.append(sample)
  const query=make('input','search')
  query.type='search';query.placeholder='Search lessons';query.setAttribute('aria-label','Search lessons by topic or example')
  const mag=svg('svg',{width:17,height:17,viewBox:'0 0 24 24','aria-hidden':'true'})
@@ -17032,7 +17032,7 @@ function worksheet(g){
 
 const textbookRequest=/^[?]textbook(?:=([^&]*))?$/.exec(location.search)
 const guidesRequest=/^[?]guides(?:=([^&]*))?$/.exec(location.search)
-if(!window.llTicket&&(textbookRequest||guidesRequest||!location.search)){
+if(false){ // Studio core: no Learning Library
  // A first-time reader can be on Home with no table. Studio's normal
  // resume hook only runs in the workspace after a table has opened.
  const openTextbook=()=>{

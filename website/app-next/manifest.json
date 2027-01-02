@@ -1,7 +1,7 @@
 {
-  "name": "Pandion Studio \u00b7 Explain preview",
+  "name": "Pandion Studio \u00b7 Preview",
   "short_name": "Studio preview",
-  "description": "Explore 34 chart examples with the Explain panel in Pandion Studio.",
+  "description": "Preview of Pandion Studio, the browser app for statistical graphs.",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",

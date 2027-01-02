@@ -25,10 +25,10 @@ if (window.navigator.standalone === true) {
      and website/build.sh from scripts/build-stamp.sh (commit date + sha of
      the last commit that touched the shipped sources). ps-shell reads it
      into APP_BUILD for exports, saved projects, and the About dialog. -->
-<meta name="pandion-build" content="2027-01-01T22:11Z cb5e429bdecc">
-<meta name="pandion-source" content="cb5e429bdeccbbf38043b375d93e6e8126ccf430">
+<meta name="pandion-build" content="2027-01-02T00:19Z 412ff2fcfcb7">
+<meta name="pandion-source" content="412ff2fcfcb77015488e497b3117d1c88c55772b">
 <meta name="pandion-engine" content="3.3.0 (1cd8dee)">
-<title>Pandion Studio · Explain preview</title>
+<title>Pandion Studio · Preview</title>
 <!-- PREVIEW COPY. The work queued for the next release, shown here before
      it ships (Dec 15 2026): the Sphericity choice on the Repeated Measures Omnibus
      tab, and the Layouts diagrams work (diagram wizards, diagram from text,
@@ -16709,6 +16709,12 @@ body.ps-phone #ps-inspector-chart.sf-editing .ps-dock-bar {margin-inline: 12px}
    the full width of the screen. */
 body.ps-phone #ps-inspector-chart #pd-wide {display: none !important}
 
+/* Studio core: no Explain and no Learning Library entry points. */
+:is(#pd-info, #pd-read-chart, #pd-quick, #pd-read-guide) {display: none !important}
+.ap-open, .sl-guide-book, .sp-book, .ds-link {display: none !important}
+/* With the library card gone, the sample project spans the welcome row. */
+#ps-welcome .xp-lib-choices {grid-template-columns: minmax(0, 1fr) !important}
+
 </style>
 </head>
 <body data-chart-navigation="charts" data-design="classic" data-edition="modern" data-study="canvas" data-editor="studio" data-studio-statistics="1">
@@ -18979,11 +18985,11 @@ body.ps-phone #ps-inspector-chart #pd-wide {display: none !important}
     </div>
     <div class="ps-dialog-body">
       <div class="ps-about-grid">
-        <span>Version</span><strong id="ps-about-version">3.3.0-studio.rc9.explain.11</strong>
+        <span>Version</span><strong id="ps-about-version">3.3.0-studio.rc9.core.1</strong>
         <span>Build</span><strong id="ps-about-build"></strong>
-        <span>Edition</span><strong>Local Explain preview</strong>
+        <span>Edition</span><strong>Local Studio preview</strong>
         <span>Base engine</span><strong>3.3.0 (1cd8dee)</strong>
-        <span>Licence</span><strong>GPL-3.0 &middot; <a class="ps-about-link" download href="Pandion-Studio-rc9-explain11-source.zip">Source and notices (ZIP)</a></strong>
+        <span>Licence</span><strong>GPL-3.0 &middot; <a class="ps-about-link" download href="Pandion-Studio-rc9-core1-source.zip">Source and notices (ZIP)</a></strong>
         <span>Copyright</span><strong>&copy; 2026 Torry Scott Dennis</strong>
         <!-- t3-56: this read as inert text beside a Version and a Licence,
              which is the one row a stuck student would actually try to use. -->
@@ -19490,8 +19496,8 @@ body.ps-phone #ps-inspector-chart #pd-wide {display: none !important}
 <script>
 /* Local design trial. Each copy can see only its own Pandion settings. */
 const llQuery=new URLSearchParams(location.search);
-window.llTicket=/^[a-z0-9]{10,28}$/.test(llQuery.get('example')||'')?llQuery.get('example'):'';
-window.psReadingSample=location.search==='?explain'
+window.llTicket='';
+window.psReadingSample=false
 if(window.psReadingSample)document.documentElement.setAttribute('data-reading-example','')
 window.PDprefix="pandion-studio-explain-v1"+(window.psReadingSample?'-reader/':'/')+(window.llTicket?window.llTicket+'/':'');
 window.PDfixed=true;
@@ -24367,10 +24373,10 @@ function oT(t){if(sT(!1),t.addKind)try{Yv();var e=ps.querySelector('[data-kind="
 //# sourceURL=graphbuilder2.min.c4b90a4770.js
 </script>
 <script src="lib/ps-tours.013e499fb6.js"></script>
-<script src="lib/ps-shell.bc39dce12d.js"></script>
-<script src="lib/studio-editor.cecd094c90.js"></script>
+<script src="lib/ps-shell.d168deec39.js"></script>
+<script src="lib/studio-editor.e15a96c791.js"></script>
 <script src="lib/studio-statistics.c1667d524a.js"></script>
-<script src="lib/studio-guides.0611640acf.js"></script>
+<script src="lib/studio-guides.ae7d501f77.js"></script>
 <script src="lib/studio-workspace.ba39be8f6a.js"></script>
 </body>
 </html>
